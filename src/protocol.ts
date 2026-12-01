@@ -18,7 +18,7 @@ import type {
   ServingControlSpec,
 } from "./core/serving-controls";
 
-export const MEDIAPIPE_TASKS_VISION_VERSION = "1.2.3" as const;
+export const MEDIAPIPE_TASKS_VISION_VERSION = "0.10.17" as const;
 
 export const DEFAULT_MEDIAPIPE_WASM_BASE_URL =
   `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_TASKS_VISION_VERSION}/wasm`;
