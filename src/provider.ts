@@ -109,13 +109,14 @@ export type {
 } from "./core/plugin-types";
 export {
   BUILTIN_UX_PROFILES,
+  createEmptySpatialFrame,
   DEFAULT_COMFORT_BOX,
   DEFAULT_LAYERS,
   DEFAULT_UX_PROFILE,
   OPEN_HAND_DEPTH_PROFILE,
   SKY_HAND_CLASSIC_PROFILE,
 } from "./protocol";
-export type { SpatialStreamChannel } from "./channel";
+export { MutableSpatialStreamChannel, type SpatialStreamChannel } from "./channel";
 export type {
   AbcDomainMetrics,
   AbcMethodMetrics,
