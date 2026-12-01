@@ -1,0 +1,72 @@
+{
+  "name": "@spatial-tracker/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone, domain-agnostic Real-Time Spatial Perception Router, Studio (:8770/studio), and React/TypeScript SDK — Hands, 3D Fingers, Face/Blendshapes/Gaze, Whole-Body 3D Mocap, Monocular Depth, Segmentation, Edges & Lines over Chrome WebGPU, Apple Vision ANE, and Python CoreML/MLX/ONNX.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wpulier/spatial-tracker.git"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./provider": "./src/provider.ts",
+    "./overlay": "./src/overlay.ts",
+    "./avatar": "./src/avatar.ts",
+    "./phone": "./src/phone.ts"
+  },
+  "scripts": {
+    "studio": "vite --config studio/vite.config.mjs",
+    "studio:build": "vite build --config studio/vite.config.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3",
+    "lucide-react": "^0.511.0"
+  },
+  "peerDependencies": {
+    "@huggingface/transformers": ">=3.0.0",
+    "@pixiv/three-vrm": ">=3.0.0",
+    "onnxruntime-web": ">=1.18.0",
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0",
+    "three": ">=0.160.0"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    },
+    "@pixiv/three-vrm": {
+      "optional": true
+    },
+    "onnxruntime-web": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@pixiv/three-vrm": "^3.6.1",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.187.0",
+    "happy-dom": "^21.0.4",
+    "onnxruntime-web": "^1.31.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.1.0",
+    "three": "^0.187.0",
+    "typescript": "^5.8.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.1.3"
+  }
+}

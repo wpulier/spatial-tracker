@@ -1,0 +1,1185 @@
+#!/usr/bin/env python3
+"""Standalone Spatial Perception Router & Isolated Blackmagic Tracker Server (:8770).
+
+Zero coupling to any downstream application:
+- HTTP + SSE Router API: 127.0.0.1:8770 (owner: "tracker")
+- Isolated Blackmagic SRT ingest: UDP :9720 (platform "Tracker SRT")
+- Isolated Settings XML server: :8772 (/00-Tracker-Mac.xml)
+- Full CORS + Chrome Private Network Access (Access-Control-Allow-Private-Network: true)
+  + OPTIONS preflight across EVERY endpoint (including /api/video.mjpeg & /api/stream).
+- Supports --replace (shuts down only verified owner=="tracker" on --port).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import json
+import mimetypes
+import os
+from pathlib import Path
+import queue
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+SERVICE_DIR = Path(__file__).resolve().parent
+if str(SERVICE_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVICE_DIR))
+
+from blackmagic import TrackerBlackmagicIngest, TrackerPhoneError
+from qr import svg as render_qr_svg
+from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
+from router.vmc_bridge import VmcOscBridge
+from router.ws_transport import WsTransport
+from scripts.fetch_models import download_model, list_models
+
+SERVICE_VERSION = 3
+DEFAULT_DATA_DIR = resolve_tracker_data_dir()
+DEFAULT_PID_FILE = DEFAULT_DATA_DIR / "tracker-bridge.pid"
+DEFAULT_PHONE_STATE_FILE = DEFAULT_DATA_DIR / "tracker-blackmagic-phone.json"
+
+
+def resolve_studio_dist_dir(override: Path | None = None) -> Path:
+    if override is not None:
+        return override
+    env_dir = os.environ.get("SPATIAL_TRACKER_STUDIO_DIST", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    standalone = SERVICE_DIR.parent / "studio" / "dist"
+    if standalone.is_dir():
+        return standalone
+    monorepo = SERVICE_DIR.parent.parent / "packages" / "spatial-tracker" / "studio" / "dist"
+    if monorepo.is_dir():
+        return monorepo
+    return standalone
+
+
+STUDIO_UNBUILT_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Spatial Tracker Studio</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #06080e; color: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .card { max-width: 520px; padding: 28px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.12); background: #0b0f18; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    p { margin: 0 0 14px; font-size: 13px; color: rgba(255,255,255,0.68); line-height: 1.5; }
+    code { display: block; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.06); color: #6ee7b7; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Spatial Tracker Studio bundle not built yet</h1>
+    <p>The local Spatial Perception Router (<code>:8770</code>) is live, but the static Studio UI bundle has not been compiled yet.</p>
+    <code>make studio-build</code>
+  </div>
+</body>
+</html>
+"""
+
+LOCAL_ORIGIN = re.compile(
+    r"^(?:http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?|https://[a-z0-9-]+(?:\.vercel\.app|\.netlify\.app))$"
+)
+
+
+def origin_allowed(origin: str) -> bool:
+    if not origin:
+        return False
+    if LOCAL_ORIGIN.match(origin):
+        return True
+    extra = os.environ.get("SPATIAL_TRACKER_ALLOWED_ORIGINS", "")
+    if extra:
+        allowed = {item.strip().rstrip("/") for item in extra.split(",") if item.strip()}
+        if origin.rstrip("/") in allowed:
+            return True
+    return False
+
+
+def _probe_local_http(host: str, port: int, path: str = "/api/health", timeout: float = 1.0) -> dict | None:
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        raw = resp.read()
+        conn.close()
+        if resp.status >= 400:
+            return None
+        parsed = json.loads(raw.decode("utf-8", "replace"))
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def _request_tracker_shutdown(host: str, port: int, pid_file: Path) -> None:
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=1.0)
+        conn.request("POST", "/api/shutdown", body=b"{}", headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        time.sleep(0.25)
+        if _probe_local_http(host, port, timeout=0.3) is None:
+            return
+    except (OSError, http.client.HTTPException):
+        pass
+    try:
+        if pid_file.is_file():
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            if pid > 1 and pid != os.getpid():
+                os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+
+
+def make_handler(
+    ingest: TrackerBlackmagicIngest,
+    router: PerceptionRouter,
+    port: int,
+    shutdown_cb=None,
+    vmc: VmcOscBridge | None = None,
+    ws: WsTransport | None = None,
+    studio_dist_dir: Path | None = None,
+):
+    resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
+
+    class TrackerHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+
+        def log_message(self, _fmt: str, *_args) -> None:
+            return
+
+        def _send_cors_pna(self) -> None:
+            origin = (self.headers.get("Origin") if self.headers else None) or ""
+            if origin_allowed(origin):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            else:
+                self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, X-SpatialTracker, X-Spatial-Params, X-MicroscopeMind",
+            )
+            self.send_header("Access-Control-Max-Age", "600")
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self._response_started = True
+            super().send_response(code, message)
+
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            if getattr(self, "_response_started", False):
+                return
+            try:
+                err_text = message or HTTPStatus(code).phrase
+            except ValueError:
+                err_text = message or f"HTTP {code}"
+            try:
+                self._send_json({"ok": False, "error": err_text}, HTTPStatus(code))
+            except Exception:
+                try:
+                    super().send_error(code, message, explain)
+                except Exception:
+                    pass
+
+        def _send_internal_error(self, exc: Exception) -> None:
+            if getattr(self, "_response_started", False):
+                return
+            try:
+                self._send_json(
+                    {"ok": False, "error": f"Router internal error: {type(exc).__name__}: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+
+        def _send_json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self._send_cors_pna()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json_body(self) -> dict:
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                return {}
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(min(length, 4_000_000))
+            try:
+                parsed = json.loads(raw.decode("utf-8", "replace"))
+                return parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                return {}
+
+        def do_OPTIONS(self) -> None:
+            self._response_started = False
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self._send_cors_pna()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            self._response_started = False
+            try:
+                self._handle_get()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                self._send_internal_error(exc)
+
+        def _handle_get(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/health":
+                cad = ingest.cadence()
+                self._send_json(
+                    {
+                        "ok": True,
+                        "owner": "tracker",
+                        "version": SERVICE_VERSION,
+                        "bootId": ingest.boot_id,
+                        "port": port,
+                        "wsPort": ws.bound_port if (ws and ws.active) else None,
+                        "vmcPort": vmc.bound_port if (vmc and vmc.active) else None,
+                        "srtPort": ingest.srt_port,
+                        "settingsPort": ingest.active_settings_port or ingest.settings_port,
+                        "settingsServerReady": ingest.settings_server_ok,
+                        "capabilities": router.capabilities(),
+                        "cameraState": "live" if ingest.is_live() else ingest.state,
+                        "cameraLive": ingest.is_live(),
+                        "blackmagicActive": ingest.is_control_active(),
+                        "ffmpegAvailable": ingest._ffmpeg_bin is not None or ingest.ffmpeg_running(),
+                        "ffmpegRunning": ingest.ffmpeg_running(),
+                        "frameCount": ingest.latest_seq,
+                        "captureFrames": ingest.capture_frames,
+                        "lastFrameAgeSeconds": ingest.last_frame_age_seconds(),
+                        "fps": cad.get("fps") or ingest.fps,
+                        "cadence": cad,
+                        "lastError": ingest.last_error or None,
+                        "phone": ingest.phone_snapshot(),
+                        "nativeCamera": router.native_camera_status(),
+                        "vmc": vmc.status() if vmc else {"listening": False},
+                        "ws": ws.status() if ws else {"active": False},
+                        "settingsUrl": ingest.settings_url(),
+                        "settingsFilename": ingest.settings_filename(),
+                        "studioUrl": f"http://127.0.0.1:{port}/studio",
+                        "studioReady": (resolved_studio_dir / "index.html").is_file(),
+                        "projectCount": router.project_count(),
+                    }
+                )
+                return
+
+            if path in ("/api/router", "/api/config"):
+                self._send_json(router.get_router_state())
+                return
+
+            if path == "/api/profiles":
+                self._send_json(router.get_profiles())
+                return
+
+            if path == "/api/defaults":
+                self._send_json(router.get_defaults())
+                return
+
+            if path == "/api/projects":
+                self._send_json(router.list_projects())
+                return
+
+            if path.startswith("/api/projects/"):
+                pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                if pid and "/" not in pid:
+                    res = router.get_project(pid)
+                    self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                    return
+
+            if path == "/api/models":
+                self._send_json({"ok": True, "models": list_models()})
+                return
+
+            if path == "/api/audit":
+                self._send_json(router.get_audit_report())
+                return
+
+            if path == "/api/vmc/status":
+                self._send_json(vmc.status() if vmc else {"ok": True, "listening": False, "inboundLive": False})
+                return
+
+            if path == "/api/stage/calibration":
+                self._send_json(router.get_stage_calibration())
+                return
+
+            if path == "/api/doctor":
+                if query.get("quiet", ["0"])[0] not in ("1", "true"):
+                    ingest.touch_active()
+                self._send_json(ingest.doctor())
+                return
+
+            if path == "/api/phone":
+                if query.get("quiet", ["0"])[0] not in ("1", "true"):
+                    ingest.touch_active()
+                self._send_json(ingest.phone_snapshot())
+                return
+
+            if path == "/api/settings.xml":
+                xml_bytes = ingest.settings_xml().encode("utf-8")
+                fname = ingest.settings_filename()
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "application/xml; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(xml_bytes)))
+                self.end_headers()
+                self.wfile.write(xml_bytes)
+                return
+
+            if path == "/api/settings-qr.svg":
+                settings_url = ingest.settings_url()
+                if not settings_url:
+                    self._send_json(
+                        {"ok": False, "error": "No LAN/USB address or XML settings server available"},
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
+                    return
+                svg_bytes = render_qr_svg(settings_url).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Settings-Url", settings_url)
+                self.send_header("Content-Length", str(len(svg_bytes)))
+                self.end_headers()
+                self.wfile.write(svg_bytes)
+                return
+
+            if path in ("/api/snapshot.jpg", "/snapshot.jpg"):
+                _seq, frame, _at = ingest.get_latest_frame()
+                if not frame:
+                    self._send_json({"ok": False, "error": "No tracker frame available yet"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(frame)))
+                self.end_headers()
+                self.wfile.write(frame)
+                return
+
+            if path in ("/api/video.mjpeg", "/iphone.mjpeg"):
+                ingest.touch_active()
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "multipart/x-mixed-replace;boundary=trackerbridge")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.send_header("X-Bridge-Boot", ingest.boot_id)
+                self.end_headers()
+                self.close_connection = True
+                last_seen = 0
+                last_sent = time.monotonic()
+                try:
+                    self.wfile.write(b"--trackerbridge\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                with ingest.condition:
+                    ingest.readers += 1
+                try:
+                    while not ingest.stop_event.is_set():
+                        last_seen, frame, taken_at = ingest.wait_for_frame(last_seen, timeout=2.0)
+                        if not frame:
+                            if time.monotonic() - last_sent >= 12.0:
+                                return
+                            continue
+                        header = (
+                            b"Content-Type: image/jpeg\r\n"
+                            + f"X-Frame-Seq: {last_seen}\r\nX-Frame-At: {taken_at:.4f}\r\nContent-Length: {len(frame)}\r\n\r\n".encode("ascii")
+                        )
+                        self.wfile.write(b"".join((header, frame, b"\r\n--trackerbridge\r\n")))
+                        self.wfile.flush()
+                        last_sent = time.monotonic()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                finally:
+                    with ingest.condition:
+                        ingest.readers -= 1
+                return
+
+            if path == "/api/events":
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                sub = router.subscribe_control()
+                try:
+                    while not ingest.stop_event.is_set():
+                        try:
+                            payload = sub.get(timeout=15.0)
+                            self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    router.unsubscribe_control(sub)
+                return
+
+            if path == "/studio" or path.startswith("/studio/"):
+                if path == "/studio":
+                    qs = f"?{parsed.query}" if parsed.query else ""
+                    self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+                    self.send_header("Location", f"/studio/{qs}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                index_file = resolved_studio_dir / "index.html"
+                if not index_file.is_file():
+                    body_bytes = STUDIO_UNBUILT_HTML.encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body_bytes)))
+                    self.end_headers()
+                    self.wfile.write(body_bytes)
+                    return
+                rel = urllib.parse.unquote(path[len("/studio/"):]).lstrip("/")
+                root_resolved = resolved_studio_dir.resolve()
+                target_file = (root_resolved / rel).resolve() if rel else index_file.resolve()
+                if not target_file.is_relative_to(root_resolved):
+                    self._send_json({"ok": False, "error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return
+                if not target_file.is_file():
+                    # SPA fallback for client routes; return 404 for missing static asset files
+                    if "." in Path(rel).name:
+                        self._send_json({"ok": False, "error": "Asset not found"}, HTTPStatus.NOT_FOUND)
+                        return
+                    target_file = index_file.resolve()
+                data = target_file.read_bytes()
+                ctype, _enc = mimetypes.guess_type(str(target_file))
+                if target_file.suffix == ".js" or target_file.suffix == ".mjs":
+                    ctype = "application/javascript; charset=utf-8"
+                elif target_file.suffix == ".css":
+                    ctype = "text/css; charset=utf-8"
+                elif target_file.suffix == ".html":
+                    ctype = "text/html; charset=utf-8"
+                elif target_file.suffix == ".wasm":
+                    ctype = "application/wasm"
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", ctype or "application/octet-stream")
+                self.send_header(
+                    "Cache-Control",
+                    "no-store" if target_file.name == "index.html" else "public, max-age=31536000, immutable",
+                )
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if path == "/api/stream":
+                self.send_response(HTTPStatus.OK)
+                self._send_cors_pna()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                # Immediate SSE handshake comment so EventSource opens cleanly without waiting for first frame
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                sub = router.subscribe()
+                try:
+                    while not ingest.stop_event.is_set():
+                        try:
+                            payload = sub.get(timeout=15.0)
+                            self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    router.unsubscribe(sub)
+                return
+
+            self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_POST(self) -> None:
+            self._response_started = False
+            try:
+                self._handle_post()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                self._send_internal_error(exc)
+
+        def _handle_post(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            # Fast Zero-Base64 Binary JPEG Inference Endpoint (`POST /api/infer-bin`)
+            if path == "/api/infer-bin":
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    self._send_json({"ok": False, "error": "Invalid Content-Length header"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if length <= 0 or length > 8_000_000:
+                    self._send_json({"ok": False, "error": "Invalid binary JPEG payload length"}, HTTPStatus.BAD_REQUEST)
+                    return
+                jpeg_bytes = self.rfile.read(length)
+                if len(jpeg_bytes) != length:
+                    self._send_json({"ok": False, "error": "Truncated binary JPEG payload"}, HTTPStatus.BAD_REQUEST)
+                    return
+                meta_raw = self.headers.get("X-Spatial-Params") or "{}"
+                try:
+                    meta = json.loads(meta_raw)
+                    if not isinstance(meta, dict):
+                        meta = {}
+                except ValueError:
+                    meta = {}
+                tasks_raw = meta.get("tasks")
+                tasks = [str(t) for t in tasks_raw] if isinstance(tasks_raw, list) else None
+                engines_raw = meta.get("engines")
+                engines = (
+                    {str(k): str(v) for k, v in engines_raw.items() if isinstance(k, str) and isinstance(v, str)}
+                    if isinstance(engines_raw, dict)
+                    else None
+                )
+                mirror_x = meta.get("mirrorX") if isinstance(meta.get("mirrorX"), bool) else None
+                edge_thresh = meta.get("edgeThreshold") if isinstance(meta.get("edgeThreshold"), (int, float)) else None
+                broadcast = bool(meta.get("broadcast", False))
+                dark_boost = meta.get("darkRoomBoost") if isinstance(meta.get("darkRoomBoost"), bool) else None
+                prompts_raw = meta.get("openVocabPrompts")
+                prompts = [str(p) for p in prompts_raw] if isinstance(prompts_raw, list) else None
+                mp_raw = meta.get("modelParams")
+                model_params = mp_raw if isinstance(mp_raw, dict) else None
+                sigs_raw = meta.get("requestedSignals")
+                req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
+                hm_raw = meta.get("helperModalities")
+                helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
+                self._send_json(
+                    router.infer_jpeg(
+                        jpeg_bytes,
+                        tasks=tasks,
+                        engines=engines,
+                        mirror_x=mirror_x,
+                        edge_threshold=edge_thresh,
+                        broadcast=broadcast,
+                        dark_room_boost=dark_boost,
+                        open_vocab_prompts=prompts,
+                        model_params=model_params,
+                        requested_signals=req_sigs,
+                        helper_modalities=helper_mods,
+                    )
+                )
+                return
+
+            body = self._read_json_body()
+
+            if path in ("/api/router", "/api/config"):
+                self._send_json(router.update_router(body))
+                return
+
+            if path == "/api/frame":
+                self._send_json(router.ingest_external_frame(body))
+                return
+
+            if path == "/api/infer":
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                use_latest = bool(body.get("useLatestFrame", False))
+                if "," in raw_b64 and raw_b64.startswith("data:"):
+                    raw_b64 = raw_b64.split(",", 1)[1]
+                if raw_b64:
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid base64 JPEG payload"}, HTTPStatus.BAD_REQUEST)
+                        return
+                elif use_latest:
+                    jpeg_bytes = router.get_latest_jpeg()
+                    if not jpeg_bytes:
+                        self._send_json({"ok": False, "error": "No live camera frame buffered yet"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                        return
+                else:
+                    self._send_json({"ok": False, "error": "Missing jpegBase64 payload"}, HTTPStatus.BAD_REQUEST)
+                    return
+                tasks_raw = body.get("tasks")
+                tasks = [str(t) for t in tasks_raw] if isinstance(tasks_raw, list) else None
+                engines_raw = body.get("engines")
+                engines = (
+                    {str(k): str(v) for k, v in engines_raw.items() if isinstance(k, str) and isinstance(v, str)}
+                    if isinstance(engines_raw, dict)
+                    else None
+                )
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                edge_thresh = body.get("edgeThreshold") if isinstance(body.get("edgeThreshold"), (int, float)) else None
+                broadcast = bool(body.get("broadcast", False))
+                dark_boost = body.get("darkRoomBoost") if isinstance(body.get("darkRoomBoost"), bool) else None
+                prompts_raw = body.get("openVocabPrompts")
+                prompts = [str(p) for p in prompts_raw] if isinstance(prompts_raw, list) else None
+                mp_raw = body.get("modelParams")
+                model_params = mp_raw if isinstance(mp_raw, dict) else None
+                sigs_raw = body.get("requestedSignals")
+                req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
+                hm_raw = body.get("helperModalities")
+                helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
+                self._send_json(
+                    router.infer_jpeg(
+                        jpeg_bytes,
+                        tasks=tasks,
+                        engines=engines,
+                        mirror_x=mirror_x,
+                        edge_threshold=edge_thresh,
+                        broadcast=broadcast,
+                        dark_room_boost=dark_boost,
+                        open_vocab_prompts=prompts,
+                        model_params=model_params,
+                        requested_signals=req_sigs,
+                        helper_modalities=helper_mods,
+                    )
+                )
+                return
+
+            if path == "/api/profiles":
+                res = router.save_profile(body)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/defaults":
+                res = router.save_defaults(body)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/projects/register":
+                res = router.register_project(body)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+                return
+
+            if path.startswith("/api/projects/"):
+                rest = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                if rest.endswith("/heartbeat"):
+                    pid = rest[:-len("/heartbeat")].strip("/")
+                    res = router.heartbeat_project(pid, url=body.get("url") if isinstance(body, dict) else None)
+                    self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                    return
+                if rest and "/" not in rest:
+                    res = router.update_project(rest, body)
+                    self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                    return
+
+            if path == "/api/registry/register":
+                res = router.register_external(body)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/profiles/apply":
+                pid = str(body.get("profileId") or body.get("id") or "").strip()
+                res = router.apply_profile(pid)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                return
+
+            if path == "/api/models/install":
+                key = str(body.get("key") or body.get("model") or "").strip()
+                if not key:
+                    self._send_json({"ok": False, "error": "Missing model key"}, HTTPStatus.BAD_REQUEST)
+                    return
+                res = download_model(key)
+                res["models"] = list_models()
+                res["engines"] = router.engine_catalog()
+                self._send_json(res, HTTPStatus.OK if res.get("ok") or res.get("manualExportRequired") else HTTPStatus.BAD_GATEWAY)
+                return
+
+            if path == "/api/vlm/query":
+                prompt = str(body.get("prompt") or "").strip()
+                engine_id = str(body.get("engineId") or "").strip() or None
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                self._send_json(router.query_vlm(prompt=prompt, jpeg_bytes=jpeg_bytes, engine_id=engine_id))
+                return
+
+            if path == "/api/audio":
+                self._send_json(router.update_audio(body))
+                return
+
+            if path == "/api/ground":
+                prompt = str(body.get("prompt") or "").strip()
+                engine_id = str(body.get("engineId") or "").strip() or None
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                click_raw = body.get("clickPoint")
+                click_point = (
+                    {"x": float(click_raw["x"]), "y": float(click_raw["y"])}
+                    if isinstance(click_raw, dict)
+                    and isinstance(click_raw.get("x"), (int, float))
+                    and isinstance(click_raw.get("y"), (int, float))
+                    else None
+                )
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                res = router.query_grounding(
+                    prompt=prompt,
+                    jpeg_bytes=jpeg_bytes,
+                    engine_id=engine_id,
+                    mirror_x=mirror_x,
+                    click_point=click_point,
+                )
+                self._send_json(res, HTTPStatus.OK)
+                return
+
+            if path == "/api/objects/exemplar":
+                bbox_raw = body.get("bbox")
+                bbox = (
+                    {
+                        "x": float(bbox_raw.get("x", 0.3)),
+                        "y": float(bbox_raw.get("y", 0.3)),
+                        "w": float(bbox_raw.get("w", 0.2)),
+                        "h": float(bbox_raw.get("h", 0.2)),
+                    }
+                    if isinstance(bbox_raw, dict)
+                    else None
+                )
+                label = str(body.get("label") or "exemplar").strip()
+                clear = bool(body.get("clear", False))
+                engine_id = str(body.get("engineId") or "").strip() or None
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                self._send_json(
+                    router.set_object_exemplar(
+                        bbox=bbox,
+                        label=label,
+                        clear=clear,
+                        jpeg_bytes=jpeg_bytes,
+                        engine_id=engine_id,
+                        mirror_x=mirror_x,
+                    )
+                )
+                return
+
+            if path == "/api/scene3d/export-ply":
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                self._send_json(router.export_scene3d_ply(jpeg_bytes=jpeg_bytes, mirror_x=mirror_x))
+                return
+
+            if path == "/api/track/seed":
+                x = float(body.get("x", 0.5))
+                y = float(body.get("y", 0.5))
+                w = float(body.get("w", 0.14))
+                h = float(body.get("h", 0.14))
+                clear = bool(body.get("clear", False))
+                engine_id = str(body.get("engineId") or "").strip() or None
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                self._send_json(
+                    router.seed_point_track(
+                        x, y, w, h, clear=clear, jpeg_bytes=jpeg_bytes, engine_id=engine_id, mirror_x=mirror_x
+                    )
+                )
+                return
+
+            if path == "/api/scene3d/capture":
+                engine_id = str(body.get("engineId") or "").strip() or None
+                mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                raw_b64 = str(body.get("jpegBase64") or "").strip()
+                jpeg_bytes = None
+                if raw_b64:
+                    if "," in raw_b64 and raw_b64.startswith("data:"):
+                        raw_b64 = raw_b64.split(",", 1)[1]
+                    try:
+                        jpeg_bytes = base64.b64decode(raw_b64, validate=True)
+                    except Exception:
+                        self._send_json({"ok": False, "error": "Invalid jpegBase64"}, HTTPStatus.BAD_REQUEST)
+                        return
+                self._send_json(router.capture_scene3d(jpeg_bytes=jpeg_bytes, engine_id=engine_id, mirror_x=mirror_x))
+                return
+
+            if path == "/api/speech/transcribe":
+                self._send_json(router.transcribe_audio(body))
+                return
+
+            if path == "/api/benchmarks/run":
+                self._send_json(router.run_quick_benchmark())
+                return
+
+            if path == "/api/phone-host":
+                host = str(body.get("host") or "").strip()
+                phone = ingest.set_phone_host(host or None)
+                ok = bool(phone.get("reachable")) or not host
+                self._send_json({"ok": ok, "phone": phone, "doctor": ingest.doctor()})
+                return
+
+            if path == "/api/discover":
+                res = ingest.discover_now()
+                self._send_json(res)
+                return
+
+            if path == "/api/restart":
+                reset_q = query.get("reset", ["0"])[0] in ("1", "true", "yes")
+                reset = reset_q or bool(body.get("reset", False))
+                self._send_json(ingest.restart(reset_phone_stream=reset))
+                return
+
+            if path == "/api/blackmagic/mode":
+                active = bool(body.get("active", True))
+                self._send_json(ingest.set_active(active))
+                return
+
+            if path == "/api/phone":
+                action = str(query.get("do", [""])[0] or body.get("action") or "").strip()
+                if not action:
+                    self._send_json({"ok": False, "error": "Missing Blackmagic camera action"}, HTTPStatus.BAD_REQUEST)
+                    return
+                val_raw = query.get("value", [None])[0]
+                if val_raw is None and "value" in body and body.get("value") is not None:
+                    val_raw = str(body.get("value"))
+                try:
+                    phone = ingest.act(action, val_raw)
+                    self._send_json({"ok": True, "phone": phone, "doctor": ingest.doctor()})
+                except (ValueError, TypeError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                except TrackerPhoneError as exc:
+                    status = (
+                        HTTPStatus.SERVICE_UNAVAILABLE
+                        if "not reachable" in str(exc).lower()
+                        else HTTPStatus.BAD_GATEWAY
+                    )
+                    self._send_json({"ok": False, "error": str(exc)}, status)
+                return
+
+            if path == "/api/camera/projector-preset":
+                shutter_denom = int(body.get("shutterDenom") or 120)
+                iso = int(body.get("iso") or 1600)
+                wb_kelvin = int(body.get("wbKelvin") or 5000)
+                host_override = str(body.get("host") or "").strip() or None
+                res = ingest.apply_projector_room_preset(
+                    shutter_denom=shutter_denom,
+                    iso=iso,
+                    wb_kelvin=wb_kelvin,
+                    host=host_override,
+                )
+                self._send_json(res, HTTPStatus.OK)
+                return
+
+            if path == "/api/vmc/output":
+                if not vmc:
+                    self._send_json({"ok": False, "error": "VMC/OSC bridge disabled"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                enabled = bool(body.get("enabled", True))
+                out_host = str(body.get("host") or "").strip() or None
+                out_port_raw = body.get("port")
+                out_port = int(out_port_raw) if isinstance(out_port_raw, (int, float)) else None
+                self._send_json(vmc.configure_output(enabled=enabled, host=out_host, port=out_port))
+                return
+
+            if path == "/api/vmc/send":
+                if not vmc:
+                    self._send_json({"ok": False, "error": "VMC/OSC bridge disabled"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                sent = vmc.send_avatar_vmc(
+                    root_pos=body.get("rootPositionM") if isinstance(body.get("rootPositionM"), dict) else None,
+                    root_quat=body.get("rootRotationQuat") if isinstance(body.get("rootRotationQuat"), list) else None,
+                    bones=body.get("bones") if isinstance(body.get("bones"), dict) else None,
+                    blendshapes=body.get("blendshapes") if isinstance(body.get("blendshapes"), dict) else None,
+                )
+                self._send_json({"ok": True, "sent": sent})
+                return
+
+            if path == "/api/stage/calibration":
+                self._send_json(router.save_stage_calibration(body))
+                return
+
+            if path == "/api/native-camera":
+                action = str(body.get("action") or "start").strip().lower()
+                if action == "stop":
+                    self._send_json(router.stop_native_camera())
+                else:
+                    tasks_raw = body.get("tasks")
+                    tasks = [str(t) for t in tasks_raw] if isinstance(tasks_raw, list) else None
+                    mirror_x = body.get("mirrorX") if isinstance(body.get("mirrorX"), bool) else None
+                    sigs_raw = body.get("requestedSignals")
+                    req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
+                    max_h_raw = body.get("maxHands")
+                    max_hands = int(max_h_raw) if isinstance(max_h_raw, (int, float)) else None
+                    self._send_json(
+                        router.start_native_camera(
+                            tasks=tasks,
+                            mirror_x=mirror_x,
+                            requested_signals=req_sigs,
+                            max_hands=max_hands,
+                        )
+                    )
+                return
+
+            if path == "/api/shutdown":
+                if self.headers.get("Origin"):
+                    self._send_json({"ok": False, "error": "Shutdown is loopback-CLI only"}, HTTPStatus.FORBIDDEN)
+                    return
+                self._send_json({"ok": True, "shuttingDown": True})
+                if shutdown_cb:
+                    threading.Thread(target=shutdown_cb, daemon=True).start()
+                return
+
+            self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_DELETE(self) -> None:
+            self._response_started = False
+            try:
+                parsed = urllib.parse.urlsplit(self.path)
+                path = parsed.path
+                if path.startswith("/api/projects/"):
+                    pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                    if pid and "/" not in pid:
+                        res = router.delete_project(pid)
+                        self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                        return
+                self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                self._send_internal_error(exc)
+
+    return TrackerHandler
+
+
+class TrackerThreadingServer(ThreadingHTTPServer):
+    request_queue_size = 64
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address) -> None:
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8770,
+    srt_port: int = 9720,
+    settings_port: int = 8772,
+    ws_port: int = 8771,
+    vmc_port: int = 39539,
+    phone_state_path: Path | None = None,
+    profiles_path: Path | None = None,
+    projects_path: Path | None = None,
+    studio_dist_dir: Path | None = None,
+    explicit_phone_host: str | None = None,
+    allow_usb: bool = False,
+    excluded_hosts: set[str] | None = None,
+    enable_srt: bool = True,
+    enable_ws: bool = True,
+    enable_vmc: bool = True,
+):
+    ingest = TrackerBlackmagicIngest(
+        srt_port=srt_port,
+        settings_port=settings_port,
+        phone_state_path=phone_state_path,
+        explicit_phone_host=explicit_phone_host,
+        allow_usb=allow_usb,
+        excluded_hosts=excluded_hosts,
+    )
+    router = PerceptionRouter(frame_provider=ingest, profiles_path=profiles_path, projects_path=projects_path)
+
+    vmc: VmcOscBridge | None = None
+    if enable_vmc:
+        vmc = VmcOscBridge(
+            listen_host="0.0.0.0",
+            listen_port=vmc_port,
+            on_frame_cb=router.ingest_external_frame,
+        )
+        vmc.start()
+        router.attach_vmc_bridge(vmc)
+
+    ws: WsTransport | None = None
+    if enable_ws:
+        ws = WsTransport(
+            host=host,
+            port=ws_port,
+            on_ingest_cb=router.ingest_external_frame,
+        )
+        if ws.start():
+            router.add_broadcast_listener(ws.broadcast_serialized)
+
+    ingest.start(enable_srt=enable_srt)
+    router.start()
+
+    server_ref: list[TrackerThreadingServer] = []
+    shutdown_started = threading.Event()
+
+    def shutdown(_signum=None, _frame=None) -> None:
+        if shutdown_started.is_set():
+            return
+        shutdown_started.set()
+        if ws is not None:
+            router.remove_broadcast_listener(ws.broadcast_serialized)
+            ws.stop()
+        if vmc is not None:
+            vmc.stop()
+        router.stop()
+        ingest.stop()
+        if server_ref:
+            threading.Thread(target=server_ref[0].shutdown, daemon=True).start()
+
+    server = TrackerThreadingServer(
+        (host, port),
+        make_handler(ingest, router, port, shutdown_cb=shutdown, vmc=vmc, ws=ws, studio_dist_dir=studio_dist_dir),
+    )
+    server_ref.append(server)
+    return server, ingest, router, shutdown
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Standalone Spatial Perception Router Service (:8770)")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8770)
+    parser.add_argument("--srt-port", type=int, default=9720)
+    parser.add_argument("--settings-port", type=int, default=8772)
+    parser.add_argument("--ws-port", type=int, default=8771)
+    parser.add_argument("--vmc-port", type=int, default=39539)
+    parser.add_argument("--no-ws", action="store_true", help="Disable WebSocket transport")
+    parser.add_argument("--no-vmc", action="store_true", help="Disable VMC/OSC UDP receiver")
+    parser.add_argument("--phone-host", default=None, help="Explicit Wi-Fi iPhone IP for Tracker SRT")
+    parser.add_argument("--exclude-host", action="append", default=[], help="Phone IP to skip during discovery")
+    parser.add_argument("--allow-usb", action="store_true", help="Enable USB 172.20.10.1 probing (default on)")
+    parser.add_argument("--no-usb", action="store_true", help="Disable USB 172.20.10.1 probing")
+    parser.add_argument("--pid-file", default=str(DEFAULT_PID_FILE))
+    parser.add_argument("--phone-state-file", default=str(DEFAULT_PHONE_STATE_FILE))
+    parser.add_argument("--replace", action="store_true", help="Replace existing tracker service on --port")
+    args = parser.parse_args()
+
+    pid_file = Path(args.pid_file)
+    existing = _probe_local_http(args.host, args.port)
+    if existing is not None:
+        if existing.get("owner") == "tracker":
+            if not args.replace:
+                print(f"Spatial Perception Router already running on http://{args.host}:{args.port}", flush=True)
+                return
+            _request_tracker_shutdown(args.host, args.port, pid_file)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if _probe_local_http(args.host, args.port, timeout=0.25) is None:
+                    break
+                time.sleep(0.12)
+        else:
+            print(f"Port {args.port} is owned by another service ({existing.get('owner')}).", file=sys.stderr)
+            sys.exit(1)
+
+    excluded = set(args.exclude_host or [])
+
+    server, ingest, router, shutdown = create_server(
+        host=args.host,
+        port=args.port,
+        srt_port=args.srt_port,
+        settings_port=args.settings_port,
+        ws_port=args.ws_port,
+        vmc_port=args.vmc_port,
+        phone_state_path=Path(args.phone_state_file),
+        explicit_phone_host=args.phone_host,
+        allow_usb=not bool(args.no_usb),
+        excluded_hosts=excluded,
+        enable_srt=True,
+        enable_ws=not bool(args.no_ws),
+        enable_vmc=not bool(args.no_vmc),
+    )
+
+    try:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+    if hasattr(signal, "SIGHUP") and not sys.stdin.isatty():
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+    print(
+        f"Spatial Perception Router v{SERVICE_VERSION} listening on http://{args.host}:{args.port} "
+        f"(SRT :{args.srt_port}, XML :{args.settings_port}, capabilities={','.join(router.capabilities())})",
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    finally:
+        router.stop()
+        ingest.stop()
+
+
+if __name__ == "__main__":
+    main()

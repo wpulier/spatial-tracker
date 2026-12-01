@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, SDK Tests, Studio Build & Python Router Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck & Vitest suite
+        run: npm run check
+
+      - name: Build standalone Studio bundle
+        run: npm run studio:build
+
+      - name: Run Python Perception Router tests
+        run: |
+          python3 -m pip install --quiet numpy
+          python3 -m unittest discover -s service/tests -v

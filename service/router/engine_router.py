@@ -1,0 +1,2168 @@
+"""Pluggable 12-Domain+ Real-Time Spatial Perception Router for service.
+
+Delegates model catalog, availability probing, single-IPC Apple Vision ANE batching,
+inference execution, honest routingStatus reporting, custom model/category registration,
+and idle model unloading to `BackendPluginRegistry` (`router/plugin_registry.py`).
+
+Works cleanly with Python 3 stdlib only (0 pip installs required), auto-probing optional
+native Apple Vision Swift worker + OpenCV/ONNX/rtmlib/MLX/Ultralytics plugins.
+"""
+from __future__ import annotations
+
+import base64
+from collections import deque
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+from typing import Any
+
+from router.builtin_plugins import register_builtin_plugins
+from router.hand_geometry import enrich_hands_list
+from router.plugin_registry import BackendPluginRegistry, InferContext
+from router.preprocess import DarkRoomPreprocessor
+from router.scene_graph import MultiSubjectSceneGraph
+from router.sota_runners import SotaRunnerPool
+
+SERVICE_ROOT = Path(__file__).resolve().parent.parent
+MODELS_DIR = SERVICE_ROOT / "models"
+APPLE_VISION_BIN = SERVICE_ROOT / "native" / "apple-vision-worker" / "apple-vision-worker"
+LEGACY_LOCAL_DATA_DIR = SERVICE_ROOT.parent.parent / ".local-data"
+PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def resolve_tracker_data_dir() -> Path:
+    """Machine-wide data directory (`~/.spatial-tracker` by default, or `SPATIAL_TRACKER_DATA_DIR`).
+
+    Keeps Spatial Tracker state independent of any single host repository on disk.
+    """
+    override = os.environ.get("SPATIAL_TRACKER_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".spatial-tracker"
+
+
+def _migrate_legacy_file_if_needed(target: Path, legacy_filename: str) -> None:
+    """One-time non-destructive migration from legacy repo `.local-data/` into `~/.spatial-tracker/`."""
+    if target.is_file():
+        return
+    if os.environ.get("SPATIAL_TRACKER_DATA_DIR", "").strip():
+        return
+    legacy = LEGACY_LOCAL_DATA_DIR / legacy_filename
+    if not legacy.is_file():
+        return
+    try:
+        if legacy.resolve() == target.resolve():
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy, target)
+    except OSError:
+        pass
+
+
+DEFAULT_PROFILES_FILE = resolve_tracker_data_dir() / "tracker-profiles.json"
+DEFAULT_DEFAULTS_FILE = resolve_tracker_data_dir() / "tracker-defaults.json"
+DEFAULT_STAGE_CALIBRATION_FILE = resolve_tracker_data_dir() / "tracker-stage-calibration.json"
+DEFAULT_PROJECTS_FILE = resolve_tracker_data_dir() / "tracker-projects.json"
+
+MODALITIES = (
+    "hands",
+    "face",
+    "pose",
+    "subjects",
+    "segmentation",
+    "depth",
+    "objects",
+    "motion",
+    "geometry",
+    "semantics",
+    "audio",
+    "preprocess",
+    "acoustic",
+    "affect",
+    "biometrics",
+    "optics",
+    "pointTrack",
+    "grounding",
+    "scene3d",
+    "wildlifeDocs",
+)
+
+
+def _has_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+class _AppleVisionBridge:
+    """Persistent stdin/stdout JSON-lines wrapper around compiled Swift Apple Vision ANE + CoreML worker."""
+
+    def __init__(self, binary_path: Path, models_dir: Path) -> None:
+        self.binary_path = binary_path
+        self.models_dir = models_dir
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+
+    def available(self) -> bool:
+        return self.binary_path.is_file() and os.access(self.binary_path, os.X_OK)
+
+    def _ensure_started(self) -> subprocess.Popen[str] | None:
+        if not self.available():
+            return None
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = subprocess.Popen(
+                [str(self.binary_path)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+        return self._proc
+
+    def infer(
+        self,
+        jpeg_bytes: bytes,
+        tasks: list[str],
+        mirror_x: bool,
+        *,
+        max_hands: int | None = None,
+        ocr_level: str | None = None,
+        ocr_lang_correction: bool | None = None,
+        seg_quality: str | None = None,
+        track_seed: dict[str, float] | None = None,
+        track_clear: bool = False,
+        requested_signals: list[str] | None = None,
+        depth_temporal_alpha: float | None = None,
+        depth_near_percentile: float | None = None,
+        depth_far_percentile: float | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            proc = self._ensure_started()
+            if not proc or not proc.stdin or not proc.stdout:
+                return None
+            payload: dict[str, Any] = {
+                "jpegBase64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "tasks": tasks,
+                "mirrorX": mirror_x,
+                "modelsDir": str(self.models_dir),
+            }
+            if max_hands is not None:
+                payload["maxHands"] = int(max(1, min(6, max_hands)))
+            if ocr_level:
+                payload["ocrLevel"] = str(ocr_level)
+            if ocr_lang_correction is not None:
+                payload["ocrLangCorrection"] = bool(ocr_lang_correction)
+            if seg_quality:
+                payload["segQuality"] = str(seg_quality)
+            if track_seed is not None:
+                payload["trackSeed"] = track_seed
+            if track_clear:
+                payload["trackClear"] = True
+            if requested_signals:
+                payload["requestedSignals"] = list(requested_signals)
+            if depth_temporal_alpha is not None:
+                payload["depthTemporalAlpha"] = float(depth_temporal_alpha)
+            if depth_near_percentile is not None:
+                payload["depthNearPercentile"] = float(depth_near_percentile)
+            if depth_far_percentile is not None:
+                payload["depthFarPercentile"] = float(depth_far_percentile)
+            req = json.dumps(payload)
+            try:
+                proc.stdin.write(req + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    return None
+                parsed = json.loads(line)
+                return parsed if isinstance(parsed, dict) else None
+            except Exception:
+                self.stop()
+                return None
+
+    def stop(self) -> None:
+        if self._proc is not None:
+            proc = self._proc
+            self._proc = None
+            for action in (
+                lambda: proc.stdin.close() if proc.stdin else None,
+                lambda: (proc.terminate(), proc.wait(timeout=1.0)),
+                lambda: proc.stdout.close() if proc.stdout else None,
+            ):
+                try:
+                    action()
+                except Exception:
+                    pass
+
+
+class _NativeAneCameraBridge:
+    """Runs `apple-vision-worker --camera` for locked 60 FPS macOS AVFoundation -> ANE tracking."""
+
+    def __init__(self, binary_path: Path, models_dir: Path, on_frame_cb, on_preview_jpeg_cb=None) -> None:
+        self.binary_path = binary_path
+        self.models_dir = models_dir
+        self._on_frame_cb = on_frame_cb
+        self._on_preview_jpeg_cb = on_preview_jpeg_cb
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._thread: threading.Thread | None = None
+        self.active = False
+        self.device_name: str | None = None
+        self.last_error: str | None = None
+
+    def available(self) -> bool:
+        return self.binary_path.is_file() and os.access(self.binary_path, os.X_OK)
+
+    def start(
+        self,
+        tasks: list[str] | None = None,
+        mirror_x: bool = True,
+        requested_signals: list[str] | None = None,
+        max_hands: int | None = None,
+    ) -> dict[str, Any]:
+        if not self.available():
+            self.last_error = "Apple Vision ANE binary not compiled (run make setup-apple)."
+            return {"ok": False, "active": False, "error": self.last_error}
+        with self._lock:
+            self.stop_unlocked()
+            req_tasks = tasks or ["hands", "face", "body3d", "person-instances"]
+            cmd = [
+                str(self.binary_path),
+                "--camera",
+                "--tasks",
+                ",".join(req_tasks),
+                "--models-dir",
+                str(self.models_dir),
+            ]
+            if max_hands is not None:
+                cmd.extend(["--max-hands", str(max(1, min(6, int(max_hands))))])
+            if requested_signals:
+                cmd.extend(["--requested-signals", ",".join(requested_signals)])
+            if not mirror_x:
+                cmd.append("--no-mirror")
+            self.last_error = None
+            self.device_name = None
+            self._proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            self.active = True
+            self._thread = threading.Thread(target=self._reader_loop, args=(self._proc,), daemon=True)
+            self._thread.start()
+        deadline = time.monotonic() + 0.65
+        while time.monotonic() < deadline and self.active and self.device_name is None and self.last_error is None:
+            time.sleep(0.03)
+        return {
+            "ok": self.active and self.last_error is None,
+            "active": self.active,
+            "deviceName": self.device_name,
+            "error": self.last_error,
+        }
+
+    def _reader_loop(self, proc: subprocess.Popen[str]) -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if not line.strip():
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("ok") is False:
+                    self.last_error = str(msg.get("error") or "Native ANE camera error")
+                    self.active = False
+                    break
+                if msg.get("event") == "camera-started":
+                    self.device_name = str(msg.get("deviceName") or "Mac Built-in Camera")
+                    continue
+                preview_b64 = msg.pop("previewJpegBase64", None)
+                if preview_b64 and self._on_preview_jpeg_cb:
+                    try:
+                        self._on_preview_jpeg_cb(base64.b64decode(preview_b64))
+                    except Exception:
+                        pass
+                self._on_frame_cb(msg)
+        finally:
+            self.active = False
+
+    def stop_unlocked(self) -> None:
+        self.active = False
+        if self._proc is not None:
+            proc = self._proc
+            self._proc = None
+            for action in (
+                lambda: (proc.terminate(), proc.wait(timeout=1.0)),
+                lambda: proc.stdout.close() if proc.stdout else None,
+            ):
+                try:
+                    action()
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        with self._lock:
+            self.stop_unlocked()
+
+
+class PerceptionRouter:
+    """Thread-safe pluggable perception router + SSE broadcaster."""
+
+    def __init__(
+        self,
+        frame_provider=None,
+        profiles_path: Path | None = None,
+        defaults_path: Path | None = None,
+        projects_path: Path | None = None,
+    ) -> None:
+        self._frame_provider = frame_provider
+        data_dir = resolve_tracker_data_dir()
+        using_default_dir = profiles_path is None and defaults_path is None and projects_path is None
+        self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
+        self._defaults_path = defaults_path or (
+            profiles_path.with_name("tracker-defaults.json") if profiles_path else (data_dir / "tracker-defaults.json")
+        )
+        self._stage_cal_path = (
+            profiles_path.with_name("tracker-stage-calibration.json")
+            if profiles_path
+            else (data_dir / "tracker-stage-calibration.json")
+        )
+        self._projects_path = projects_path or (
+            profiles_path.with_name("tracker-projects.json") if profiles_path else (data_dir / "tracker-projects.json")
+        )
+        if using_default_dir:
+            _migrate_legacy_file_if_needed(self._defaults_path, "tracker-defaults.json")
+            _migrate_legacy_file_if_needed(self._profiles_path, "tracker-profiles.json")
+            _migrate_legacy_file_if_needed(self._stage_cal_path, "tracker-stage-calibration.json")
+        self._lock = threading.Lock()
+        self._sg_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._worker_thread: threading.Thread | None = None
+        self._vmc_bridge: Any = None
+        self._broadcast_listeners: list[Any] = []
+        self._apple_vision = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
+        self._native_cam = _NativeAneCameraBridge(
+            APPLE_VISION_BIN,
+            MODELS_DIR,
+            on_frame_cb=self._on_native_ane_frame,
+            on_preview_jpeg_cb=frame_provider.push_jpeg_frame if frame_provider else None,
+        )
+        self._sota = SotaRunnerPool(MODELS_DIR)
+        self._preprocess = DarkRoomPreprocessor()
+        self._scene_graph = MultiSubjectSceneGraph()
+
+        self._has_cv2 = _has_module("cv2")
+        self._has_numpy = _has_module("numpy")
+        self._has_mediapipe = _has_module("mediapipe")
+        self._has_ort = _has_module("onnxruntime")
+        self._has_rtmlib = _has_module("rtmlib")
+        self._has_mlx = _has_module("mlx")
+        self._has_mlx_vlm = _has_module("mlx_vlm")
+        self._has_ultralytics = _has_module("ultralytics")
+        self._has_insightface = _has_module("insightface")
+        self._has_elsed = _has_module("pyelsed")
+
+        self.mirror_x = True
+        self.edge_threshold = 44
+        self.dark_room_boost = False
+        self.open_vocab_prompts: list[str] = ["person", "cup", "phone", "laptop", "controller", "book"]
+        self.vlm_prompt: str = "Briefly describe the people, actions, and key objects visible in this scene."
+        self.active_profile_id: str | None = "sky-navigation"
+        self._custom_profiles: dict[str, dict[str, Any]] = self._load_custom_profiles()
+        self._defaults_state: dict[str, Any] | None = self._load_defaults_state()
+        self._projects: dict[str, dict[str, Any]] = self._load_projects()
+        self._stage_calibration: dict[str, Any] | None = self._load_stage_calibration()
+        if isinstance(self._stage_calibration, dict):
+            self._scene_graph.set_stage_box(self._stage_calibration.get("stageBoxM"))
+
+        self.routing: dict[str, dict[str, Any]] = {
+            "hands": {"enabled": False, "primaryEngineId": "backend:apple-vision-hands", "fallbackEngineId": "browser:mediapipe-hands", "compareEngineId": None},
+            "face": {"enabled": False, "primaryEngineId": "backend:apple-vision-face", "fallbackEngineId": "browser:mediapipe-face", "compareEngineId": None},
+            "pose": {"enabled": False, "primaryEngineId": "backend:apple-vision-body3d", "fallbackEngineId": "browser:mediapipe-holistic", "compareEngineId": None},
+            "subjects": {"enabled": False, "primaryEngineId": "backend:botsort", "fallbackEngineId": "browser:iou-tracker", "compareEngineId": None},
+            "segmentation": {"enabled": False, "primaryEngineId": "backend:apple-vision-person-instances", "fallbackEngineId": "browser:mediapipe-holistic", "compareEngineId": None},
+            "depth": {"enabled": False, "primaryEngineId": "backend:depth-anything-v2-onnx", "fallbackEngineId": "browser:depth-proxy", "compareEngineId": None},
+            "objects": {"enabled": False, "primaryEngineId": "backend:apriltag-aruco", "fallbackEngineId": None, "compareEngineId": None},
+            "motion": {"enabled": False, "primaryEngineId": "backend:opencv-flow-lk", "fallbackEngineId": None, "compareEngineId": None},
+            "geometry": {"enabled": False, "primaryEngineId": "backend:elsed-lines", "fallbackEngineId": "browser:sobel-hough", "compareEngineId": None},
+            "semantics": {"enabled": False, "primaryEngineId": "backend:apple-vision-ocr", "fallbackEngineId": None, "compareEngineId": None},
+            "audio": {"enabled": False, "primaryEngineId": "backend:silero-vad", "fallbackEngineId": "browser:webaudio-vad", "compareEngineId": None},
+            "preprocess": {"enabled": False, "primaryEngineId": "backend:opencv-clahe-gamma", "fallbackEngineId": "browser:canvas-clahe-gamma", "compareEngineId": None},
+            "acoustic": {"enabled": False, "primaryEngineId": "backend:yamnet-events", "fallbackEngineId": "browser:webaudio-acoustic", "compareEngineId": None},
+            "affect": {"enabled": False, "primaryEngineId": "browser:arkit-affect-52", "fallbackEngineId": "browser:arkit-affect-52", "compareEngineId": None},
+            "biometrics": {"enabled": False, "primaryEngineId": "browser:rppg-pos-chrom", "fallbackEngineId": "browser:rppg-pos-chrom", "compareEngineId": None},
+            "optics": {"enabled": False, "primaryEngineId": "backend:apple-vision-saliency", "fallbackEngineId": "browser:canvas-light-probe", "compareEngineId": None},
+            "pointTrack": {"enabled": False, "primaryEngineId": "backend:opencv-csrt-track", "fallbackEngineId": "browser:point-track-ncc", "compareEngineId": None},
+            "grounding": {"enabled": False, "primaryEngineId": "backend:mlx-molmo", "fallbackEngineId": "browser:florence2-webgpu", "compareEngineId": None},
+            "scene3d": {"enabled": False, "primaryEngineId": "backend:depth-pointcloud-3d", "fallbackEngineId": None, "compareEngineId": None},
+            "wildlifeDocs": {"enabled": False, "primaryEngineId": "backend:apple-vision-document", "fallbackEngineId": None, "compareEngineId": None},
+        }
+
+        self.registry = BackendPluginRegistry()
+        register_builtin_plugins(self.registry, self, MODELS_DIR)
+
+        self._latencies: dict[str, deque[float]] = {}
+        self._seq = 0
+        self._latest_frame: dict[str, Any] = self._empty_frame()
+        self._last_jpeg: bytes | None = None
+        self._last_http_infer_at: float = 0.0
+        self._subscribers: set[queue.Queue[str]] = set()
+        self._control_subscribers: set[queue.Queue[str]] = set()
+        self._zero_dce_sess: Any = None
+        self._zero_dce_checked = False
+        self._last_sweep_mono = time.monotonic()
+
+    # ------------------------------------------------------------------
+    # Persistence: Canonical Defaults + Legacy Profiles Compat
+    # ------------------------------------------------------------------
+    def _load_defaults_state(self) -> dict[str, Any] | None:
+        try:
+            if self._defaults_path.is_file():
+                parsed = json.loads(self._defaults_path.read_text(encoding="utf-8"))
+                return parsed if isinstance(parsed, dict) else None
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def get_defaults(self) -> dict[str, Any]:
+        with self._lock:
+            return {"ok": True, "defaults": dict(self._defaults_state) if self._defaults_state else None}
+
+    def save_defaults(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            return {"ok": False, "error": "Defaults payload must be a JSON object"}
+        with self._lock:
+            self._defaults_state = dict(payload)
+            try:
+                self._defaults_path.parent.mkdir(parents=True, exist_ok=True)
+                self._defaults_path.write_text(json.dumps(self._defaults_state, indent=2), encoding="utf-8")
+            except OSError:
+                pass
+            saved = dict(self._defaults_state)
+        self.broadcast_control_event({"type": "defaults_updated", "updatedAtMs": int(time.time() * 1000)})
+        return {"ok": True, "defaults": saved}
+
+    # ------------------------------------------------------------------
+    # Control-Plane SSE Subscribers (Zero video frames; works in webcam mode!)
+    # ------------------------------------------------------------------
+    def subscribe_control(self) -> queue.Queue[str]:
+        q: queue.Queue[str] = queue.Queue(maxsize=32)
+        with self._lock:
+            self._control_subscribers.add(q)
+        return q
+
+    def unsubscribe_control(self, q: queue.Queue[str]) -> None:
+        with self._lock:
+            self._control_subscribers.discard(q)
+
+    def broadcast_control_event(self, event: dict[str, Any]) -> None:
+        serialized = json.dumps(event)
+        with self._lock:
+            subs = list(self._control_subscribers)
+        for q in subs:
+            try:
+                q.put_nowait(serialized)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    q.put_nowait(serialized)
+                except queue.Full:
+                    pass
+
+    # ------------------------------------------------------------------
+    # Persistence: Independent Powered Projects Registry (`tracker-projects.json`)
+    # ------------------------------------------------------------------
+    def _load_projects(self) -> dict[str, dict[str, Any]]:
+        try:
+            if self._projects_path.is_file():
+                parsed = json.loads(self._projects_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    raw_items = parsed.get("projects") if isinstance(parsed.get("projects"), list) else []
+                    out: dict[str, dict[str, Any]] = {}
+                    for item in raw_items:
+                        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                            out[item["id"].strip()] = item
+                    return out
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _persist_projects_unlocked(self) -> None:
+        try:
+            self._projects_path.parent.mkdir(parents=True, exist_ok=True)
+            ordered = sorted(
+                self._projects.values(),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+            payload = {"schemaVersion": 1, "projects": ordered}
+            self._projects_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def project_count(self) -> int:
+        with self._lock:
+            return len(self._projects)
+
+    def list_projects(self) -> dict[str, Any]:
+        with self._lock:
+            ordered = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+            return {
+                "ok": True,
+                "projects": ordered,
+                "defaults": dict(self._defaults_state) if self._defaults_state else None,
+            }
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        pid = project_id.strip().lower()
+        with self._lock:
+            rec = self._projects.get(pid)
+            if not rec:
+                return {"ok": False, "error": f"Project '{pid}' not found"}
+            return {
+                "ok": True,
+                "project": dict(rec),
+                "defaults": dict(self._defaults_state) if self._defaults_state else None,
+            }
+
+    def register_project(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(manifest, dict):
+            return {"ok": False, "error": "Project manifest must be a JSON object"}
+        pid = str(manifest.get("id") or "").strip().lower()
+        if not pid or not PROJECT_ID_RE.match(pid):
+            return {"ok": False, "error": "Invalid project id (expected lowercase kebab-case slug)"}
+
+        now_ms = int(time.time() * 1000)
+        raw_cats = manifest.get("categories")
+        declared_cats = [str(c).strip() for c in raw_cats if isinstance(c, str) and c.strip()] if isinstance(raw_cats, list) else ["hands"]
+        if not declared_cats:
+            declared_cats = ["hands"]
+        raw_actions = manifest.get("actions")
+        declared_actions = [str(a).strip() for a in raw_actions if isinstance(a, str) and a.strip()] if isinstance(raw_actions, list) else []
+
+        rec_models = manifest.get("recommendedModels") if isinstance(manifest.get("recommendedModels"), dict) else {}
+        default_bindings = manifest.get("defaultActionBindings") if isinstance(manifest.get("defaultActionBindings"), dict) else {}
+
+        with self._lock:
+            existing = self._projects.get(pid)
+            if existing is None:
+                record: dict[str, Any] = {
+                    "id": pid,
+                    "name": str(manifest.get("name") or pid).strip()[:80],
+                    "description": str(manifest.get("description") or "").strip()[:240],
+                    "url": str(manifest.get("url") or "").strip()[:260] or None,
+                    "categories": list(dict.fromkeys(declared_cats)),
+                    "modelOverrides": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
+                    "modelParamOverrides": {},
+                    "actions": list(dict.fromkeys(declared_actions)),
+                    "actionBindings": dict(default_bindings),
+                    "interactionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
+                    "calibrationOverrides": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
+                    "actionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
+                    "activeStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
+                    "manifestDefaults": {
+                        "categories": list(dict.fromkeys(declared_cats)),
+                        "recommendedModels": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
+                        "actions": list(dict.fromkeys(declared_actions)),
+                        "defaultActionBindings": dict(default_bindings),
+                        "defaultStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
+                        "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
+                        "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
+                        "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
+                    },
+                    "lastSeenAtMs": now_ms,
+                    "updatedAtMs": now_ms,
+                }
+                self._projects[pid] = record
+                changed_persisted = True
+            else:
+                # Idempotent re-registration: refresh metadata & lastSeenAtMs while strictly preserving user overrides!
+                updated = dict(existing)
+                prev_url = updated.get("url")
+                prev_name = updated.get("name")
+                prev_desc = updated.get("description")
+                if isinstance(manifest.get("name"), str) and manifest["name"].strip():
+                    updated["name"] = manifest["name"].strip()[:80]
+                if isinstance(manifest.get("description"), str):
+                    updated["description"] = manifest["description"].strip()[:240]
+                if isinstance(manifest.get("url"), str) and manifest["url"].strip():
+                    updated["url"] = manifest["url"].strip()[:260]
+                # Merge any newly declared categories or actions without clobbering existing pins/bindings
+                merged_cats = list(dict.fromkeys([*(updated.get("categories") or []), *declared_cats]))
+                merged_actions = list(dict.fromkeys([*(updated.get("actions") or []), *declared_actions]))
+                merged_bindings = dict(updated.get("actionBindings") or {})
+                for aid, bind in default_bindings.items():
+                    if aid not in merged_bindings and isinstance(bind, dict):
+                        merged_bindings[aid] = bind
+                updated["categories"] = merged_cats
+                updated["actions"] = merged_actions
+                updated["actionBindings"] = merged_bindings
+                updated["manifestDefaults"] = {
+                    "categories": list(dict.fromkeys(declared_cats)),
+                    "recommendedModels": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
+                    "actions": list(dict.fromkeys(declared_actions)),
+                    "defaultActionBindings": dict(default_bindings),
+                    "defaultStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
+                    "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
+                    "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
+                    "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
+                }
+                updated["lastSeenAtMs"] = now_ms
+                changed_persisted = (
+                    updated.get("url") != prev_url
+                    or updated.get("name") != prev_name
+                    or updated.get("description") != prev_desc
+                    or updated["categories"] != (existing.get("categories") or [])
+                    or updated["actions"] != (existing.get("actions") or [])
+                )
+                self._projects[pid] = updated
+                record = updated
+
+            if changed_persisted:
+                self._persist_projects_unlocked()
+            out_record = dict(record)
+            out_defaults = dict(self._defaults_state) if self._defaults_state else None
+            out_all = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+
+        self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "updatedAtMs": out_record["updatedAtMs"]})
+        return {"ok": True, "project": out_record, "projects": out_all, "defaults": out_defaults}
+
+    def update_project(self, project_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        pid = project_id.strip().lower()
+        if not isinstance(patch, dict):
+            return {"ok": False, "error": "Project update patch must be a JSON object"}
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            existing = self._projects.get(pid)
+            if existing is None:
+                return {"ok": False, "error": f"Project '{pid}' not found"}
+            updated = dict(existing)
+            if patch.get("reset") is True and isinstance(existing.get("manifestDefaults"), dict):
+                md = existing["manifestDefaults"]
+                updated["categories"] = list(md.get("categories") or ["hands"])
+                updated["modelOverrides"] = dict(md.get("recommendedModels") or {})
+                updated["modelParamOverrides"] = {}
+                updated["actions"] = list(md.get("actions") or [])
+                updated["actionBindings"] = dict(md.get("defaultActionBindings") or {})
+                updated["activeStackId"] = md.get("defaultStackId")
+                updated["calibrationOverrides"] = md.get("defaultCalibration")
+                updated["actionShapers"] = md.get("defaultActionShapers")
+                updated["interactionConfig"] = md.get("defaultInteractionConfig")
+            else:
+                for key in (
+                    "name",
+                    "description",
+                    "url",
+                    "categories",
+                    "modelOverrides",
+                    "modelParamOverrides",
+                    "actions",
+                    "actionBindings",
+                    "interactionConfig",
+                    "calibrationOverrides",
+                    "actionShapers",
+                    "activeStackId",
+                ):
+                    if key in patch:
+                        updated[key] = patch[key]
+            updated["updatedAtMs"] = max(now_ms, int(existing.get("updatedAtMs") or 0) + 1)
+            self._projects[pid] = updated
+            self._persist_projects_unlocked()
+            out_record = dict(updated)
+            out_all = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+        self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "updatedAtMs": out_record["updatedAtMs"]})
+        return {"ok": True, "project": out_record, "projects": out_all}
+
+    def heartbeat_project(self, project_id: str, url: str | None = None) -> dict[str, Any]:
+        pid = project_id.strip().lower()
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            existing = self._projects.get(pid)
+            if existing is None:
+                return {"ok": False, "error": f"Project '{pid}' not found"}
+            existing["lastSeenAtMs"] = now_ms
+            if url and isinstance(url, str) and url.strip():
+                existing["url"] = url.strip()[:260]
+            return {"ok": True, "projectId": pid, "lastSeenAtMs": now_ms, "updatedAtMs": existing.get("updatedAtMs")}
+
+    def delete_project(self, project_id: str) -> dict[str, Any]:
+        pid = project_id.strip().lower()
+        with self._lock:
+            removed = self._projects.pop(pid, None)
+            if removed is None:
+                return {"ok": False, "error": f"Project '{pid}' not found"}
+            self._persist_projects_unlocked()
+            out_all = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+        self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "deleted": True, "updatedAtMs": int(time.time() * 1000)})
+        return {"ok": True, "deletedId": pid, "projects": out_all}
+
+    def _load_stage_calibration(self) -> dict[str, Any] | None:
+        try:
+            if self._stage_cal_path.is_file():
+                parsed = json.loads(self._stage_cal_path.read_text(encoding="utf-8"))
+                return parsed if isinstance(parsed, dict) else None
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def get_stage_calibration(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "calibration": dict(self._stage_calibration) if self._stage_calibration else None,
+            }
+
+    def save_stage_calibration(self, payload: dict[str, Any] | None) -> dict[str, Any]:
+        with self._lock:
+            if payload is None or payload.get("clear") is True:
+                self._stage_calibration = None
+                self._scene_graph.set_stage_box(None)
+                try:
+                    if self._stage_cal_path.is_file():
+                        self._stage_cal_path.unlink()
+                except OSError:
+                    pass
+                return {"ok": True, "calibration": None}
+            cal = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else payload
+            self._stage_calibration = dict(cal)
+            self._scene_graph.set_stage_box(self._stage_calibration.get("stageBoxM"))
+            try:
+                self._stage_cal_path.parent.mkdir(parents=True, exist_ok=True)
+                self._stage_cal_path.write_text(json.dumps(self._stage_calibration, indent=2), encoding="utf-8")
+            except OSError:
+                pass
+            return {"ok": True, "calibration": dict(self._stage_calibration)}
+
+    def attach_vmc_bridge(self, bridge: Any) -> None:
+        self._vmc_bridge = bridge
+
+    def add_broadcast_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb not in self._broadcast_listeners:
+                self._broadcast_listeners.append(cb)
+
+    def remove_broadcast_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb in self._broadcast_listeners:
+                self._broadcast_listeners.remove(cb)
+
+    def _load_custom_profiles(self) -> dict[str, dict[str, Any]]:
+        try:
+            if self._profiles_path.is_file():
+                raw = json.loads(self._profiles_path.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    return {str(p["id"]): p for p in raw if isinstance(p, dict) and p.get("id")}
+                if isinstance(raw, dict):
+                    return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _save_custom_profiles(self) -> None:
+        try:
+            self._profiles_path.parent.mkdir(parents=True, exist_ok=True)
+            self._profiles_path.write_text(
+                json.dumps(list(self._custom_profiles.values()), indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def get_profiles(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "ok": True,
+                "activeProfileId": self.active_profile_id,
+                "profiles": [dict(p) for p in self._custom_profiles.values()],
+            }
+
+    def save_profile(self, profile: dict[str, Any]) -> dict[str, Any]:
+        pid = str(profile.get("id") or "").strip()
+        if not pid:
+            return {"ok": False, "error": "Profile requires non-empty id"}
+        with self._lock:
+            self._custom_profiles[pid] = dict(profile)
+            self._save_custom_profiles()
+        return {"ok": True, "profile": profile, "profiles": self.get_profiles()["profiles"]}
+
+    def apply_profile(self, profile_id: str) -> dict[str, Any]:
+        with self._lock:
+            prof = self._custom_profiles.get(profile_id)
+        if not prof:
+            return {"ok": False, "error": f"Unknown profileId '{profile_id}'"}
+        enabled = set(prof.get("enabledModalities") or [])
+        overrides = prof.get("routerOverrides") or {}
+        cal = prof.get("calibrationOverrides") or {}
+        with self._lock:
+            for mod in self.routing:
+                ov = overrides.get(mod) or {}
+                self.routing[mod]["enabled"] = bool(ov.get("enabled", mod in enabled))
+                if ov.get("primaryEngineId"):
+                    self.routing[mod]["primaryEngineId"] = self.registry.resolve_id(str(ov["primaryEngineId"]))
+                if "fallbackEngineId" in ov:
+                    self.routing[mod]["fallbackEngineId"] = ov["fallbackEngineId"]
+            if isinstance(cal.get("darkRoomBoost"), bool):
+                self.dark_room_boost = cal["darkRoomBoost"]
+            if isinstance(cal.get("operatorLockMode"), str):
+                self._scene_graph.operator_lock_mode = cal["operatorLockMode"]
+            if isinstance(cal.get("maxSubjects"), int):
+                self._scene_graph.max_subjects = max(1, min(12, cal["maxSubjects"]))
+            if isinstance(cal.get("openVocabPrompts"), list):
+                self.open_vocab_prompts = [str(p) for p in cal["openVocabPrompts"] if str(p).strip()]
+            self.active_profile_id = profile_id
+        state = self.get_router_state()
+        state["appliedProfile"] = prof
+        return state
+
+    # ------------------------------------------------------------------
+    # Dynamic Registry Endpoint (`POST /api/registry/register`)
+    # ------------------------------------------------------------------
+    def register_external(self, payload: dict[str, Any]) -> dict[str, Any]:
+        res = self.registry.register_external(payload)
+        if res.get("ok"):
+            cat = str(res["category"])
+            mid = str(res["registeredId"])
+            with self._lock:
+                if cat not in self.routing:
+                    self.routing[cat] = {
+                        "enabled": False,
+                        "primaryEngineId": mid,
+                        "fallbackEngineId": None,
+                        "compareEngineId": None,
+                    }
+            res["engines"] = self.engine_catalog()
+            res["categories"] = self.registry.list_categories()
+        return res
+
+    # ------------------------------------------------------------------
+    # Empty Frame & Metrics
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _empty_frame() -> dict[str, Any]:
+        return {
+            "schemaVersion": 1,
+            "frameSeq": 0,
+            "timestampMs": int(time.time() * 1000),
+            "source": {"kind": "backend-stream", "width": 0, "height": 0, "fps": 0, "mirrored": True},
+            "hands": [],
+            "face": None,
+            "pose": None,
+            "depth": None,
+            "edges": None,
+            "lines": [],
+            "segmentation": None,
+            "trackedPoints": [],
+            "motionFlow": None,
+            "normals": None,
+            "subjects": [],
+            "primarySubjectId": None,
+            "faces": [],
+            "poses": [],
+            "objects": [],
+            "instanceMasks": None,
+            "bodyParts": None,
+            "semantics": None,
+            "audio": None,
+            "calibration3d": None,
+            "preprocess": None,
+            "customOutputs": {},
+            "routingStatus": {},
+            "controls": {
+                "active": False,
+                "pointer": None,
+                "panVelocity": {"x": 0, "y": 0},
+                "scaleVelocity": 0,
+                "headParallax": {"x": 0, "y": 0, "z": 0},
+                "gesture": "idle",
+                "pinchStrength": 0,
+                "primaryTapSeq": 0,
+                "dismissSeq": 0,
+                "resetViewSeq": 0,
+            },
+            "activeEngines": {},
+            "compare": None,
+            "timingsMs": {},
+        }
+
+    def _record_latency(self, engine_id: str, ms: float) -> None:
+        buf = self._latencies.setdefault(engine_id, deque(maxlen=40))
+        buf.append(ms)
+
+    def _latency_stats(self, engine_id: str) -> tuple[float | None, float | None]:
+        buf = self._latencies.get(engine_id)
+        if not buf:
+            return None, None
+        vals = sorted(buf)
+        avg = sum(vals) / len(vals)
+        p95 = vals[min(len(vals) - 1, int(len(vals) * 0.95))]
+        return round(avg, 2), round(p95, 2)
+
+    def capabilities(self) -> list[str]:
+        caps = [
+            "blackmagic-srt",
+            "sse-stream",
+            "external-ingest",
+            "perception-router",
+            "plugin-registry-v3",
+            "multi-subject-mot",
+            "defaults-v3",
+            "projects-v1",
+            "control-events",
+            "studio-static",
+            "projector-calibration",
+            "vmc-osc-60hz",
+        ]
+        if self._broadcast_listeners:
+            caps.append("ws-stream")
+        if self._apple_vision.available():
+            caps.extend(["apple-vision-ane", "native-ane-60fps", "ane-4person-instances", "ane-ocr-barcodes", "ane-optical-flow"])
+        if self._has_cv2 and self._has_numpy:
+            caps.extend(["opencv-geometry", "optical-flow-lk", "apriltag-6dof", "dark-room-clahe"])
+        if self._has_mediapipe:
+            caps.append("mediapipe-python")
+        if self._has_ort:
+            caps.append("onnx-runtime")
+        if self._has_rtmlib:
+            caps.append("rtmw3d-133pt")
+        if self._has_mlx:
+            caps.append("apple-mlx")
+        if self._has_mlx_vlm:
+            caps.append("mlx-vlm")
+        if self._has_ultralytics:
+            caps.append("ultralytics-yoloe")
+        if self._has_insightface:
+            caps.append("insightface-reid")
+        if (
+            (MODELS_DIR / "depth-anything-v2-small-fp16.onnx").is_file()
+            or (MODELS_DIR / "depth-anything-v3-small.onnx").is_file()
+            or (MODELS_DIR / "depth-anything-v2-small.onnx").is_file()
+            or (MODELS_DIR / "da3-small-onnx" / "onnx" / "model.onnx").is_file()
+        ):
+            caps.append("neural-video-depth")
+        if (MODELS_DIR / "DepthAnythingV2SmallF16.mlpackage").exists() or (
+            MODELS_DIR / "DepthAnything3Small.mlpackage"
+        ).exists():
+            caps.append("coreml-ane-depth")
+        if (MODELS_DIR / "da2-metric-indoor-small" / "model.safetensors").is_file():
+            caps.append("metric-indoor-depth")
+        if (MODELS_DIR / "rvm_mobilenetv3_fp32.onnx").is_file() or (MODELS_DIR / "rvm_mobilenetv3_fp16.onnx").is_file():
+            caps.append("rvm-hair-matting")
+        if (MODELS_DIR / "silero_vad.onnx").is_file():
+            caps.append("silero-vad-onnx")
+        return caps
+
+    def engine_catalog(self) -> list[dict[str, Any]]:
+        return self.registry.list_engines(self.routing, self._latency_stats)
+
+    def get_router_state(self) -> dict[str, Any]:
+        with self._lock:
+            active_mods = [m for m, cfg in self.routing.items() if cfg.get("enabled")]
+            return {
+                "ok": True,
+                "engines": self.engine_catalog(),
+                "categories": self.registry.list_categories(),
+                "routing": {k: dict(v) for k, v in self.routing.items()},
+                "activeModalities": active_mods,
+                "activeProfileId": self.active_profile_id,
+                "mirrorX": self.mirror_x,
+                "edgeThreshold": self.edge_threshold,
+                "darkRoomBoost": self.dark_room_boost,
+                "openVocabPrompts": list(self.open_vocab_prompts),
+                "vlmPrompt": self.vlm_prompt,
+                "operatorLockMode": self._scene_graph.operator_lock_mode,
+                "pinnedSubjectId": self._scene_graph.pinned_subject_id,
+            }
+
+    def update_router(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            routing_patch = payload.get("routing")
+            if isinstance(routing_patch, dict):
+                for mod, patch in routing_patch.items():
+                    if not isinstance(patch, dict):
+                        continue
+                    if mod not in self.routing:
+                        self.routing[mod] = {
+                            "enabled": False,
+                            "primaryEngineId": "",
+                            "fallbackEngineId": None,
+                            "compareEngineId": None,
+                        }
+                    for key in ("enabled", "primaryEngineId", "fallbackEngineId", "compareEngineId"):
+                        if key in patch:
+                            val = patch[key]
+                            if key == "primaryEngineId" and isinstance(val, str):
+                                val = self.registry.resolve_id(val)
+                            self.routing[mod][key] = val
+            if isinstance(payload.get("mirrorX"), bool):
+                self.mirror_x = payload["mirrorX"]
+            if isinstance(payload.get("edgeThreshold"), (int, float)):
+                self.edge_threshold = max(10, min(180, int(payload["edgeThreshold"])))
+            if isinstance(payload.get("darkRoomBoost"), bool):
+                self.dark_room_boost = payload["darkRoomBoost"]
+            if isinstance(payload.get("openVocabPrompts"), list):
+                self.open_vocab_prompts = [str(p).strip() for p in payload["openVocabPrompts"] if str(p).strip()]
+            if isinstance(payload.get("vlmPrompt"), str) and payload["vlmPrompt"].strip():
+                self.vlm_prompt = payload["vlmPrompt"].strip()
+            if isinstance(payload.get("operatorLockMode"), str):
+                self._scene_graph.operator_lock_mode = payload["operatorLockMode"]
+            if "pinnedSubjectId" in payload:
+                val = payload["pinnedSubjectId"]
+                self._scene_graph.pinned_subject_id = str(val) if val else None
+        return self.get_router_state()
+
+    # ------------------------------------------------------------------
+    # Native Camera, Apple Vision Batch Application & Scene Graph Fusion
+    # ------------------------------------------------------------------
+    def native_camera_status(self) -> dict[str, Any]:
+        return {
+            "available": self._native_cam.available(),
+            "active": self._native_cam.active,
+            "deviceName": self._native_cam.device_name,
+            "lastError": self._native_cam.last_error,
+        }
+
+    def start_native_camera(
+        self,
+        tasks: list[str] | None = None,
+        mirror_x: bool | None = None,
+        requested_signals: list[str] | None = None,
+        max_hands: int | None = None,
+    ) -> dict[str, Any]:
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        return self._native_cam.start(
+            tasks=tasks,
+            mirror_x=eff_mirror,
+            requested_signals=requested_signals,
+            max_hands=max_hands,
+        )
+
+    def stop_native_camera(self) -> dict[str, Any]:
+        self._native_cam.stop()
+        return {"ok": True, "active": False}
+
+    def _on_native_ane_frame(self, av_res: dict[str, Any]) -> None:
+        dt_ms = float(av_res.get("latencyMs") or 0.0)
+        patch: dict[str, Any] = {
+            "source": {
+                "kind": "native-ane",
+                "width": int(av_res.get("width") or 1280),
+                "height": int(av_res.get("height") or 720),
+                "fps": round(1000.0 / max(16.0, dt_ms), 1) if dt_ms > 0 else 60,
+                "mirrored": self.mirror_x,
+            },
+            "activeEngines": {},
+            "timingsMs": {},
+            "routingStatus": {},
+        }
+        self._apply_apple_vision_result(av_res, dt_ms, patch)
+        src_w = float(patch["source"]["width"] or 1280)
+        src_h = float(patch["source"]["height"] or 720)
+        enrich_hands_list(
+            patch.get("hands"),
+            aspect_ratio=src_w / max(1.0, src_h),
+            mirrored=self.mirror_x,
+        )
+        for cat, eng_id in patch["activeEngines"].items():
+            patch["routingStatus"][cat] = {
+                "requestedModelId": eng_id,
+                "actualModelId": eng_id,
+                "runtimeTag": "ANE",
+                "state": "live",
+                "epoch": 0,
+                "latencyMs": round(dt_ms, 2),
+                "framesFromModel": 1,
+            }
+        self._fuse_subjects_into_patch(patch)
+        self.ingest_external_frame(patch)
+
+    def _apply_apple_vision_result(
+        self,
+        av_res: dict[str, Any],
+        dt_ms: float,
+        patch: dict[str, Any],
+        av_tasks: list[str] | None = None,
+    ) -> None:
+        tasks_set = set(av_tasks or [])
+        if "hands" in av_res:
+            patch["hands"] = av_res["hands"]
+            patch["activeEngines"]["hands"] = "backend:apple-vision-hands"
+            patch["timingsMs"]["backend:apple-vision-hands"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-hands", dt_ms)
+        if "faces" in av_res:
+            patch["faces"] = av_res["faces"]
+        if "face" in av_res:
+            patch["face"] = av_res["face"]
+            patch["activeEngines"]["face"] = "backend:apple-vision-face"
+            patch["timingsMs"]["backend:apple-vision-face"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-face", dt_ms)
+        if "poses" in av_res:
+            patch["poses"] = av_res["poses"]
+        if "pose" in av_res:
+            patch["pose"] = av_res["pose"]
+            default_pose_eng = (
+                "backend:apple-vision-body2d"
+                if "body2d" in tasks_set and "body3d" not in tasks_set
+                else "backend:apple-vision-body3d"
+            )
+            pose_eng = (av_res.get("pose") or {}).get("engineId") or default_pose_eng
+            patch["activeEngines"]["pose"] = pose_eng
+            patch["timingsMs"][pose_eng] = round(dt_ms, 2)
+            self._record_latency(pose_eng, dt_ms)
+        if "instanceMasks" in av_res and av_res["instanceMasks"] is not None:
+            patch["instanceMasks"] = av_res["instanceMasks"]
+            seg_eng = av_res["instanceMasks"].get("engineId") or "backend:apple-vision-person-instances"
+            patch["activeEngines"]["segmentation"] = seg_eng
+            patch["timingsMs"][seg_eng] = round(dt_ms, 2)
+            self._record_latency(seg_eng, dt_ms)
+        if "segmentation" in av_res:
+            patch["segmentation"] = av_res["segmentation"]
+            default_seg_eng = (
+                "backend:apple-vision-foreground-lift"
+                if "foreground" in tasks_set
+                else "backend:apple-vision-person-instances"
+                if "person-instances" in tasks_set
+                else "backend:apple-vision-seg"
+            )
+            seg_eng = (av_res.get("segmentation") or {}).get("engineId") or default_seg_eng
+            patch["activeEngines"].setdefault("segmentation", seg_eng)
+            patch["timingsMs"].setdefault(seg_eng, round(dt_ms, 2))
+            self._record_latency(seg_eng, dt_ms)
+        if "motionFlow" in av_res and av_res["motionFlow"] is not None:
+            patch["motionFlow"] = av_res["motionFlow"]
+            patch["activeEngines"]["motion"] = "backend:apple-vision-flow"
+            patch["timingsMs"]["backend:apple-vision-flow"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-flow", dt_ms)
+        if "ocrBlocks" in av_res:
+            sem = dict(patch.get("semantics") or {"updatedAtMs": int(time.time() * 1000)})
+            sem["ocrBlocks"] = av_res["ocrBlocks"]
+            sem["engineId"] = "backend:apple-vision-ocr"
+            patch["semantics"] = sem
+            patch["activeEngines"]["semantics"] = "backend:apple-vision-ocr"
+            patch["timingsMs"]["backend:apple-vision-ocr"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-ocr", dt_ms)
+        if "barcodes" in av_res:
+            sem = dict(patch.get("semantics") or {"updatedAtMs": int(time.time() * 1000)})
+            sem["fiducials"] = list(sem.get("fiducials") or []) + list(av_res["barcodes"])
+            sem.setdefault("engineId", "backend:apple-vision-barcodes")
+            patch["semantics"] = sem
+            if "barcodes" in tasks_set:
+                patch["activeEngines"].setdefault("objects", "backend:apple-vision-barcodes")
+            patch["activeEngines"].setdefault("semantics", "backend:apple-vision-barcodes")
+            patch["timingsMs"]["backend:apple-vision-barcodes"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-barcodes", dt_ms)
+        if "sceneTags" in av_res and isinstance(av_res["sceneTags"], list):
+            sem = dict(patch.get("semantics") or {"updatedAtMs": int(time.time() * 1000)})
+            sem["sceneTags"] = [
+                {
+                    "label": str(t.get("label") or ""),
+                    "score": round(float(t.get("score", t.get("confidence", 0.0))), 3),
+                }
+                for t in av_res["sceneTags"]
+                if isinstance(t, dict) and t.get("label")
+            ]
+            sem.setdefault("engineId", "backend:apple-vision-classify")
+            patch["semantics"] = sem
+            if "scene-classify" in tasks_set:
+                patch["activeEngines"]["semantics"] = "backend:apple-vision-classify"
+            else:
+                patch["activeEngines"].setdefault("semantics", "backend:apple-vision-classify")
+            patch["timingsMs"]["backend:apple-vision-classify"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-classify", dt_ms)
+        if "depth" in av_res and av_res["depth"] is not None:
+            patch["depth"] = av_res["depth"]
+            d_eng = av_res["depth"].get("engineId") or (
+                "backend:da2-coreml"
+                if "coreml-depth-v2" in tasks_set
+                else "backend:apple-depth-pro"
+                if "coreml-depth-pro" in tasks_set
+                else "backend:da3-coreml"
+            )
+            patch["activeEngines"]["depth"] = d_eng
+            patch["timingsMs"][d_eng] = round(dt_ms, 2)
+            self._record_latency(d_eng, dt_ms)
+        if "normals" in av_res and av_res["normals"] is not None:
+            patch["normals"] = av_res["normals"]
+        if "saliency" in av_res and av_res["saliency"] is not None:
+            sal = av_res["saliency"]
+            op = dict(
+                patch.get("optics")
+                or {
+                    "lightDir": {"x": 0.0, "y": 0.35, "z": 0.93},
+                    "kelvin": 5400,
+                    "sharpness": 0.8,
+                    "smudgeScore": 0.0,
+                    "aestheticsScore": None,
+                }
+            )
+            op["saliencyGridBase64"] = sal.get("saliencyGridBase64")
+            op["saliencyWidth"] = sal.get("saliencyWidth", 32)
+            op["saliencyHeight"] = sal.get("saliencyHeight", 18)
+            op["salientBoxes"] = sal.get("salientBoxes") or []
+            op["engineId"] = "backend:apple-vision-saliency"
+            patch["optics"] = op
+            patch["activeEngines"]["optics"] = "backend:apple-vision-saliency"
+            patch["timingsMs"]["backend:apple-vision-saliency"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-saliency", dt_ms)
+        if "aesthetics" in av_res and av_res["aesthetics"] is not None:
+            ae = av_res["aesthetics"]
+            op = dict(
+                patch.get("optics")
+                or {
+                    "lightDir": {"x": 0.0, "y": 0.35, "z": 0.93},
+                    "kelvin": 5400,
+                    "sharpness": 0.85,
+                    "smudgeScore": 0.0,
+                    "aestheticsScore": None,
+                }
+            )
+            op["aestheticsScore"] = ae.get("aestheticsScore")
+            op["smudgeScore"] = ae.get("smudgeScore", 0.0)
+            op["engineId"] = "backend:apple-vision-aesthetics"
+            patch["optics"] = op
+            patch["activeEngines"]["optics"] = "backend:apple-vision-aesthetics"
+            patch["timingsMs"]["backend:apple-vision-aesthetics"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-aesthetics", dt_ms)
+        if "animals" in av_res:
+            wd = dict(patch.get("wildlifeDocs") or {"animals": []})
+            wd["animals"] = av_res["animals"]
+            wd["engineId"] = "backend:apple-vision-animal-pose"
+            patch["wildlifeDocs"] = wd
+            patch["activeEngines"]["wildlifeDocs"] = "backend:apple-vision-animal-pose"
+            patch["timingsMs"]["backend:apple-vision-animal-pose"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-animal-pose", dt_ms)
+        if "document" in av_res and av_res["document"] is not None:
+            doc = av_res["document"]
+            wd = dict(patch.get("wildlifeDocs") or {"animals": []})
+            wd["documentQuad"] = doc.get("documentQuad")
+            wd["paragraphs"] = doc.get("paragraphs") or []
+            if isinstance(doc.get("documentTables"), list):
+                wd["tables"] = doc["documentTables"]
+            wd["engineId"] = "backend:apple-vision-document"
+            patch["wildlifeDocs"] = wd
+            patch["activeEngines"]["wildlifeDocs"] = "backend:apple-vision-document"
+            patch["timingsMs"]["backend:apple-vision-document"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-document", dt_ms)
+        if "objectnessBoxes" in av_res and isinstance(av_res["objectnessBoxes"], list):
+            op = dict(
+                patch.get("optics")
+                or {
+                    "lightDir": {"x": 0.0, "y": 0.35, "z": 0.93},
+                    "kelvin": 5400,
+                    "sharpness": 0.8,
+                    "smudgeScore": 0.0,
+                    "aestheticsScore": None,
+                }
+            )
+            op["objectnessBoxes"] = av_res["objectnessBoxes"]
+            patch["optics"] = op
+        if (
+            "rectangles" in av_res
+            or "contoursPaths" in av_res
+            or "horizonAngleDeg" in av_res
+        ):
+            cal = dict(
+                patch.get("calibration3d")
+                or {
+                    "fxNorm": 0.92,
+                    "fyNorm": 1.63,
+                    "rollDeg": 0.0,
+                    "pitchDeg": 0.0,
+                    "gravityVec": {"x": 0.0, "y": 1.0, "z": 0.0},
+                    "horizonYNorm": 0.5,
+                    "engineId": "backend:apple-vision-geometry",
+                }
+            )
+            if isinstance(av_res.get("horizonAngleDeg"), (int, float)):
+                h_deg = round(float(av_res["horizonAngleDeg"]), 2)
+                cal["rollDeg"] = h_deg
+                r_rad = math.radians(h_deg)
+                cal["gravityVec"] = {"x": round(math.sin(r_rad), 4), "y": round(math.cos(r_rad), 4), "z": 0.0}
+            if isinstance(av_res.get("rectangles"), list):
+                cal["rectangles"] = [
+                    {"corners": rect, "confidence": 0.9}
+                    for rect in av_res["rectangles"]
+                    if isinstance(rect, list) and len(rect) >= 4
+                ]
+            if isinstance(av_res.get("contoursPaths"), list):
+                cal["contours"] = [
+                    {
+                        "points": [
+                            {"x": float(pt[0]), "y": float(pt[1])}
+                            for pt in poly
+                            if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                        ]
+                    }
+                    for poly in av_res["contoursPaths"]
+                    if isinstance(poly, list) and len(poly) >= 3
+                ]
+            patch["calibration3d"] = cal
+        if isinstance(av_res.get("homographyMatrix"), list) and len(av_res["homographyMatrix"]) == 9:
+            hm = [float(v) for v in av_res["homographyMatrix"]]
+            # Column-major simd_float3x3: c0=(hm[0..2]), c1=(hm[3..5]), c2=(hm[6..8])
+            rot_deg = round(math.degrees(math.atan2(hm[1], hm[0])), 2)
+            scale = round(math.hypot(hm[0], hm[1]), 4)
+            dx = round(hm[6], 4)
+            dy = round(hm[7], 4)
+            mf = dict(
+                patch.get("motionFlow")
+                or {
+                    "width": 160,
+                    "height": 90,
+                    "meanVx": 0.0,
+                    "meanVy": 0.0,
+                    "magnitude": 0.0,
+                    "engineId": "backend:apple-vision-flow",
+                }
+            )
+            mf["homographyDelta"] = {"dx": dx, "dy": dy, "scale": scale, "rotDeg": rot_deg}
+            patch["motionFlow"] = mf
+        if isinstance(av_res.get("trajectories"), list):
+            mf = dict(
+                patch.get("motionFlow")
+                or {
+                    "width": 160,
+                    "height": 90,
+                    "meanVx": 0.0,
+                    "meanVy": 0.0,
+                    "magnitude": 0.0,
+                    "engineId": "backend:apple-vision-flow",
+                }
+            )
+            mf["trajectories"] = [
+                {
+                    "points": [
+                        {"x": float(p.get("x", 0.0)), "y": float(p.get("y", 0.0))}
+                        for p in (tr.get("points") or [])
+                        if isinstance(p, dict)
+                    ],
+                    "confidence": round(float(tr.get("confidence", 0.5)), 3),
+                }
+                for tr in av_res["trajectories"]
+                if isinstance(tr, dict) and isinstance(tr.get("points"), list)
+            ]
+            patch["motionFlow"] = mf
+        if "pointTrack" in av_res and av_res["pointTrack"] is not None:
+            patch["pointTrack"] = av_res["pointTrack"]
+            patch["activeEngines"]["pointTrack"] = "backend:apple-vision-track"
+            patch["timingsMs"]["backend:apple-vision-track"] = round(dt_ms, 2)
+            self._record_latency("backend:apple-vision-track", dt_ms)
+
+        # Zero-detection live truth: every ANE task that executed cleanly in this batch proves
+        # its model is live even when 0 hands/documents/people/seeds are currently in frame.
+        if av_res.get("ok") is not False and tasks_set:
+            _ane_task_map: dict[str, tuple[str, str]] = {
+                "hands": ("hands", "backend:apple-vision-hands"),
+                "face": ("face", "backend:apple-vision-face"),
+                "body2d": ("pose", "backend:apple-vision-body2d"),
+                "body3d": ("pose", "backend:apple-vision-body3d"),
+                "seg": ("segmentation", "backend:apple-vision-seg"),
+                "person-instances": ("segmentation", "backend:apple-vision-person-instances"),
+                "foreground": ("segmentation", "backend:apple-vision-foreground-lift"),
+                "flow": ("motion", "backend:apple-vision-flow"),
+                "ocr": ("semantics", "backend:apple-vision-ocr"),
+                "barcodes": ("objects", "backend:apple-vision-barcodes"),
+                "scene-classify": ("semantics", "backend:apple-vision-classify"),
+                "saliency": ("optics", "backend:apple-vision-saliency"),
+                "aesthetics": ("optics", "backend:apple-vision-aesthetics"),
+                "animal-pose": ("wildlifeDocs", "backend:apple-vision-animal-pose"),
+                "document": ("wildlifeDocs", "backend:apple-vision-document"),
+                "track-object": ("pointTrack", "backend:apple-vision-track"),
+            }
+            for task_name in tasks_set:
+                mapped = _ane_task_map.get(task_name)
+                if not mapped:
+                    continue
+                cat, eng_id = mapped
+                if cat not in patch["activeEngines"]:
+                    patch["activeEngines"][cat] = eng_id
+                    patch["timingsMs"].setdefault(eng_id, round(dt_ms, 2))
+                    self._record_latency(eng_id, dt_ms)
+
+    def _fuse_subjects_into_patch(
+        self,
+        patch: dict[str, Any],
+        *,
+        force_subjects: bool = False,
+        routing_snap: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        poses = list(patch.get("poses") or ([] if not patch.get("pose") else [patch["pose"]]))
+        faces = list(patch.get("faces") or ([] if not patch.get("face") else [patch["face"]]))
+        hands = list(patch.get("hands") or [])
+        inst_masks = patch.get("instanceMasks")
+        objects = patch.get("objects")
+        if not force_subjects and not (poses or faces or hands or inst_masks):
+            return
+        r_map = routing_snap if routing_snap is not None else self.routing
+        subj_eng = str((r_map.get("subjects") or {}).get("primaryEngineId") or "backend:botsort")
+        mode = "botsort-reid" if subj_eng == "backend:botsort-reid" else "bytetrack" if subj_eng == "backend:bytetrack" else "botsort"
+        t0 = time.perf_counter()
+        audio_state = self._sota.vlm_audio.latest_audio()
+        graph = self._scene_graph.update(
+            poses=poses,
+            faces=faces,
+            hands=hands,
+            instance_masks=inst_masks,
+            audio=audio_state if audio_state.get("vadActive") or audio_state.get("speakerScores") else None,
+            objects=objects,
+            mode=mode,
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        patch["subjects"] = graph["subjects"]
+        patch["primarySubjectId"] = graph["primarySubjectId"]
+        if graph["primaryPose"] is not None:
+            patch["pose"] = graph["primaryPose"]
+        if graph["primaryFace"] is not None:
+            patch["face"] = graph["primaryFace"]
+        if graph["primaryHands"]:
+            patch["hands"] = graph["primaryHands"]
+        eff_eng = subj_eng if subj_eng.startswith("backend:") else "backend:botsort"
+        patch["activeEngines"]["subjects"] = eff_eng
+        patch["timingsMs"][eff_eng] = round(dt_ms, 2)
+        subj_applied = {
+            "mode": mode,
+            "operatorPriority": self._scene_graph.operator_priority,
+            "maxSubjects": self._scene_graph.max_subjects,
+        }
+        patch.setdefault("routingStatus", {})["subjects"] = {
+            "requestedModelId": eff_eng,
+            "actualModelId": eff_eng,
+            "runtimeTag": "Python",
+            "state": "live",
+            "epoch": 0,
+            "latencyMs": round(dt_ms, 2),
+            "framesFromModel": 1,
+            "detectionsCount": len(graph["subjects"]),
+            "appliedParams": subj_applied,
+        }
+        self.registry.record_direct_run(
+            eff_eng,
+            dt_ms,
+            len(graph["subjects"]),
+            applied_params=subj_applied,
+            ignored_params=[],
+            error="",
+        )
+        self._record_latency(eff_eng, dt_ms)
+
+    # ------------------------------------------------------------------
+    # VLM, Audio (Real Silero VAD ONNX), SSE & External Ingest
+    # ------------------------------------------------------------------
+    def query_vlm(self, prompt: str, jpeg_bytes: bytes | None = None, engine_id: str | None = None) -> dict[str, Any]:
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet for VLM query."}
+        eng = engine_id or str((self.routing.get("semantics") or {}).get("primaryEngineId") or "backend:mlx-smolvlm2")
+        if not eng.startswith("backend:mlx-") and eng != "backend:moondream2":
+            eng = "backend:mlx-smolvlm2"
+        return self._sota.vlm_audio.query_vlm(img_bytes, eng, prompt or self.vlm_prompt)
+
+    def query_grounding(
+        self,
+        prompt: str,
+        jpeg_bytes: bytes | None = None,
+        engine_id: str | None = None,
+        mirror_x: bool | None = None,
+        click_point: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet for visual grounding."}
+        eng = engine_id or str((self.routing.get("grounding") or {}).get("primaryEngineId") or "backend:mlx-molmo")
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        t0 = time.perf_counter()
+        res = self._sota.grounding.run_grounding(
+            img_bytes, prompt, engine_id=eng, mirror_x=eff_mirror, click_point=click_point
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        gr = res.get("grounding") or {}
+        hits = len(gr.get("points") or []) + len(gr.get("boxes") or [])
+        self.registry.record_direct_run(
+            eng,
+            dt_ms,
+            hits,
+            applied_params={"prompt": prompt},
+            ignored_params=[],
+            error="" if res.get("ok") else str(res.get("error") or ""),
+        )
+        return res
+
+    def seed_point_track(
+        self,
+        x: float,
+        y: float,
+        w: float = 0.14,
+        h: float = 0.14,
+        *,
+        clear: bool = False,
+        jpeg_bytes: bytes | None = None,
+        engine_id: str | None = None,
+        mirror_x: bool | None = None,
+    ) -> dict[str, Any]:
+        eng = engine_id or str((self.routing.get("pointTrack") or {}).get("primaryEngineId") or "backend:opencv-csrt-track")
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+
+        if clear:
+            st = self._sota.point_track.clear()
+            if img_bytes and self._apple_vision.available():
+                self._apple_vision.infer(img_bytes, ["track-object"], eff_mirror, track_clear=True)
+            return {"ok": True, "pointTrack": st, "engineId": eng}
+
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet to seed point tracker."}
+
+        t0 = time.perf_counter()
+        if eng == "backend:apple-vision-track" and self._apple_vision.available():
+            av_res = self._apple_vision.infer(
+                img_bytes,
+                ["track-object"],
+                eff_mirror,
+                track_seed={"x": float(x), "y": float(y), "w": float(w), "h": float(h)},
+            )
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            pt = (av_res or {}).get("pointTrack")
+            if pt:
+                self.registry.record_direct_run(
+                    eng, dt_ms, 1 if pt.get("active") else 0,
+                    applied_params={"seedX": round(float(x), 3), "seedY": round(float(y), 3)},
+                )
+                return {"ok": True, "pointTrack": pt, "engineId": eng}
+
+        bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
+        if bgr is None:
+            return {"ok": False, "error": "Failed to decode frame for point track seed."}
+        pt = self._sota.point_track.seed(bgr, x, y, w, h)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        self.registry.record_direct_run(
+            "backend:opencv-csrt-track",
+            dt_ms,
+            1 if pt.get("active") else 0,
+            applied_params={"seedX": round(float(x), 3), "seedY": round(float(y), 3)},
+        )
+        return {"ok": True, "pointTrack": pt, "engineId": "backend:opencv-csrt-track"}
+
+    def capture_scene3d(
+        self,
+        jpeg_bytes: bytes | None = None,
+        engine_id: str | None = None,
+        mirror_x: bool | None = None,
+    ) -> dict[str, Any]:
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet for 3D capture."}
+        eng = engine_id or str((self.routing.get("scene3d") or {}).get("primaryEngineId") or "backend:depth-pointcloud-3d")
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+
+        if eng in ("backend:apple-sharp-splat", "backend:vggt-3d"):
+            plugin = self.registry.get(eng)
+            if not plugin or not plugin.is_available():
+                return {"ok": False, "error": f"{eng} is not installed yet.", "engineId": eng}
+
+        bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
+        if bgr is None:
+            return {"ok": False, "error": "Failed to decode JPEG for 3D scene capture."}
+        t0 = time.perf_counter()
+        cloud = self._sota.scene3d.capture_depth_pointcloud(bgr)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        if cloud is None:
+            return {"ok": False, "error": "Depth Anything V2 ONNX weights required for 3D point cloud.", "engineId": eng}
+        self.registry.record_direct_run(
+            "backend:depth-pointcloud-3d",
+            dt_ms,
+            len(cloud.get("points") or []),
+            applied_params={"mode": cloud.get("mode"), "points": len(cloud.get("points") or [])},
+        )
+        return {"ok": True, "scene3d": cloud, "engineId": "backend:depth-pointcloud-3d", "latencyMs": round(dt_ms, 1)}
+
+    def export_scene3d_ply(
+        self,
+        jpeg_bytes: bytes | None = None,
+        mirror_x: bool | None = None,
+    ) -> dict[str, Any]:
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet for .PLY export."}
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
+        if bgr is None:
+            return {"ok": False, "error": "Failed to decode JPEG for .PLY export."}
+        return self._sota.scene3d.export_ply_ascii(bgr)
+
+    def set_object_exemplar(
+        self,
+        bbox: dict[str, float] | None = None,
+        label: str = "exemplar",
+        *,
+        clear: bool = False,
+        jpeg_bytes: bytes | None = None,
+        engine_id: str | None = None,
+        mirror_x: bool | None = None,
+    ) -> dict[str, Any]:
+        eng = engine_id or str((self.routing.get("objects") or {}).get("primaryEngineId") or "backend:yoloe-26")
+        if clear:
+            return self._sota.objects.set_visual_exemplar(None, None, label, clear=True, engine_id=eng)
+        img_bytes = jpeg_bytes or self.get_latest_jpeg()
+        if not img_bytes:
+            return {"ok": False, "error": "No frame available yet for visual exemplar."}
+        eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
+        return self._sota.objects.set_visual_exemplar(bgr, bbox, label, clear=False, engine_id=eng)
+
+    def transcribe_audio(self, payload: dict[str, Any]) -> dict[str, Any]:
+        pcm_raw = payload.get("pcmSamples")
+        if not isinstance(pcm_raw, list) or len(pcm_raw) < 128:
+            return {"ok": False, "error": "Missing pcmSamples float array"}
+        sr = int(payload.get("sampleRate") or 16000)
+        eng = str(payload.get("engineId") or (self.routing.get("acoustic") or {}).get("primaryEngineId") or "backend:yamnet-events")
+        req_sigs = payload.get("requestedSignals")
+        sig_set = {str(s) for s in req_sigs} if isinstance(req_sigs, list) else set()
+        custom_raw = payload.get("customClasses")
+        custom_cls = [str(c) for c in custom_raw if str(c).strip()] if isinstance(custom_raw, list) else None
+        t0 = time.perf_counter()
+        if eng == "backend:yamnet-events":
+            ac = self._sota.acoustic_speech.run_yamnet(
+                pcm_raw,
+                sample_rate=sr,
+                top20=("yamnetTop20" in sig_set),
+                custom_classes=custom_cls,
+            )
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            if ac is None:
+                return {"ok": False, "error": "YAMNet weights not installed (download yamnet.tflite ~4 MB).", "engineId": eng}
+            self.registry.record_direct_run(
+                eng,
+                dt_ms,
+                len(ac.get("topClasses") or []),
+                applied_params={"sampleRate": sr, "pcmLen": len(pcm_raw)},
+            )
+            return {"ok": True, "acoustic": ac, "engineId": eng, "latencyMs": round(dt_ms, 1)}
+
+        ac = self._sota.acoustic_speech.run_mlx_stt(pcm_raw, sample_rate=sr, engine_id=eng)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        if ac is None:
+            return {"ok": False, "error": self._sota.acoustic_speech._last_error or f"{eng} unavailable", "engineId": eng}
+        self.registry.record_direct_run(
+            eng,
+            dt_ms,
+            1 if ac.get("transcript") else 0,
+            applied_params={"sampleRate": sr, "pcmLen": len(pcm_raw)},
+        )
+        return {
+            "ok": True,
+            "acoustic": ac,
+            "transcript": ac.get("transcript"),
+            "command": ac.get("command"),
+            "engineId": eng,
+            "latencyMs": round(dt_ms, 1),
+        }
+
+    def update_audio(self, payload: dict[str, Any]) -> dict[str, Any]:
+        rms_db = float(payload.get("rmsDb", -60.0))
+        vad = payload.get("vadActive")
+        scores = payload.get("speakerScores") if isinstance(payload.get("speakerScores"), dict) else None
+        active_id = payload.get("activeSpeakerTrackId")
+        transcript = payload.get("lastTranscript")
+        pcm_raw = payload.get("pcmSamples")
+        pcm = [float(v) for v in pcm_raw] if isinstance(pcm_raw, list) else None
+        sr = int(payload.get("sampleRate") or 16000)
+        vad_thresh = payload.get("vadThreshold")
+        hangover_ms = payload.get("hangoverMs")
+        t0 = time.perf_counter()
+        audio = self._sota.vlm_audio.update_audio_frame(
+            rms_db=rms_db,
+            vad_active=bool(vad) if isinstance(vad, bool) else None,
+            speaker_scores={str(k): float(v) for k, v in scores.items()} if scores else None,
+            active_speaker_id=str(active_id) if active_id else None,
+            transcript=str(transcript) if transcript else None,
+            pcm_samples=pcm,
+            sample_rate=sr,
+            vad_threshold=float(vad_thresh) if isinstance(vad_thresh, (int, float)) else None,
+            hangover_ms=float(hangover_ms) if isinstance(hangover_ms, (int, float)) else None,
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        eng_id = str(audio.get("engineId") or "backend:silero-vad")
+        if eng_id.startswith("backend:"):
+            self.registry.record_direct_run(
+                eng_id,
+                dt_ms,
+                1 if audio.get("vadActive") else 0,
+                applied_params={
+                    "sampleRate": sr,
+                    "pcmLen": len(pcm) if pcm else 0,
+                    "vadProb": audio.get("vadProb"),
+                    "vadThreshold": float(vad_thresh) if isinstance(vad_thresh, (int, float)) else 0.45,
+                    "hangoverMs": float(hangover_ms) if isinstance(hangover_ms, (int, float)) else 280.0,
+                },
+                ignored_params=[],
+                error="",
+            )
+        return {"ok": True, "audio": audio}
+
+    def get_audit_report(self) -> dict[str, Any]:
+        return self.registry.build_audit_report()
+
+    def subscribe(self) -> queue.Queue[str]:
+        q: queue.Queue[str] = queue.Queue(maxsize=4)
+        with self._lock:
+            self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[str]) -> None:
+        with self._lock:
+            self._subscribers.discard(q)
+
+    def _broadcast(self, frame: dict[str, Any]) -> None:
+        serialized = json.dumps(frame, separators=(",", ":"))
+        with self._lock:
+            self._latest_frame = frame
+            subs = list(self._subscribers)
+            listeners = list(self._broadcast_listeners)
+        for q in subs:
+            try:
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        pass
+                q.put_nowait(serialized)
+            except Exception:
+                pass
+        for cb in listeners:
+            try:
+                cb(serialized)
+            except Exception:
+                pass
+
+    def ingest_external_frame(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """Merges any SpatialFrame patch (POST /api/frame), including `customOutputs` & `routingStatus`."""
+        with self._lock:
+            self._seq += 1
+            base = dict(self._latest_frame)
+            base["schemaVersion"] = 1
+            base["frameSeq"] = self._seq
+            base["timestampMs"] = int(time.time() * 1000)
+            for key in (
+                "source", "hands", "face", "pose", "depth", "edges", "lines",
+                "segmentation", "trackedPoints", "motionFlow", "normals",
+                "subjects", "primarySubjectId", "faces", "poses", "objects",
+                "instanceMasks", "bodyParts", "semantics", "audio",
+                "calibration3d", "preprocess", "acoustic", "affect", "biometrics",
+                "optics", "pointTrack", "grounding", "scene3d", "wildlifeDocs",
+                "avatar", "avatars", "bodyActions", "stageCalibration",
+                "controls", "compare",
+            ):
+                if key in patch:
+                    base[key] = patch[key]
+            if isinstance(patch.get("customOutputs"), dict):
+                merged_custom = dict(base.get("customOutputs") or {})
+                merged_custom.update(patch["customOutputs"])
+                base["customOutputs"] = merged_custom
+            if isinstance(patch.get("routingStatus"), dict):
+                merged_rs = dict(base.get("routingStatus") or {})
+                merged_rs.update(patch["routingStatus"])
+                base["routingStatus"] = merged_rs
+            if isinstance(patch.get("activeEngines"), dict):
+                merged_eng = dict(base.get("activeEngines") or {})
+                merged_eng.update(patch["activeEngines"])
+                base["activeEngines"] = merged_eng
+            if isinstance(patch.get("timingsMs"), dict):
+                merged_t = dict(base.get("timingsMs") or {})
+                merged_t.update(patch["timingsMs"])
+                base["timingsMs"] = merged_t
+        self._broadcast(base)
+        return {"ok": True, "frameSeq": base["frameSeq"]}
+
+    def _ensure_zero_dce(self) -> Any:
+        if self._zero_dce_checked:
+            return self._zero_dce_sess
+        self._zero_dce_checked = True
+        p = MODELS_DIR / "zero_dce_plus.onnx"
+        if self._has_ort and p.is_file():
+            try:
+                import onnxruntime as ort
+
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = 4
+                self._zero_dce_sess = ort.InferenceSession(str(p), sess_options=so, providers=["CPUExecutionProvider"])
+            except Exception:
+                self._zero_dce_sess = None
+        return self._zero_dce_sess
+
+    def get_latest_jpeg(self) -> bytes | None:
+        if self._frame_provider:
+            _seq, fb, _at = self._frame_provider.get_latest_frame()
+            if fb:
+                return fb
+        return self._last_jpeg
+
+    # ------------------------------------------------------------------
+    # Pluggable Inference Dispatch (Zero Hardcoded if/elif!)
+    # ------------------------------------------------------------------
+    def _run_apple_vision_batch(self, av_tasks: list[str], ctx: InferContext, patch: dict[str, Any]) -> float | None:
+        if not av_tasks or not self._apple_vision.available():
+            return None
+        hands_p = ctx.params_for("backend:apple-vision-hands", "hands")
+        ocr_p = ctx.params_for("backend:apple-vision-ocr", "semantics")
+        seg_p = ctx.params_for("backend:apple-vision-seg", "segmentation")
+        depth_primary = str((ctx.routing_snap.get("depth") or {}).get("primaryEngineId") or "backend:da2-coreml")
+        depth_p = ctx.params_for(depth_primary, "depth")
+        t0 = time.perf_counter()
+        av_res = self._apple_vision.infer(
+            ctx.infer_jpeg,
+            av_tasks,
+            ctx.mirror_x,
+            max_hands=int(hands_p["maxHands"]) if isinstance(hands_p.get("maxHands"), (int, float)) else None,
+            ocr_level=str(ocr_p["ocrLevel"]) if isinstance(ocr_p.get("ocrLevel"), str) else None,
+            ocr_lang_correction=(
+                bool(ocr_p["ocrLangCorrection"]) if isinstance(ocr_p.get("ocrLangCorrection"), bool) else None
+            ),
+            seg_quality=str(seg_p["segQuality"]) if isinstance(seg_p.get("segQuality"), str) else None,
+            requested_signals=sorted(ctx.requested_signals) if ctx.requested_signals else None,
+            depth_temporal_alpha=(
+                float(depth_p["temporalAlpha"]) if isinstance(depth_p.get("temporalAlpha"), (int, float)) else None
+            ),
+            depth_near_percentile=(
+                float(depth_p["nearPercentile"]) if isinstance(depth_p.get("nearPercentile"), (int, float)) else None
+            ),
+            depth_far_percentile=(
+                float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
+            ),
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        if av_res:
+            self._apply_apple_vision_result(av_res, dt_ms, patch, av_tasks)
+            if av_res.get("depth") is not None:
+                patch.setdefault("_auditMeta", {})["depth"] = {
+                    "appliedParams": {
+                        "temporalAlpha": float(depth_p.get("temporalAlpha", 0.36)),
+                        "nearPercentile": float(depth_p.get("nearPercentile", 2.0)),
+                        "farPercentile": float(depth_p.get("farPercentile", 98.0)),
+                        "aneTask": next((t for t in av_tasks if t.startswith("coreml-depth")), "coreml-depth"),
+                    },
+                    "ignoredParams": [],
+                }
+            return dt_ms
+        return None
+
+    def infer_jpeg(
+        self,
+        jpeg_bytes: bytes,
+        tasks: list[str] | None = None,
+        engines: dict[str, str] | None = None,
+        mirror_x: bool | None = None,
+        edge_threshold: int | None = None,
+        broadcast: bool = False,
+        dark_room_boost: bool | None = None,
+        open_vocab_prompts: list[str] | None = None,
+        model_params: dict[str, dict[str, Any]] | None = None,
+        requested_signals: list[str] | None = None,
+        helper_modalities: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Synchronously runs requested perception plugins on a JPEG frame."""
+        self._last_jpeg = jpeg_bytes
+        if not broadcast:
+            self._last_http_infer_at = time.monotonic()
+        with self._lock:
+            routing_snap = {k: dict(v) for k, v in self.routing.items()}
+            if engines:
+                for mod_key, eng_id in engines.items():
+                    if eng_id:
+                        routing_snap.setdefault(mod_key, {"enabled": True, "primaryEngineId": eng_id})
+                        routing_snap[mod_key]["primaryEngineId"] = self.registry.resolve_id(eng_id)
+                        routing_snap[mod_key]["enabled"] = True
+            eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+            eff_edge_thresh = self.edge_threshold if edge_threshold is None else max(10, min(180, int(edge_threshold)))
+            eff_dark = self.dark_room_boost if dark_room_boost is None else bool(dark_room_boost)
+            eff_prompts = list(open_vocab_prompts) if open_vocab_prompts else list(self.open_vocab_prompts)
+            eff_vlm_prompt = self.vlm_prompt
+
+        if tasks is not None:
+            req_tasks = {str(t).strip().lower() for t in tasks if str(t).strip()}
+        else:
+            req_tasks = set()
+            for cat, slot in routing_snap.items():
+                if not slot.get("enabled"):
+                    continue
+                eng_id = str(slot.get("primaryEngineId") or "")
+                if not eng_id.startswith("backend:"):
+                    continue
+                plugin = self.registry.get(eng_id)
+                req_tasks.add(plugin.backend_task if plugin else cat)
+            if eff_dark:
+                req_tasks.add("preprocess")
+
+        patch: dict[str, Any] = {
+            "ok": True,
+            "activeEngines": {},
+            "routingStatus": {},
+            "timingsMs": {},
+            "capabilities": self.capabilities(),
+        }
+
+        eff_model_params = dict(model_params) if isinstance(model_params, dict) else {}
+        eff_requested_signals = {
+            str(s).strip() for s in (requested_signals or []) if isinstance(s, str) and s.strip()
+        }
+
+        # 0. Dark-room pre-processing (mutates inference copy only; never leak sticky dark boost into scoped lane calls!)
+        infer_bytes = jpeg_bytes
+        should_preprocess = (
+            ("preprocess" in req_tasks or bool(dark_room_boost))
+            if tasks is not None
+            else ("preprocess" in req_tasks or eff_dark)
+        )
+        if should_preprocess and self._has_cv2 and self._has_numpy:
+            pre_eng = str((routing_snap.get("preprocess") or {}).get("primaryEngineId") or "backend:opencv-clahe-gamma")
+            if not pre_eng.startswith("backend:"):
+                pre_eng = "backend:opencv-clahe-gamma"
+            pre_params = dict(eff_model_params.get("preprocess") or {})
+            pre_params.update(eff_model_params.get(pre_eng) or {})
+            zd_sess = self._ensure_zero_dce() if pre_eng == "backend:zero-dce-plus" else None
+            infer_bytes, pre_meta = self._preprocess.process_jpeg(
+                jpeg_bytes,
+                engine_id=pre_eng,
+                force_boost=eff_dark,
+                zero_dce_session=zd_sess,
+                trigger_luma=float(pre_params["triggerLuma"]) if isinstance(pre_params.get("triggerLuma"), (int, float)) else None,
+                clahe_clip_limit=float(pre_params["claheClipLimit"]) if isinstance(pre_params.get("claheClipLimit"), (int, float)) else None,
+                gamma_floor=float(pre_params["gammaFloor"]) if isinstance(pre_params.get("gammaFloor"), (int, float)) else None,
+                include_histogram=("lumaHistogram" in eff_requested_signals),
+            )
+            patch["preprocess"] = pre_meta
+            patch["activeEngines"]["preprocess"] = pre_eng
+            patch["timingsMs"][pre_eng] = pre_meta["addedLatencyMs"]
+            pre_applied = {
+                "darkRoomBoost": eff_dark,
+                "meanLuma": pre_meta.get("meanLuma"),
+                "boostApplied": bool(pre_meta.get("boostApplied")),
+                "triggerLuma": pre_meta.get("triggerLuma"),
+                "claheClipLimit": pre_meta.get("claheClipLimit"),
+                "gammaFloor": pre_meta.get("gammaFloor"),
+            }
+            patch["routingStatus"]["preprocess"] = {
+                "requestedModelId": pre_eng,
+                "actualModelId": pre_eng,
+                "runtimeTag": "OpenCV",
+                "state": "live",
+                "epoch": 0,
+                "latencyMs": pre_meta["addedLatencyMs"],
+                "framesFromModel": 1,
+                "detectionsCount": 1 if pre_meta.get("boostApplied") else 0,
+                "appliedParams": pre_applied,
+            }
+            self.registry.record_direct_run(
+                pre_eng,
+                float(pre_meta["addedLatencyMs"]),
+                1 if pre_meta.get("boostApplied") else 0,
+                applied_params=pre_applied,
+                ignored_params=[],
+                error="",
+            )
+            self._record_latency(pre_eng, float(pre_meta["addedLatencyMs"]))
+
+        # 1. Dispatch all active registered plugins
+        ctx = InferContext(
+            raw_jpeg=jpeg_bytes,
+            infer_jpeg=infer_bytes,
+            mirror_x=eff_mirror,
+            edge_threshold=eff_edge_thresh,
+            dark_room_boost=eff_dark,
+            open_vocab_prompts=eff_prompts,
+            vlm_prompt=eff_vlm_prompt,
+            routing_snap=routing_snap,
+            req_tasks=req_tasks,
+            model_params=eff_model_params,
+            requested_signals=eff_requested_signals,
+        )
+        self.registry.dispatch_infer(ctx, patch, self._run_apple_vision_batch, self._record_latency)
+        if patch.get("hands"):
+            bgr = ctx._bgr_image
+            ar = (float(bgr.shape[1]) / max(1.0, float(bgr.shape[0]))) if bgr is not None else (16.0 / 9.0)
+            enrich_hands_list(patch.get("hands"), aspect_ratio=ar, mirrored=eff_mirror)
+
+        # 2. Audio attachment
+        audio_state = self._sota.vlm_audio.latest_audio()
+        if "audio" in req_tasks or audio_state.get("vadActive") or audio_state.get("speakerScores"):
+            patch["audio"] = audio_state
+
+        # 3. Multi-subject scene graph fusion (applying per-request operatorPriority / maxSubjects)
+        subj_eng_req = str((routing_snap.get("subjects") or {}).get("primaryEngineId") or "backend:botsort")
+        subj_params = dict(eff_model_params.get("subjects") or {})
+        subj_params.update(eff_model_params.get(subj_eng_req) or {})
+        force_subjects = "subjects" in req_tasks
+        with self._sg_lock:
+            if isinstance(subj_params.get("operatorPriority"), str):
+                self._scene_graph.operator_priority = str(subj_params["operatorPriority"])
+            if isinstance(subj_params.get("maxSubjects"), (int, float)):
+                self._scene_graph.max_subjects = max(1, min(12, int(subj_params["maxSubjects"])))
+            self._fuse_subjects_into_patch(
+                patch,
+                force_subjects=force_subjects,
+                routing_snap=routing_snap,
+            )
+
+        # Strip internal helper-only categories from response status/overlays so disabled user
+        # categories stay clean while consumer models (like Solo People Lock) get rich detections.
+        if helper_modalities:
+            helper_set = {str(m).strip() for m in helper_modalities if isinstance(m, str) and m.strip()}
+            for hm in helper_set:
+                patch["activeEngines"].pop(hm, None)
+                patch["routingStatus"].pop(hm, None)
+                if hm == "pose":
+                    patch.pop("pose", None)
+                    patch.pop("poses", None)
+                elif hm == "face":
+                    patch.pop("face", None)
+                    patch.pop("faces", None)
+                elif hm == "segmentation":
+                    patch.pop("segmentation", None)
+                    patch.pop("instanceMasks", None)
+                    patch.pop("bodyParts", None)
+                elif hm == "objects":
+                    patch.pop("objects", None)
+
+        # 4. Periodic idle runner memory reclamation (>60s unused)
+        now_mono = time.monotonic()
+        if now_mono - self._last_sweep_mono > 20.0:
+            self._last_sweep_mono = now_mono
+            active_ids = {
+                self.registry.resolve_id(str(s.get("primaryEngineId") or ""))
+                for s in routing_snap.values()
+                if s.get("enabled")
+            }
+            self.registry.sweep_idle_runners(now_mono, active_ids)
+
+        if broadcast and patch["activeEngines"]:
+            self.ingest_external_frame(patch)
+
+        return patch
+
+    def run_quick_benchmark(self) -> dict[str, Any]:
+        """Runs a fast synthetic multi-domain self-benchmark across ready local plugins."""
+        if not (self._has_cv2 and self._has_numpy):
+            return {"ok": False, "error": "OpenCV + NumPy required for server benchmark"}
+        import cv2
+        import numpy as np
+
+        canvas = np.full((360, 640, 3), 24, dtype=np.uint8)
+        cv2.rectangle(canvas, (70, 40), (570, 320), (210, 210, 210), 3)
+        cv2.line(canvas, (70, 40), (200, 140), (180, 180, 180), 2)
+        cv2.line(canvas, (570, 40), (440, 140), (180, 180, 180), 2)
+        if hasattr(cv2, "aruco"):
+            d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            tag = cv2.aruco.generateImageMarker(d, 7, 96)
+            canvas[132:228, 272:368] = cv2.cvtColor(tag, cv2.COLOR_GRAY2BGR)
+        ok, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+        if not ok:
+            return {"ok": False, "error": "Could not encode synthetic benchmark frame"}
+        jpeg = buf.tobytes()
+
+        tests = [
+            ("preprocess", "backend:opencv-clahe-gamma", ["preprocess"]),
+            ("geometry", "backend:opencv-canny-hough", ["geometry"]),
+            ("geometry", "backend:elsed-lines", ["geometry"]),
+            ("motion", "backend:opencv-flow-lk", ["flow"]),
+            ("objects", "backend:apriltag-aruco", ["apriltag"]),
+        ]
+        if self._apple_vision.available():
+            tests.extend([
+                ("hands", "backend:apple-vision-hands", ["hands"]),
+                ("segmentation", "backend:apple-vision-person-instances", ["person-instances"]),
+                ("semantics", "backend:apple-vision-ocr", ["ocr"]),
+            ])
+        da2 = self.registry.get("backend:depth-anything-v2-onnx")
+        if da2 and da2.is_available():
+            tests.append(("depth", "backend:depth-anything-v2-onnx", ["depth"]))
+
+        results: list[dict[str, Any]] = []
+        for mod, eng_id, tasks in tests:
+            self.infer_jpeg(jpeg, tasks=tasks, engines={mod: eng_id}, dark_room_boost=(mod == "preprocess"))
+            times = []
+            last_out: dict[str, Any] = {}
+            for _ in range(3):
+                t0 = time.perf_counter()
+                last_out = self.infer_jpeg(jpeg, tasks=tasks, engines={mod: eng_id}, dark_room_boost=(mod == "preprocess"))
+                times.append((time.perf_counter() - t0) * 1000.0)
+            avg_ms = sum(times) / len(times)
+            results.append(
+                {
+                    "modality": mod,
+                    "engineId": eng_id,
+                    "avgLatencyMs": round(avg_ms, 2),
+                    "fps": round(1000.0 / max(0.5, avg_ms), 1),
+                    "active": eng_id in (last_out.get("activeEngines") or {}).values(),
+                }
+            )
+        return {"ok": True, "timestampMs": int(time.time() * 1000), "results": results}
+
+    def _has_active_backend_tasks(self) -> bool:
+        with self._lock:
+            if self.dark_room_boost:
+                return True
+            for slot in self.routing.values():
+                if not slot.get("enabled"):
+                    continue
+                if str(slot.get("primaryEngineId") or "").startswith("backend:"):
+                    return True
+            return False
+
+    def _worker_loop(self) -> None:
+        last_seq = 0
+        while not self._stop_event.is_set():
+            if not self._frame_provider:
+                time.sleep(0.2)
+                continue
+            seq, jpeg_bytes, _at = self._frame_provider.wait_for_frame(last_seq, timeout=0.5)
+            if not jpeg_bytes or seq == last_seq:
+                continue
+            last_seq = seq
+            self._last_jpeg = jpeg_bytes
+            # Avoid duplicate inference when native ANE camera is already broadcasting or
+            # when the browser's 3-lane `useLatestFrame` pipeline is driving inference directly.
+            if self._native_cam.active:
+                continue
+            if (time.monotonic() - self._last_http_infer_at) < 2.0:
+                continue
+            if not self._has_active_backend_tasks():
+                continue
+            self.infer_jpeg(jpeg_bytes, tasks=None, broadcast=True)
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker_thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._native_cam.stop()
+        self._apple_vision.stop()
+        self._sota.unload_all()

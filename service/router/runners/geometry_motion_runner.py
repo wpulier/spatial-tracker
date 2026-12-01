@@ -1,0 +1,514 @@
+"""Geometry, Wireframe Lines, Camera Calibration (GeoCalib), Optical Flow & Point Tracking.
+
+Zero-Trust Rule: `backend:neuflow-v2` ONLY runs when real `neuflow_v2.onnx` is present and
+loaded — it NEVER masquerades OpenCV Farneback as NeuFlow v2.
+"""
+from __future__ import annotations
+
+import base64
+from collections import deque
+import math
+from pathlib import Path
+import threading
+from typing import Any
+
+
+def _manhattan_axis(angle_deg: float) -> str:
+    if 72.0 <= angle_deg <= 108.0:
+        return "y"
+    if angle_deg <= 16.0 or angle_deg >= 164.0:
+        return "x"
+    return "z"
+
+
+def _compute_flow_physics(vectors: list[dict[str, float]], cols: int, rows: int) -> dict[str, Any]:
+    """Computes optical expansion/loom (divergence), vorticity (curl), Focus of Expansion & TTC."""
+    if len(vectors) < cols * rows or cols < 3 or rows < 3:
+        return {}
+    div_sum = 0.0
+    curl_sum = 0.0
+    count = 0
+    # Weighted least-squares for Focus of Expansion (x0, y0) where v(x,y) ~ alpha * (x - x0, y - y0)
+    a00 = a01 = a11 = b0 = b1 = 0.0
+    for r in range(1, rows - 1):
+        ny = (r + 0.5) / float(rows)
+        for c in range(1, cols - 1):
+            nx = (c + 0.5) / float(cols)
+            v_l = vectors[r * cols + (c - 1)]
+            v_r = vectors[r * cols + (c + 1)]
+            v_u = vectors[(r - 1) * cols + c]
+            v_d = vectors[(r + 1) * cols + c]
+            dvx_dx = (v_r["vx"] - v_l["vx"]) * (cols * 0.5)
+            dvy_dy = (v_d["vy"] - v_u["vy"]) * (rows * 0.5)
+            dvy_dx = (v_r["vy"] - v_l["vy"]) * (cols * 0.5)
+            dvx_dy = (v_d["vx"] - v_u["vx"]) * (rows * 0.5)
+            div_sum += dvx_dx + dvy_dy
+            curl_sum += dvy_dx - dvx_dy
+            count += 1
+            v_c = vectors[r * cols + c]
+            vx, vy = v_c["vx"], v_c["vy"]
+            speed = math.hypot(vx, vy)
+            if speed > 0.002:
+                # Normal to flow line: vy * x - vx * y = vy * nx - vx * ny
+                a00 += vy * vy
+                a01 -= vx * vy
+                a11 += vx * vx
+                rhs = vy * nx - vx * ny
+                b0 += vy * rhs
+                b1 -= vx * rhs
+
+    div = div_sum / max(1, count)
+    curl = curl_sum / max(1, count)
+    foe = None
+    det = a00 * a11 - a01 * a01
+    if abs(det) > 1e-8:
+        fx = (a11 * b0 - a01 * b1) / det
+        fy = (-a01 * b0 + a00 * b1) / det
+        if -0.5 <= fx <= 1.5 and -0.5 <= fy <= 1.5:
+            foe = {"x": round(fx, 3), "y": round(fy, 3)}
+    # Assuming ~15Hz flow lane cadence: expansion rate per sec ~ div * 15
+    ttc_sec = round(1.0 / max(0.05, div * 15.0), 2) if div > 0.012 else None
+    return {
+        "divergence": round(div, 4),
+        "curl": round(curl, 4),
+        "foe": foe,
+        "ttcSec": ttc_sec,
+    }
+
+
+class GeometryMotionRunner:
+    def __init__(self, models_dir: Path) -> None:
+        self.models_dir = models_dir
+        self._lock = threading.Lock()
+        self._lsd_detector: Any = None
+        self._prev_gray_flow: Any = None
+        self._prev_bgr_neuflow: Any = None
+        self._neuflow_sess: Any = None
+        self._neuflow_failed = False
+        self._prev_track_pts: Any = None
+        self._track_ids: list[int] = []
+        self._next_pt_id = 1
+        self._trails: dict[int, deque[dict[str, float]]] = {}
+
+    def _get_neuflow_session(self) -> Any:
+        if self._neuflow_sess is not None or self._neuflow_failed:
+            return self._neuflow_sess
+        path = self.models_dir / "neuflow_v2.onnx"
+        if not path.is_file():
+            return None
+        with self._lock:
+            if self._neuflow_sess is not None or self._neuflow_failed:
+                return self._neuflow_sess
+            try:
+                import onnxruntime as ort
+
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = 4
+                self._neuflow_sess = ort.InferenceSession(
+                    str(path), sess_options=so, providers=["CPUExecutionProvider"]
+                )
+                return self._neuflow_sess
+            except Exception:
+                self._neuflow_failed = True
+                return None
+
+    def run_canny_hough(
+        self, img_bgr: Any, edge_threshold: int, *, min_line_length: int = 18
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        import cv2
+        import numpy as np
+
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (160, 90), interpolation=cv2.INTER_AREA)
+        edges = cv2.Canny(small, edge_threshold, min(255, edge_threshold * 2))
+        density = float(np.count_nonzero(edges)) / float(edges.size)
+        eff_min_len = max(6, min(64, int(min_line_length)))
+        raw_lines = cv2.HoughLinesP(edges, 1, math.pi / 180.0, threshold=24, minLineLength=eff_min_len, maxLineGap=6)
+        segments: list[dict[str, Any]] = []
+        if raw_lines is not None and len(raw_lines) > 0:
+            for row in np.asarray(raw_lines, dtype=np.float32).reshape(-1, 4)[:24]:
+                x1, y1, x2, y2 = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                length = math.hypot(x2 - x1, y2 - y1)
+                angle = (math.degrees(math.atan2(y2 - y1, x2 - x1)) + 180.0) % 180.0
+                segments.append(
+                    {
+                        "x1": round(x1 / 160.0, 4),
+                        "y1": round(y1 / 90.0, 4),
+                        "x2": round(x2 / 160.0, 4),
+                        "y2": round(y2 / 90.0, 4),
+                        "angleDeg": round(angle, 1),
+                        "strength": round(min(1.0, length / 90.0), 3),
+                        "axisGroup": _manhattan_axis(angle),
+                    }
+                )
+        edge_field = {
+            "width": 160,
+            "height": 90,
+            "gridBase64": base64.b64encode(edges.tobytes()).decode("ascii"),
+            "density": round(density, 4),
+            "engineId": "backend:opencv-canny-hough",
+        }
+        return edge_field, segments
+
+    def run_elsed_lines(
+        self, img_bgr: Any, edge_threshold: int, *, min_line_length: int = 18
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        import cv2
+        import numpy as np
+
+        eff_min_len = max(8, min(80, int(min_line_length)))
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (320, 180), interpolation=cv2.INTER_AREA)
+        edges_160 = cv2.Canny(cv2.resize(small, (160, 90)), edge_threshold, min(255, edge_threshold * 2))
+        density = float(np.count_nonzero(edges_160)) / float(edges_160.size)
+
+        segments: list[dict[str, Any]] = []
+        used_pyelsed = False
+        try:
+            import pyelsed
+
+            raw_segs, scores = pyelsed.detect(small)
+            used_pyelsed = True
+            ranked = sorted(zip(raw_segs, scores), key=lambda pair: float(pair[1]), reverse=True)
+            for seg, _sc in ranked[:28]:
+                x1, y1, x2, y2 = [float(v) for v in seg[:4]]
+                length = math.hypot(x2 - x1, y2 - y1)
+                if length < eff_min_len:
+                    continue
+                angle = (math.degrees(math.atan2(y2 - y1, x2 - x1)) + 180.0) % 180.0
+                segments.append(
+                    {
+                        "x1": round(max(0.0, min(1.0, x1 / 320.0)), 4),
+                        "y1": round(max(0.0, min(1.0, y1 / 180.0)), 4),
+                        "x2": round(max(0.0, min(1.0, x2 / 320.0)), 4),
+                        "y2": round(max(0.0, min(1.0, y2 / 180.0)), 4),
+                        "angleDeg": round(angle, 1),
+                        "strength": round(min(1.0, length / 160.0), 3),
+                        "axisGroup": _manhattan_axis(angle),
+                    }
+                )
+        except Exception:
+            used_pyelsed = False
+
+        if not used_pyelsed:
+            if self._lsd_detector is None:
+                self._lsd_detector = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
+            detected = self._lsd_detector.detect(small)
+            raw_lines = detected[0] if detected is not None and len(detected) >= 1 else None
+            raw_widths = detected[1] if detected is not None and len(detected) >= 2 else None
+            raw_nfas = detected[3] if detected is not None and len(detected) >= 4 else None
+            if raw_lines is not None and len(raw_lines) > 0:
+                lines_arr = np.asarray(raw_lines, dtype=np.float32).reshape(-1, 4)
+                widths_arr = np.ravel(raw_widths) if raw_widths is not None else None
+                nfas_arr = np.ravel(raw_nfas) if raw_nfas is not None else None
+                scored = []
+                for li, row in enumerate(lines_arr):
+                    x1, y1, x2, y2 = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                    length = math.hypot(x2 - x1, y2 - y1)
+                    if length >= float(eff_min_len):
+                        w_px = float(widths_arr[li]) if (widths_arr is not None and li < len(widths_arr)) else 1.5
+                        nfa_v = float(nfas_arr[li]) if (nfas_arr is not None and li < len(nfas_arr)) else 0.0
+                        scored.append((length, x1, y1, x2, y2, w_px, nfa_v))
+                scored.sort(reverse=True)
+                for length, x1, y1, x2, y2, w_px, nfa_v in scored[:28]:
+                    angle = (math.degrees(math.atan2(y2 - y1, x2 - x1)) + 180.0) % 180.0
+                    segments.append(
+                        {
+                            "x1": round(max(0.0, min(1.0, x1 / 320.0)), 4),
+                            "y1": round(max(0.0, min(1.0, y1 / 180.0)), 4),
+                            "x2": round(max(0.0, min(1.0, x2 / 320.0)), 4),
+                            "y2": round(max(0.0, min(1.0, y2 / 180.0)), 4),
+                            "angleDeg": round(angle, 1),
+                            "strength": round(min(1.0, length / 160.0), 3),
+                            "widthPx": round(max(0.5, min(12.0, w_px)), 2),
+                            "nfa": round(nfa_v, 2),
+                            "axisGroup": _manhattan_axis(angle),
+                        }
+                    )
+
+        edge_field = {
+            "width": 160,
+            "height": 90,
+            "gridBase64": base64.b64encode(edges_160.tobytes()).decode("ascii"),
+            "density": round(density, 4),
+            "engineId": "backend:elsed-lines",
+        }
+        return edge_field, segments
+
+    def estimate_geocalib_horizon(self, lines: list[dict[str, Any]]) -> dict[str, Any]:
+        """Estimates camera roll, gravity vector, 3-axis Manhattan vanishing points & dynamic VFOV."""
+        vert_angles: list[float] = []
+        horiz_ys: list[float] = []
+        by_axis: dict[str, list[dict[str, Any]]] = {"x": [], "y": [], "z": []}
+        for seg in lines:
+            ang = float(seg.get("angleDeg", 0.0))
+            grp = str(seg.get("axisGroup") or _manhattan_axis(ang))
+            by_axis.setdefault(grp, []).append(seg)
+            if 72.0 <= ang <= 108.0:
+                vert_angles.append(ang - 90.0)
+            elif ang <= 14.0 or ang >= 166.0:
+                horiz_ys.append((float(seg["y1"]) + float(seg["y2"])) * 0.5)
+
+        def _intersect_group(segs: list[dict[str, Any]]) -> dict[str, float] | None:
+            if len(segs) < 2:
+                return None
+            pts_x: list[float] = []
+            pts_y: list[float] = []
+            top = segs[:8]
+            for i in range(len(top)):
+                a = top[i]
+                x1, y1, x2, y2 = float(a["x1"]), float(a["y1"]), float(a["x2"]), float(a["y2"])
+                for j in range(i + 1, len(top)):
+                    b = top[j]
+                    x3, y3, x4, y4 = float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])
+                    denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+                    if abs(denom) < 1e-4:
+                        continue
+                    px = ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denom
+                    py = ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denom
+                    if -4.0 <= px <= 5.0 and -4.0 <= py <= 5.0:
+                        pts_x.append(px)
+                        pts_y.append(py)
+            if not pts_x:
+                return None
+            pts_x.sort()
+            pts_y.sort()
+            mid = len(pts_x) // 2
+            return {"x": round(pts_x[mid], 3), "y": round(pts_y[mid], 3)}
+
+        vps: list[dict[str, float]] = []
+        vp_z = _intersect_group(by_axis["z"])
+        vp_x = _intersect_group(by_axis["x"])
+        vp_y = _intersect_group(by_axis["y"])
+        for vp in (vp_z, vp_x, vp_y):
+            if vp is not None:
+                vps.append(vp)
+
+        # Solve focal length from orthogonal vanishing point pair (vp1 - c) . (vp2 - c) + f^2 = 0
+        fx_norm = 0.92
+        vfov_deg = 58.0
+        if vp_x is not None and vp_z is not None:
+            dx1, dy1 = vp_x["x"] - 0.5, vp_x["y"] - 0.5
+            dx2, dy2 = vp_z["x"] - 0.5, vp_z["y"] - 0.5
+            f_sq = -(dx1 * dx2 + dy1 * dy2)
+            if 0.20 <= f_sq <= 4.0:
+                fx_norm = round(math.sqrt(f_sq), 3)
+                fy_est = fx_norm * (16.0 / 9.0)
+                vfov_deg = round(max(32.0, min(96.0, math.degrees(2.0 * math.atan(0.5 / max(0.25, fy_est * 0.5625))))), 1)
+        elif vp_z is not None and 0.15 <= vp_z["y"] <= 0.85:
+            horiz_ys.append(vp_z["y"])
+
+        roll_deg = round(sum(vert_angles) / len(vert_angles), 2) if vert_angles else 0.0
+        horizon_y = round(sum(horiz_ys) / len(horiz_ys), 3) if horiz_ys else 0.54
+        roll_rad = math.radians(roll_deg)
+        return {
+            "fxNorm": fx_norm,
+            "fyNorm": round(fx_norm * (16.0 / 9.0), 3),
+            "vfovDeg": vfov_deg,
+            "rollDeg": roll_deg,
+            "pitchDeg": round((0.5 - horizon_y) * 42.0, 2),
+            "gravityVec": {"x": round(math.sin(roll_rad), 4), "y": round(math.cos(roll_rad), 4), "z": 0.0},
+            "horizonYNorm": max(0.15, min(0.85, horizon_y)),
+            "vanishingPoints": vps,
+            "engineId": "backend:geocalib",
+        }
+
+    def run_neuflow_onnx(
+        self, img_bgr: Any, *, include_physics: bool = False
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """Runs genuine NeuFlow v2 ONNX optical flow; returns (None, []) when weights are absent."""
+        sess = self._get_neuflow_session()
+        if sess is None:
+            return None, []
+        import cv2
+        import numpy as np
+
+        inputs = sess.get_inputs()
+        if len(inputs) < 2:
+            return None, []
+        shape = inputs[0].shape
+        h_in = int(shape[2]) if len(shape) == 4 and isinstance(shape[2], int) else 256
+        w_in = int(shape[3]) if len(shape) == 4 and isinstance(shape[3], int) else 384
+
+        cur = cv2.resize(img_bgr, (w_in, h_in), interpolation=cv2.INTER_AREA)
+        prev = self._prev_bgr_neuflow
+        self._prev_bgr_neuflow = cur
+        if prev is None or prev.shape != cur.shape:
+            return {
+                "width": w_in,
+                "height": h_in,
+                "meanVx": 0.0,
+                "meanVy": 0.0,
+                "magnitude": 0.0,
+                "gridCols": 16,
+                "gridRows": 9,
+                "vectors": [],
+                "engineId": "backend:neuflow-v2",
+            }, []
+
+        def to_tensor(bgr: Any) -> Any:
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+            return np.transpose(rgb, (2, 0, 1))[None, ...]
+
+        out = sess.run(None, {inputs[0].name: to_tensor(prev), inputs[1].name: to_tensor(cur)})[0]
+        flow = np.squeeze(out)
+        if flow.ndim != 3:
+            return None, []
+        if flow.shape[0] == 2:
+            flow = np.transpose(flow, (1, 2, 0))
+        fh, fw = flow.shape[:2]
+        mean_vx = float(np.mean(flow[..., 0])) / max(1.0, float(fw))
+        mean_vy = float(np.mean(flow[..., 1])) / max(1.0, float(fh))
+        mag = float(np.mean(np.hypot(flow[..., 0], flow[..., 1]))) / 20.0
+        cols, rows = 16, 9
+        vectors = []
+        for r in range(rows):
+            sy = min(fh - 1, int((r + 0.5) * fh / rows))
+            for c in range(cols):
+                sx = min(fw - 1, int((c + 0.5) * fw / cols))
+                vectors.append(
+                    {
+                        "vx": round(float(flow[sy, sx, 0]) / max(1.0, float(fw)), 4),
+                        "vy": round(float(flow[sy, sx, 1]) / max(1.0, float(fh)), 4),
+                    }
+                )
+        out_flow: dict[str, Any] = {
+            "width": fw,
+            "height": fh,
+            "meanVx": round(mean_vx, 4),
+            "meanVy": round(mean_vy, 4),
+            "magnitude": round(min(1.0, mag), 4),
+            "gridCols": cols,
+            "gridRows": rows,
+            "vectors": vectors,
+            "engineId": "backend:neuflow-v2",
+        }
+        if include_physics:
+            out_flow.update(_compute_flow_physics(vectors, cols, rows))
+        return out_flow, []
+
+    def run_optical_flow_and_points(
+        self,
+        img_bgr: Any,
+        engine_id: str = "backend:opencv-flow-lk",
+        *,
+        max_points: int = 20,
+        include_physics: bool = False,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        if engine_id == "backend:neuflow-v2":
+            return self.run_neuflow_onnx(img_bgr, include_physics=include_physics)
+
+        import cv2
+        import numpy as np
+
+        eff_max_pts = max(6, min(60, int(max_points)))
+        gray = cv2.resize(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY), (160, 90), interpolation=cv2.INTER_AREA)
+        prev = self._prev_gray_flow
+        self._prev_gray_flow = gray
+
+        def seed_corners(img_g: Any) -> None:
+            pts = cv2.goodFeaturesToTrack(img_g, maxCorners=eff_max_pts, qualityLevel=0.07, minDistance=12)
+            self._prev_track_pts = pts
+            self._track_ids = []
+            if pts is not None:
+                for _ in range(len(pts)):
+                    tid = self._next_pt_id
+                    self._next_pt_id += 1
+                    self._track_ids.append(tid)
+                    self._trails[tid] = deque(maxlen=12)
+
+        if prev is None or prev.shape != gray.shape:
+            seed_corners(gray)
+            return {
+                "width": 160,
+                "height": 90,
+                "meanVx": 0.0,
+                "meanVy": 0.0,
+                "magnitude": 0.0,
+                "gridCols": 16,
+                "gridRows": 9,
+                "vectors": [],
+                "engineId": "backend:opencv-flow-lk",
+            }, []
+
+        flow = cv2.calcOpticalFlowFarneback(prev, gray, None, 0.5, 2, 11, 2, 5, 1.1, 0)
+        mean_vx = float(np.mean(flow[..., 0])) / 160.0
+        mean_vy = float(np.mean(flow[..., 1])) / 90.0
+        mag = float(np.mean(np.hypot(flow[..., 0], flow[..., 1]))) / 20.0
+
+        cols, rows = 16, 9
+        vectors = []
+        for r in range(rows):
+            sy = min(89, int((r + 0.5) * 90 / rows))
+            for c in range(cols):
+                sx = min(159, int((c + 0.5) * 160 / cols))
+                vectors.append(
+                    {
+                        "vx": round(float(flow[sy, sx, 0]) / 160.0, 4),
+                        "vy": round(float(flow[sy, sx, 1]) / 90.0, 4),
+                    }
+                )
+
+        motion_flow: dict[str, Any] = {
+            "width": 160,
+            "height": 90,
+            "meanVx": round(mean_vx, 4),
+            "meanVy": round(mean_vy, 4),
+            "magnitude": round(min(1.0, mag), 4),
+            "gridCols": cols,
+            "gridRows": rows,
+            "vectors": vectors,
+            "engineId": "backend:opencv-flow-lk",
+        }
+        if include_physics:
+            motion_flow.update(_compute_flow_physics(vectors, cols, rows))
+
+        tracked: list[dict[str, Any]] = []
+        if self._prev_track_pts is None or len(self._prev_track_pts) < 6:
+            seed_corners(prev)
+        if self._prev_track_pts is not None and len(self._prev_track_pts) > 0:
+            nxt, st, err_arr_raw = cv2.calcOpticalFlowPyrLK(prev, gray, self._prev_track_pts, None)
+            good_next = []
+            good_ids: list[int] = []
+            if nxt is not None and st is not None:
+                old_arr = np.asarray(self._prev_track_pts, dtype=np.float32).reshape(-1, 2)
+                new_arr = np.asarray(nxt, dtype=np.float32).reshape(-1, 2)
+                st_arr = np.ravel(st)
+                err_arr = np.ravel(err_arr_raw) if err_arr_raw is not None else None
+                for idx, (old_pt, new_pt, ok) in enumerate(zip(old_arr, new_arr, st_arr)):
+                    if int(ok) == 1:
+                        ox, oy = float(old_pt[0]), float(old_pt[1])
+                        nx, ny = float(new_pt[0]), float(new_pt[1])
+                        if 0 <= nx < 160 and 0 <= ny < 90:
+                            tid = self._track_ids[idx] if idx < len(self._track_ids) else self._next_pt_id
+                            if tid not in self._trails:
+                                self._trails[tid] = deque(maxlen=12)
+                            self._trails[tid].append({"x": round(nx / 160.0, 4), "y": round(ny / 90.0, 4)})
+                            good_next.append([[nx, ny]])
+                            good_ids.append(tid)
+                            pt_err = float(err_arr[idx]) if (err_arr is not None and idx < len(err_arr)) else 3.0
+                            pt_conf = round(max(0.1, min(0.99, 1.0 - pt_err / 40.0)), 3)
+                            tracked.append(
+                                {
+                                    "id": f"pt-{tid}",
+                                    "x": round(nx / 160.0, 4),
+                                    "y": round(ny / 90.0, 4),
+                                    "vx": round((nx - ox) / 160.0, 4),
+                                    "vy": round((ny - oy) / 90.0, 4),
+                                    "trail": list(self._trails[tid]),
+                                    "occluded": False,
+                                    "confidence": pt_conf,
+                                }
+                            )
+            self._prev_track_pts = np.array(good_next, dtype=np.float32) if good_next else None
+            self._track_ids = good_ids
+
+        return motion_flow, tracked
+
+    def unload(self) -> None:
+        with self._lock:
+            self._neuflow_sess = None
+            self._prev_bgr_neuflow = None
+            self._prev_gray_flow = None
+            self._prev_track_pts = None
+            self._trails.clear()

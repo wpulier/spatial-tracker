@@ -1,0 +1,6 @@
+# Core Local CV / ONNX Pack (`make tracker-setup`)
+# Optional: server.py runs with Python 3 stdlib only when not installed.
+numpy>=1.26,<3
+opencv-python-headless>=4.10
+onnxruntime>=1.19
+mediapipe>=0.10.18

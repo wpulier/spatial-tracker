@@ -1,0 +1,21 @@
+# Dependencies & build outputs
+node_modules/
+studio/dist/
+*.tsbuildinfo
+
+# Local Python environments, caches & heavy model weights
+.venv/
+.venv-tracker/
+service/.venv/
+service/models/
+__pycache__/
+*.py[cod]
+
+# Compiled native macOS worker binary (built via `make setup-apple`)
+service/native/apple-vision-worker/.build/
+service/native/apple-vision-worker/apple-vision-worker
+
+# Local runtime state & macOS files
+.local-data/
+.DS_Store
+*.log

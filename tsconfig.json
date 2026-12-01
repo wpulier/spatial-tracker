@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@spatial-tracker/sdk": ["./src/index.ts"],
+      "@spatial-tracker/sdk/provider": ["./src/provider.ts"],
+      "@spatial-tracker/sdk/overlay": ["./src/overlay.ts"],
+      "@spatial-tracker/sdk/avatar": ["./src/avatar.ts"],
+      "@spatial-tracker/sdk/phone": ["./src/phone.ts"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "studio/**/*.ts",
+    "studio/**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "studio/dist",
+    ".venv-tracker",
+    "service"
+  ]
+}

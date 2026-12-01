@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@source "../src";
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background: #06080e;
+  color: #ffffff;
+}

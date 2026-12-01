@@ -1,0 +1,19 @@
+# 2025/2026 Cutting-Edge SOTA Plugins (`make setup-all` / `make tracker-setup-sota` / `make tracker-setup-all`)
+# Whole-body 133-pt 3D mocap (body + hands + 6 feet) via rtmlib ONNX:
+rtmlib>=0.0.13
+# Real-time YOLO26 & open-vocabulary YOLOE-26 object detection:
+ultralytics>=8.3
+# SCRFD multi-face + ArcFace 512-d persistent Face Re-ID:
+insightface>=0.7.3
+# Hugging Face Hub & PyTorch/Transformers (CoreML & MPS Metric Indoor Depth downloads + inference):
+huggingface_hub>=0.25
+torch>=2.4
+transformers>=4.45
+scipy>=1.13
+# Local Python MediaPipe Hands & image utilities:
+mediapipe>=0.10
+pillow>=10.0
+# Apple Silicon native array acceleration, on-device VLMs (SmolVLM2 / FastVLM / Qwen3-VL) & MLX speech:
+mlx>=0.20; sys_platform == "darwin" and platform_machine == "arm64"
+mlx-vlm>=0.1.20; sys_platform == "darwin" and platform_machine == "arm64"
+mlx-audio>=0.1; sys_platform == "darwin" and platform_machine == "arm64"
