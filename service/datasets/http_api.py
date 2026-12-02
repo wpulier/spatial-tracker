@@ -22,6 +22,30 @@ from .evaluator import run_and_save_eval
 from .forge import forge_dataset
 from .schemas import list_schemas
 from .spotcheck_cli import build_spotcheck_sample, render_spotcheck_html, score_spotcheck_answers
+from .clip_status import read_json
+from .label_page import render_label_page
+from .studies import (
+    add_request,
+    append_log,
+    close_request,
+    create_study,
+    list_studies,
+    load_study,
+    log_experiment,
+    log_insight,
+    projects_root,
+    slug,
+    study_dir,
+    study_of_clip,
+    study_record,
+)
+from .study_pages import (
+    _redact_clip,
+    _redact_study,
+    build_clip_page,
+    refresh_study,
+    render_surface_page,
+)
 from .vault import DatasetVault, utc_now_iso
 
 MAX_INGEST_BYTES = 512 * 1024 * 1024  # 512 MB cap for raw+overlay dual video capture
@@ -42,6 +66,24 @@ def _probe_hub_git_identity() -> dict[str, Any]:
     commit = _git("rev-parse", "HEAD")
     status = _git("status", "--porcelain")
     return {"gitCommit": commit[:12] if commit else None, "gitDirty": bool(status) if status is not None else None}
+
+
+def _probe_duration(video: Path) -> float | None:
+    """Container duration in seconds via ffprobe (browser WebM recordings often report none)."""
+    import shutil
+
+    probe = shutil.which("ffprobe")
+    if not probe or not video.is_file():
+        return None
+    try:
+        out = subprocess.run(
+            [probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, timeout=15,
+        ).stdout.strip()
+        val = float(out)
+        return val if val > 0 else None
+    except (ValueError, subprocess.SubprocessError, OSError):
+        return None
 
 
 def parse_multipart_form(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
@@ -137,6 +179,17 @@ class DatasetHttpApi:
                 with self._jobs_lock:
                     j = self._jobs[dataset_id]
                     if res.get("ok"):
+                        try:
+                            found = self.vault.find_dataset(dataset_id)
+                            if found:
+                                self.vault._changed(
+                                    found[1],
+                                    found[0],
+                                    "forged",
+                                    note="timeline.json drafted by the model oracle; model labels until a person spot-checks them",
+                                )
+                        except Exception:
+                            pass
                         j["status"] = "done"
                         j["stage"] = "done"
                         j["percent"] = 100
@@ -243,7 +296,190 @@ class DatasetHttpApi:
                 handler.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    # ── QA studies (docs/QA_STUDIES.md) ─────────────────────────────────────────────────────────
+
+    def _send_html(self, handler: Any, doc: str, ctype: str = "text/html; charset=utf-8") -> None:
+        body = doc.encode("utf-8")
+        handler.send_response(HTTPStatus.OK)
+        handler._send_cors_pna()
+        handler.send_header("Content-Type", ctype)
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def _label_page(self, dataset_id: str, stage: str, d: Path) -> str:
+        from .clip_status import clip_status
+
+        st = clip_status(d, stage)
+        manifest = read_json(d / "manifest.json") or {}
+        raw = next((n for n in ("raw.webm", "raw.mp4", "raw.mov", "raw.mkv") if (d / n).is_file()), "raw")
+        # playback.mp4 is the same original footage re-encoded so it can be stepped frame by frame.
+        video = "playback.mp4" if (d / "playback.mp4").is_file() else raw
+        where = study_of_clip(d, self.vault.root)
+        study = load_study(d.parent.parent) if where else None
+        labels = (study or {}).get("labels") or {}
+        kinds = list(labels.get("kinds") or ["select", "dismiss", "negative_select", "negative_dismiss"])
+        fps = manifest.get("fps") or None
+        meta = read_json(d / "session_meta.json") or {}
+        duration = (
+            manifest.get("durationSec")
+            or _probe_duration(d / video)
+            or _probe_duration(d / raw)
+            or (float(meta["durationMs"]) / 1000.0 if isinstance(meta.get("durationMs"), (int, float)) and meta["durationMs"] > 0 else None)
+        )
+        return render_label_page(
+            clip_id=dataset_id,
+            title=str(manifest.get("title") or dataset_id),
+            video_url=f"/api/datasets/{urllib.parse.quote(dataset_id)}/files/{video}",
+            raw_file=raw,
+            kinds=kinds,
+            events_doc=read_json(d / "events.json"),
+            how_to=labels.get("howTo") or ((study or {}).get("question") and f"Study question: {study['question']}"),
+            expected_counts=manifest.get("studyRequestCounts") if isinstance(manifest.get("studyRequestCounts"), dict) else None,
+            status=st["status"],
+            reasons=st["reasons"],
+            locked=bool(st["labelsLocked"]),
+            fps=float(fps) if fps else None,
+            duration_sec=float(duration) if duration else None,
+        )
+
+    def _study_from_parts(self, parts: list[str]) -> Path:
+        return study_dir(self.vault.root, parts[0], parts[1], parts[2])
+
+    def _get_studies(self, handler: Any, path: str, query: dict[str, list[str]]) -> bool:
+        root = self.vault.root
+        parts = [urllib.parse.unquote(p) for p in path[len("/api/studies"):].split("/") if p]
+        if not parts:
+            items = list_studies(root)
+            for key in ("projectId", "surface"):
+                want = (query.get(key) or [""])[0]
+                if want:
+                    items = [s for s in items if s[key] == want]
+            handler._send_json({"ok": True, "studies": items})
+            return True
+        try:
+            project, surface = slug(parts[0], "projectId"), slug(parts[1] if len(parts) > 1 else "", "surface")
+        except ValueError as exc:
+            handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return True
+        sd = projects_root(root) / project / surface
+        rel = parts[2:]
+        if any(p in ("", ".", "..") or "\\" in p for p in rel):
+            handler._send_json({"ok": False, "error": "Invalid path"}, HTTPStatus.BAD_REQUEST)
+            return True
+        # Folder URLs need their trailing slash so the pages' relative links resolve.
+        is_folder = not rel or (len(rel) == 1 and rel[0] != "index.html") or (len(rel) == 3 and rel[1] == "footage")
+        if not path.endswith("/") and is_folder:
+            handler.send_response(HTTPStatus.MOVED_PERMANENTLY)
+            handler._send_cors_pna()
+            handler.send_header("Location", path + "/")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return True
+        if not rel or rel == ["index.html"]:
+            studies = [s for s in list_studies(root) if s["projectId"] == project and s["surface"] == surface]
+            self._send_html(handler, render_surface_page(project, surface, studies))
+            return True
+        d = sd / rel[0]
+        if not (d / "study.json").is_file():
+            handler._send_json({"ok": False, "error": f"No study {project}/{surface}/{rel[0]}"}, HTTPStatus.NOT_FOUND)
+            return True
+        tail = rel[1:]
+        if tail in ([], ["index.html"], ["README.md"]):
+            refresh_study(root, d)  # rebuilt from the files on every view
+            name = "README.md" if tail == ["README.md"] else "index.html"
+            ctype = "text/markdown; charset=utf-8" if name == "README.md" else "text/html; charset=utf-8"
+            self._send_html(handler, (d / name).read_text(encoding="utf-8"), ctype)
+            return True
+        if tail == ["record.json"]:
+            handler._send_json({"ok": True, **_redact_study(study_record(d))})
+            return True
+        if len(tail) in (2, 3) and tail[0] == "footage" and (len(tail) == 2 or tail[2] == "clip.html"):
+            cd = d / "footage" / tail[1]
+            if not cd.is_dir():
+                handler._send_json({"ok": False, "error": "No such recording"}, HTTPStatus.NOT_FOUND)
+                return True
+            self._send_html(handler, build_clip_page(root, cd))
+            return True
+        target = (d / Path(*tail)).resolve()
+        try:
+            target.relative_to(d.resolve())
+        except ValueError:
+            handler._send_json({"ok": False, "error": "Path traversal blocked"}, HTTPStatus.FORBIDDEN)
+            return True
+        self._serve_file_with_range(handler, target)
+        return True
+
+    def _post_studies(self, handler: Any, path: str) -> bool:
+        root = self.vault.root
+        parts = [urllib.parse.unquote(p) for p in path[len("/api/studies"):].split("/") if p]
+        body = handler._read_json_body()
+        if not isinstance(body, dict):
+            body = {}
+        by = str(body.get("by") or "").strip()
+        try:
+            if not parts:
+                doc = create_study(root, body, by=by)
+                d = study_dir(root, doc["projectId"], doc["surface"], doc["id"])
+                refresh_study(root, d)
+                self._emit_event("studies_updated", {"study": f"{doc['projectId']}/{doc['surface']}/{doc['id']}", "action": "created"})
+                handler._send_json({"ok": True, "study": doc}, HTTPStatus.CREATED)
+                return True
+            if len(parts) < 4:
+                handler._send_json({"ok": False, "error": "Use /api/studies/<project>/<surface>/<study>/<action>"}, HTTPStatus.BAD_REQUEST)
+                return True
+            d = self._study_from_parts(parts)
+            if load_study(d) is None:
+                handler._send_json({"ok": False, "error": "No such study"}, HTTPStatus.NOT_FOUND)
+                return True
+            action = parts[3]
+            result: dict[str, Any]
+            if action == "requests" and len(parts) == 4:
+                result = {"request": add_request(d, body, by=by)}
+            elif action == "requests" and len(parts) == 6 and parts[5] == "close":
+                result = {"request": close_request(d, parts[4], by=by, reason=str(body.get("reason") or ""))}
+            elif action == "log":
+                event = str(body.get("event") or "").strip()
+                if event == "experiment":
+                    result = {"entry": log_experiment(d, body)}
+                elif event == "insight":
+                    ev = body.get("evidence")
+                    result = {
+                        "entry": log_insight(
+                            d,
+                            str(body.get("text") or ""),
+                            by=by,
+                            evidence=[str(x) for x in ev] if isinstance(ev, list) else None,
+                            approach=str(body.get("approach") or "") or None,
+                        )
+                    }
+                elif event == "note":
+                    text = str(body.get("text") or "").strip()
+                    if not text:
+                        raise ValueError("A note needs text")
+                    result = {"entry": append_log(d, "note", text=text, by=by or None)}
+                else:
+                    raise ValueError("event must be 'experiment', 'insight' or 'note'")
+            elif action == "adopt":
+                result = {"summary": self.vault.adopt_into_study(str(body.get("clipId") or ""), d, by=by)}
+            else:
+                handler._send_json({"ok": False, "error": f"Unknown study action '{action}'"}, HTTPStatus.NOT_FOUND)
+                return True
+        except FileExistsError as exc:
+            handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.CONFLICT)
+            return True
+        except (ValueError, KeyError, FileNotFoundError) as exc:
+            handler._send_json({"ok": False, "error": str(exc).strip("'\"")}, HTTPStatus.BAD_REQUEST)
+            return True
+        refresh_study(root, d)
+        self._emit_event("studies_updated", {"study": "/".join(parts[:3]), "action": parts[3]})
+        handler._send_json({"ok": True, **result})
+        return True
+
     def handle_get(self, handler: Any, path: str, query: dict[str, list[str]]) -> bool:
+        if path == "/api/studies" or path.startswith("/api/studies/"):
+            return self._get_studies(handler, path, query)
         if not path.startswith("/api/datasets"):
             return False
 
@@ -316,6 +552,36 @@ class DatasetHttpApi:
             handler.wfile.write(html_doc)
             return True
 
+        if len(parts) == 2 and parts[1] in ("page", "label", "record"):
+            try:
+                found = self.vault.find_dataset(dataset_id)
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{dataset_id}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            stage, d = found
+            if parts[1] == "page":
+                where = study_of_clip(d, self.vault.root)
+                if where:
+                    loc = "/api/studies/{}/{}/{}/footage/{}/clip.html".format(*where, urllib.parse.quote(d.name))
+                else:
+                    loc = f"/api/datasets/{urllib.parse.quote(dataset_id)}/files/clip.html"
+                handler.send_response(HTTPStatus.FOUND)
+                handler._send_cors_pna()
+                handler.send_header("Location", loc)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return True
+            if parts[1] == "record":
+                from .studies import clip_record
+
+                handler._send_json({"ok": True, "clip": _redact_clip(clip_record(d, stage))})
+                return True
+            self._send_html(handler, self._label_page(dataset_id, stage, d))
+            return True
+
         if len(parts) >= 3 and parts[1] == "files":
             try:
                 found = self.vault.find_dataset(dataset_id)
@@ -336,6 +602,10 @@ class DatasetHttpApi:
             except ValueError:
                 handler._send_json({"ok": False, "error": "Path traversal blocked"}, HTTPStatus.FORBIDDEN)
                 return True
+            if rel_parts == ["clip.html"]:
+                # Always rebuilt from the files, so the status on it is current.
+                self._send_html(handler, build_clip_page(self.vault.root, d))
+                return True
             self._serve_file_with_range(handler, target)
             return True
 
@@ -343,6 +613,8 @@ class DatasetHttpApi:
         return True
 
     def handle_post(self, handler: Any, path: str, query: dict[str, list[str]]) -> bool:
+        if path == "/api/studies" or path.startswith("/api/studies/"):
+            return self._post_studies(handler, path)
         if not path.startswith("/api/datasets"):
             return False
 
@@ -495,6 +767,15 @@ class DatasetHttpApi:
             except Exception as exc:
                 handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return True
+            self.vault._changed(
+                d,
+                stage,
+                "spotcheck",
+                by=sc_report.get("reviewedBy"),
+                agreementPct=sc_report.get("agreementPct"),
+                passed=sc_report.get("passed"),
+                labelsSha256=sc_report.get("labelsSha256"),
+            )
             self._emit_event("datasets_updated", {"datasetId": dataset_id, "action": "spotchecked"})
             self._emit_log(
                 "info",

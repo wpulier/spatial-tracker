@@ -33,6 +33,17 @@ VALID_EVENT_WINDOW_KINDS = {
 }
 
 
+def _study_label_kinds(dataset_dir: Path) -> set[str]:
+    """Extra window kinds a QA study declares (study.json `labels.kinds`) for clips in its footage/ folder."""
+    if dataset_dir.parent.name != "footage":
+        return set()
+    try:
+        doc = json.loads((dataset_dir.parent.parent / "study.json").read_text(encoding="utf-8"))
+        return {str(k).strip().lower() for k in (doc.get("labels") or {}).get("kinds") or [] if str(k).strip()}
+    except Exception:
+        return set()
+
+
 def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict[str, Any]:
     """Rubric gate for lightweight `labelMode: "event_windows"` clips (`events.json`).
 
@@ -78,6 +89,7 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
 
     # Check 2: Window bounds & kinds valid
     windows = doc.get("windows") if isinstance(doc.get("windows"), list) else []
+    allowed_kinds = VALID_EVENT_WINDOW_KINDS | _study_label_kinds(dataset_dir)
     bad_windows = 0
     for w in windows:
         if not isinstance(w, dict):
@@ -87,7 +99,7 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
         s = w.get("startSec")
         e = w.get("endSec")
         if (
-            kind not in VALID_EVENT_WINDOW_KINDS
+            kind not in allowed_kinds
             or not isinstance(s, (int, float))
             or not isinstance(e, (int, float))
             or s < 0
@@ -144,7 +156,8 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
     if scripted is None:
         count_issues.append('add "scriptedCounts" (e.g. {"select": 10, "dismiss": 6}) from the capture script')
     else:
-        for required in ("select", "dismiss"):
+        # A study's clips are counted on the study's own label kinds; other clips on select/dismiss.
+        for required in sorted(_study_label_kinds(dataset_dir)) or ("select", "dismiss"):
             if required not in scripted:
                 count_issues.append(f'scriptedCounts.{required} missing (use 0 if the script had none)')
         for kind, want in scripted.items():

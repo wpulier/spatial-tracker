@@ -47,6 +47,7 @@ import {
   getGitRepoState,
   verifyRunningHubCommit,
   computeClipStatus,
+  studyDirFor,
 } from "./lib/vault-resolver.mjs";
 import {
   assertDatasetsAllowedForMode,
@@ -87,6 +88,10 @@ function parseArgs(argv) {
     hypothesis: null,
     thesisPath: null,
     clipStatus: false,
+    studyRef: null,
+    approach: null,
+    change: null,
+    by: null,
     cadenceFrom: null,
     lagMs: 0,
     landmarksCache: null,
@@ -148,6 +153,14 @@ function parseArgs(argv) {
       opts.evalHoldout = true;
     } else if (arg === "--clip-status") {
       opts.clipStatus = true;
+    } else if (arg === "--study") {
+      opts.studyRef = String(argv[++i] || "").trim();
+    } else if (arg === "--approach") {
+      opts.approach = String(argv[++i] || "").trim() || null;
+    } else if (arg === "--change") {
+      opts.change = String(argv[++i] || "").trim() || null;
+    } else if (arg === "--by") {
+      opts.by = String(argv[++i] || "").trim() || null;
     } else if (arg === "--vault-verified") {
       opts.vaultVerified = true;
     } else if (arg === "--recipe") {
@@ -207,7 +220,8 @@ function printUsage() {
   node scripts/eval-footage.mjs --goal <goal.json> --compare-refs <baseRef,candRef> --hypothesis <metric>
   node scripts/eval-footage.mjs --suite <suite.json> [options]
   node scripts/eval-footage.mjs --vault-verified [options]
-  node scripts/eval-footage.mjs --clip-status [--json]
+  node scripts/eval-footage.mjs --clip-status [--study <project/surface/study>] [--json]
+  node scripts/eval-footage.mjs --goal <goal.json> --study <project/surface/study> --approach <id> [--candidate <recipe.json>] [--thesis <thesis.json>]
 
 Options:
   --goal <goal.json>      Score the project's defaults (goal.baselineRecipe) on every train clip (or holdout with --eval-holdout)
@@ -223,6 +237,9 @@ Options:
   --landmarks-cache <f>   Scratch analysis: replay this exact eval-cache file, or <datasetId>=<file> in goal mode (never promotable)
   --vault-verified        Evaluate all verified train datasets from ~/.spatial-tracker/datasets/verified/
   --clip-status           List every vault clip as VALID / INCOMPLETE / INVALID with the reasons (no scoring)
+  --study <p/s/study>     Score that QA study's footage instead of the goal's clip list, and log the run to the study
+                          as an experiment (docs/QA_STUDIES.md). --approach <id> names the approach being tried,
+                          --change says what kind of change it is (settings, code, swap model, stack model, gesture)
   --recipe <recipe.json>  Apply full StackCandidateRecipe (modelOverrides, modelParamOverrides, calibrationOverrides, interactionConfig, actionShapers)
   --adapter <adapter.ts>  Optional pure consumer adapter (e.g. sky-intent-adapter.ts) for offline sky kinematics & FOV-relative release drift
   --compare-refs <a,b>    With --goal: gate verdict for code refs via ephemeral worktrees (out-of-scope changes route to Stage 2)
@@ -1819,9 +1836,20 @@ function combinedReproducibility(repoState, consumerRepoState) {
  * Replays one recipe over every dataset in a goal split and pools the canonical evals.
  * Clips that are missing, not yet verified, or not replayable are listed in `skipped`.
  */
+/** The study's recordings for this split (clips default to train unless their manifest says holdout). */
+function studyClipIds(studyRef, split) {
+  return listVaultDatasets({ study: studyRef })
+    .filter((r) => r.datasetSplit === split)
+    .map((r) => r.id);
+}
+
 async function runGoalSplit({ goalCtx, recipe, sdk, opts, repoState, split = "train" }) {
   const { goal } = goalCtx;
-  const ids = split === "holdout" ? goal.holdoutDatasets || [] : goal.trainDatasets || [];
+  const ids = opts.studyRef
+    ? studyClipIds(opts.studyRef, split)
+    : split === "holdout"
+      ? goal.holdoutDatasets || []
+      : goal.trainDatasets || [];
   assertDatasetsAllowedForMode(goal, ids, { allowHoldout: split === "holdout" });
   const handsEngine = recipe?.modelOverrides?.hands || opts.engines[0];
   const runOpts = {
@@ -1842,6 +1870,7 @@ async function runGoalSplit({ goalCtx, recipe, sdk, opts, repoState, split = "tr
   const incompleteClips = [];
   const clipStatus = [];
   const clips = [];
+  const clipResults = [];
   for (const dsId of ids) {
     let resolved;
     try {
@@ -1870,9 +1899,43 @@ async function runGoalSplit({ goalCtx, recipe, sdk, opts, repoState, split = "tr
     scenarioEvals.push(ce);
     evaluated.push(dsId);
     clips.push({ id: dsId, rows: slimTraceRows(reps[0].trace), windows: reps[0].eventWindows || [] });
+    const { coverage: _cov, ...clipMetrics } = summarizePooled(poolScenarioMetrics([ce]));
+    clipResults.push({ id: dsId, status: status.status, labelsSha256: status.labelsSha256, metrics: clipMetrics });
     if (status.status !== "VALID") incompleteClips.push({ id: dsId, reasons: status.reasons });
   }
-  return { split, pooled: poolScenarioMetrics(scenarioEvals), evaluated, skipped, incompleteClips, clipStatus, clips };
+  return { split, pooled: poolScenarioMetrics(scenarioEvals), evaluated, skipped, incompleteClips, clipStatus, clips, clipResults };
+}
+
+/**
+ * Record a run in the study's log (docs/QA_STUDIES.md). Goes through the hub so the study pages
+ * rebuild; if the hub is down or predates studies, appends to log.jsonl directly.
+ */
+async function logStudyExperiment(opts, entry) {
+  const body = { event: "experiment", by: opts.by || null, ...entry };
+  try {
+    const res = await fetch(`${opts.trackerUrl}/api/studies/${opts.studyRef}/log`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok && j.ok) return "logged to the study through the hub";
+  } catch {
+    // fall through to a direct append
+  }
+  const dir = studyDirFor(opts.studyRef);
+  if (!fs.existsSync(path.join(dir, "study.json"))) throw new Error(`No study at ${dir}`);
+  fs.appendFileSync(
+    path.join(dir, "log.jsonl"),
+    `${JSON.stringify({ at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), ...body })}\n`,
+  );
+  return "logged to the study's log.jsonl (hub unreachable or older; its pages pick this up the next time it serves them)";
+}
+
+function mergeClipResults(cand, base) {
+  const baseById = new Map((base?.clipResults || []).map((c) => [c.id, c]));
+  return (cand?.clipResults || []).map((c) => ({ ...c, baselineMetrics: baseById.get(c.id)?.metrics || null }));
 }
 
 /** Reports where the hub's stored project overrides differ from the defaults file. */
@@ -2303,11 +2366,29 @@ async function runGoalMode(opts, repoState, cliRecipe) {
         })}\n`,
       );
     }
-    emit(
-      payload,
-      `Gate: ${opts.candidateSrc ? `code in ${opts.candidateSrc}` : candidateRecipe.label || candidateRecipe.id || path.basename(opts.candidatePath)} vs project defaults`,
-    );
+    const candidateLabel = opts.candidateSrc
+      ? `code in ${opts.candidateSrc}`
+      : candidateRecipe.label || candidateRecipe.id || path.basename(opts.candidatePath);
+    if (opts.studyRef) {
+      payload.studyLog = await logStudyExperiment(opts, {
+        approach: opts.approach,
+        change: opts.change || (opts.candidateSrc ? (opts.candidatePath ? "code + settings" : "code") : "settings"),
+        candidate: { desc: candidateLabel, recipe: opts.candidatePath || null, src: opts.candidateSrc || null, changedSettings: changedSettings.map((c) => c.path) },
+        thesis: payload.thesisCheck ? { id: thesisCtx.thesis.id || path.basename(thesisCtx.file), verdict: payload.thesisCheck.verdict, sha256: thesisCtx.sha256 } : null,
+        verdict: verdict.verdict,
+        summary: verdict.reason,
+        hypothesis,
+        goal: opts.goalPath,
+        reproducibility: payload.reproducibility,
+        scorerVersion: SCORER_VERSION,
+        tool: "eval-footage candidate gate (offline replay)",
+        commits: { tracker: repoState.commit, project: goalCtx.consumerRepoState?.commit || null },
+        clips: mergeClipResults(cand, base),
+      });
+    }
+    emit(payload, `Gate: ${candidateLabel} vs project defaults`);
     if (thesisCtx && !opts.json) printThesisMarkdown(payload.thesisCheck, thesisCtx.thesis);
+    if (payload.studyLog && !opts.json) console.log(`\n- Study ${opts.studyRef}: ${payload.studyLog}`);
     return payload;
   }
 
@@ -2325,8 +2406,24 @@ async function runGoalMode(opts, repoState, cliRecipe) {
     goalReport,
     hubDrift,
   };
+  if (opts.studyRef) {
+    payload.studyLog = await logStudyExperiment(opts, {
+      approach: opts.approach || "current defaults",
+      change: opts.change || (cliRecipe ? "settings" : "none (baseline)"),
+      candidate: { desc: recipe?.label || recipe?.id || path.basename(payload.recipe || "defaults"), recipe: payload.recipe || null },
+      verdict: goalReport.allAbsoluteTargetsMet ? "MEETS_TARGETS" : `MISSES_TARGETS (${goalReport.passedCount} of ${goalReport.checks.length} checks pass)`,
+      summary: goalReport.checks.filter((c) => c.status !== "PASS").map((c) => `${c.label || c.id}: ${c.status}`).join("; ") || null,
+      goal: opts.goalPath,
+      reproducibility,
+      scorerVersion: SCORER_VERSION,
+      tool: "eval-footage goal check (offline replay)",
+      commits: { tracker: repoState.commit, project: goalCtx.consumerRepoState?.commit || null },
+      clips: res.clipResults,
+    });
+  }
   if (opts.json) console.log(JSON.stringify(payload, null, 2));
   else {
+    if (payload.studyLog) console.log(`- Study ${opts.studyRef}: ${payload.studyLog}\n`);
     console.log(`# Goal evaluation (${goal.projectId} · ${split} · scorer v${SCORER_VERSION} · ${reproducibility})\n`);
     console.log(`Clips scored: ${res.evaluated.join(", ") || "none"}`);
     if (res.skipped.length) console.log(`Clips skipped: ${res.skipped.map((s) => `${s.id} (${s.reason})`).join("; ")}`);
@@ -2342,11 +2439,15 @@ async function runGoalMode(opts, repoState, cliRecipe) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.studyRef) studyDirFor(opts.studyRef); // validates the reference early
+  if (opts.studyRef && !opts.clipStatus && !opts.goalPath) {
+    throw new Error("--study picks the footage; pair it with --goal <goal.json> (the checks to score) or --clip-status.");
+  }
   if (opts.clipStatus) {
-    const list = listVaultDatasets().map((ref) => computeClipStatus(ref));
+    const list = listVaultDatasets({ study: opts.studyRef }).map((ref) => computeClipStatus(ref));
     if (opts.json) console.log(JSON.stringify(list, null, 2));
     else {
-      console.log(`# Clip status (${list.length} clip(s) in the vault)\n`);
+      console.log(`# Clip status (${list.length} clip(s) ${opts.studyRef ? `in study ${opts.studyRef}` : "in the vault"})\n`);
       if (!list.length) console.log("No clips recorded yet.");
       printClipStatus(list);
       for (const c of list) for (const n of c.notes || []) console.log(`  - ${c.id} note: ${n}`);

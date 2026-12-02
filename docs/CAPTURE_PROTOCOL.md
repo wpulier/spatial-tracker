@@ -2,6 +2,8 @@
 
 This guide gets you from **1 clip (`IMG_7850`)** to a statistically solid **7-clip multi-scenario benchmark + holdout** in ~12 minutes—without frame-by-frame manual labeling on new clips.
 
+New footage is recorded into **QA studies** (one question each, e.g. `telescope/motor/select-dismiss`), each with its own page, footage requests and experiment log: see [QA_STUDIES.md](./QA_STUDIES.md). The clip-status rules below apply to every clip, in a study or not.
+
 ---
 
 ## 0. When a clip counts: clip status

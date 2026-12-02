@@ -1,0 +1,423 @@
+"""QA studies: one folder per question an app wants answered with real footage.
+
+    <vault>/projects/<projectId>/<surface>/<study>/
+        study.json          the question, what success looks like, approaches to compare, label kinds,
+                            footage requests (what the study still needs someone to record)
+        log.jsonl           append-only: footage added, requests, experiments, verdicts, insights
+        index.html          the study page (regenerated on every change; the hub serves it fresh)
+        README.md           brief for whoever works the study next (person or agent)
+        footage/<clip>/     one recording each: raw.* (gold source) kept apart from overlay/trace/meta
+                            (use data), labels, audit/ (gold history), clip.html
+
+A recording joins a study when it is recorded into it (the recorder sends projectId + surface + study)
+or adopted later. Each clip's gold status is derived from its files (clip_status.py), never stored.
+See docs/QA_STUDIES.md.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .clip_status import clip_status, read_json
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_log_lock = threading.Lock()
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def slug(raw: Any, what: str) -> str:
+    s = str(raw or "").strip().lower()
+    if not SLUG_RE.match(s):
+        raise ValueError(f"{what} must be lowercase letters, digits and dashes (got {raw!r})")
+    return s
+
+
+def projects_root(vault_root: Path) -> Path:
+    return vault_root / "projects"
+
+
+def study_dir(vault_root: Path, project: str, surface: str, study: str) -> Path:
+    return projects_root(vault_root) / slug(project, "projectId") / slug(surface, "surface") / slug(study, "study")
+
+
+def study_of_clip(clip_dir: Path, vault_root: Path) -> tuple[str, str, str] | None:
+    """(project, surface, study) when the clip lives in a study's footage/ folder."""
+    try:
+        rel = clip_dir.resolve().relative_to(projects_root(vault_root).resolve())
+    except ValueError:
+        return None
+    parts = rel.parts
+    if len(parts) == 5 and parts[3] == "footage":
+        return parts[0], parts[1], parts[2]
+    return None
+
+
+def iter_study_clip_dirs(vault_root: Path) -> list[Path]:
+    root = projects_root(vault_root)
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.glob("*/*/*/footage/*") if p.is_dir() and not p.name.startswith("."))
+
+
+def find_study_clip(vault_root: Path, clip_id: str) -> Path | None:
+    root = projects_root(vault_root)
+    if not root.is_dir():
+        return None
+    for p in root.glob(f"*/*/*/footage/{clip_id}"):
+        if p.is_dir():
+            return p
+    return None
+
+
+def clip_stage(clip_dir: Path) -> str:
+    st = str((read_json(clip_dir / "manifest.json") or {}).get("stage") or "untagged")
+    return st if st in ("untagged", "staging", "verified") else "untagged"
+
+
+# ── study.json + log.jsonl ──────────────────────────────────────────────────────────────────────
+
+
+def append_log(d: Path, event: str, **fields: Any) -> dict[str, Any]:
+    """Append one event to a study's log.jsonl or a clip's audit/changelog.jsonl (never rewritten)."""
+    entry = {"at": utc_now(), "event": event, **{k: v for k, v in fields.items() if v is not None}}
+    target = d / "log.jsonl" if (d / "study.json").is_file() else d / "audit" / "changelog.jsonl"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _log_lock, target.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+    return entry
+
+
+def read_log(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _write_study_doc(d: Path, doc: dict[str, Any]) -> None:
+    tmp = d / "study.json.tmp"
+    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    tmp.replace(d / "study.json")
+
+
+def load_study(d: Path) -> dict[str, Any] | None:
+    doc = read_json(d / "study.json")
+    return doc if isinstance(doc, dict) else None
+
+
+def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Create a study folder. Refuses to overwrite one that exists."""
+    project = slug(spec.get("projectId"), "projectId")
+    surface = slug(spec.get("surface"), "surface")
+    sid = slug(spec.get("id"), "study id")
+    d = study_dir(vault_root, project, surface, sid)
+    if (d / "study.json").is_file():
+        raise FileExistsError(f"Study {project}/{surface}/{sid} already exists")
+    question = str(spec.get("question") or "").strip()
+    if not question:
+        raise ValueError("A study needs a question (what are we trying to find out?)")
+    approaches = []
+    for i, a in enumerate(spec.get("approaches") or []):
+        if isinstance(a, str):
+            a = {"label": a}
+        if not isinstance(a, dict) or not str(a.get("label") or "").strip():
+            continue
+        approaches.append(
+            {
+                "id": slug(a.get("id") or re.sub(r"[^a-z0-9]+", "-", str(a["label"]).lower()).strip("-")[:48] or f"a{i + 1}", "approach id"),
+                "label": str(a["label"]).strip(),
+                "change": str(a.get("change") or "").strip() or None,
+                "notes": str(a.get("notes") or "").strip() or None,
+            }
+        )
+    labels = spec.get("labels") if isinstance(spec.get("labels"), dict) else {}
+    doc = {
+        "schemaVersion": 1,
+        "projectId": project,
+        "surface": surface,
+        "id": sid,
+        "title": str(spec.get("title") or sid.replace("-", " ").capitalize()).strip(),
+        "question": question,
+        "success": str(spec.get("success") or "").strip() or None,
+        "approaches": approaches,
+        "labels": {
+            "mode": "event_windows",
+            "kinds": [str(k).strip().lower() for k in (labels.get("kinds") or ["select", "dismiss"]) if str(k).strip()],
+            "howTo": str(labels.get("howTo") or "").strip() or None,
+        },
+        "requests": [],
+        "createdAt": utc_now(),
+        "createdBy": by or None,
+    }
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "footage").mkdir(exist_ok=True)
+    _write_study_doc(d, doc)
+    append_log(d, "study_created", by=by or None, question=question)
+    for r in spec.get("requests") or []:
+        add_request(d, r if isinstance(r, dict) else {"ask": r}, by=by)
+    return load_study(d) or doc
+
+
+def add_request(d: Path, req: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Ask for footage: what to record, why, and roughly how long. Shown next to Record in the app."""
+    doc = load_study(d)
+    if doc is None:
+        raise FileNotFoundError(f"No study at {d}")
+    ask = str(req.get("ask") or "").strip()
+    if not ask:
+        raise ValueError("A footage request needs 'ask' (what to record)")
+    existing = {r.get("id") for r in doc.get("requests") or []}
+    n = len(existing) + 1
+    while f"r{n}" in existing:
+        n += 1
+    entry = {
+        "id": f"r{n}",
+        "ask": ask,
+        "why": str(req.get("why") or "").strip() or None,
+        "approach": str(req.get("approach") or "").strip() or None,
+        "durationSec": req.get("durationSec") if isinstance(req.get("durationSec"), (int, float)) else None,
+        # How many of each window kind the person is asked to perform; becomes the clip's scriptedCounts.
+        "expectedCounts": {str(k): int(v) for k, v in req["expectedCounts"].items() if isinstance(v, (int, float))}
+        if isinstance(req.get("expectedCounts"), dict)
+        else None,
+        "createdAt": utc_now(),
+        "by": by or None,
+        "clips": [],
+        "closed": False,
+    }
+    doc.setdefault("requests", []).append(entry)
+    _write_study_doc(d, doc)
+    append_log(d, "footage_requested", request=entry["id"], ask=ask, why=entry["why"], by=by or None)
+    return entry
+
+
+def close_request(d: Path, request_id: str, *, by: str = "", reason: str = "") -> dict[str, Any]:
+    doc = load_study(d)
+    if doc is None:
+        raise FileNotFoundError(f"No study at {d}")
+    for r in doc.get("requests") or []:
+        if r.get("id") == request_id:
+            r["closed"] = True
+            _write_study_doc(d, doc)
+            append_log(d, "request_closed", request=request_id, by=by or None, reason=reason or None)
+            return r
+    raise KeyError(f"No request {request_id}")
+
+
+def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str = "") -> None:
+    """Record that a clip joined the study (and which footage request it answers, if any)."""
+    doc = load_study(d)
+    if doc is None:
+        return
+    if request_id:
+        for r in doc.get("requests") or []:
+            if r.get("id") == request_id and clip_id not in r.setdefault("clips", []):
+                r["clips"].append(clip_id)
+                _write_study_doc(d, doc)
+                break
+        else:
+            request_id = None
+    append_log(d, "footage_added", clip=clip_id, request=request_id, by=by or None)
+
+
+EXPERIMENT_FIELDS = (
+    "approach",
+    "change",
+    "candidate",
+    "thesis",
+    "verdict",
+    "summary",
+    "hypothesis",
+    "goal",
+    "reproducibility",
+    "scorerVersion",
+    "tool",
+    "commits",
+    "reportPath",
+    "by",
+)
+
+
+def log_experiment(d: Path, run: dict[str, Any]) -> dict[str, Any]:
+    """An experiment = one candidate (tune / swap / stack / gesture change) scored on the study's footage.
+
+    Each clip entry carries the clip's status and labels fingerprint *at run time*, so the page can tell
+    official results (VALID) from exploratory ones and spot results scored against labels that changed since.
+    """
+    clips = []
+    for c in run.get("clips") or []:
+        if not isinstance(c, dict) or not c.get("id"):
+            continue
+        clips.append(
+            {
+                "id": str(c["id"]),
+                "status": str(c.get("status") or "UNKNOWN"),
+                "labelsSha256": c.get("labelsSha256"),
+                "metrics": c.get("metrics") if isinstance(c.get("metrics"), dict) else {},
+                "baselineMetrics": c.get("baselineMetrics") if isinstance(c.get("baselineMetrics"), dict) else None,
+            }
+        )
+    fields = {k: run.get(k) for k in EXPERIMENT_FIELDS if k != "clips"}
+    return append_log(d, "experiment", **fields, clips=clips)
+
+
+def log_insight(d: Path, text: str, *, by: str = "", evidence: list[str] | None = None, approach: str | None = None) -> dict[str, Any]:
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("An insight needs text")
+    return append_log(d, "insight", text=text, by=by or None, evidence=evidence or None, approach=approach)
+
+
+# ── computed records (what the pages and the API show) ──────────────────────────────────────────
+
+
+def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
+    stage = stage or clip_stage(clip_dir)
+    status = clip_status(clip_dir, stage)
+    manifest = read_json(clip_dir / "manifest.json") or {}
+    meta = read_json(clip_dir / "session_meta.json") or {}
+
+    def finfo(name: str) -> dict[str, Any] | None:
+        p = clip_dir / name
+        return {"file": name, "bytes": p.stat().st_size} if p.is_file() else None
+
+    raw = next((finfo(n) for n in ("raw.webm", "raw.mp4", "raw.mov", "raw.mkv") if (clip_dir / n).is_file()), None)
+    use_data = [x for x in (finfo(n) for n in ("overlay.webm", "overlay.mp4", "overlay_playback.mp4", "live_trace.jsonl", "session_meta.json")) if x]
+    gold_log = read_log(clip_dir / "audit" / "changelog.jsonl")
+    evals = []
+    evals_dir = clip_dir / "evals"
+    if evals_dir.is_dir():
+        for ef in sorted(evals_dir.glob("*.json")):
+            ev = read_json(ef) or {}
+            m = ev.get("metrics") or {}
+            evals.append(
+                {
+                    "id": ev.get("id") or ef.stem,
+                    "source": ev.get("source"),
+                    "createdAt": ev.get("createdAt"),
+                    "scorerVersion": ev.get("scorerVersion"),
+                    "labelsSha256": ev.get("labelsSha256"),
+                    "macroF1": m.get("macroF1"),
+                    "frameAccuracy": m.get("frameAccuracy"),
+                }
+            )
+    events_doc = read_json(clip_dir / "events.json") if status["labelMode"] == "event_windows" else None
+    windows = (events_doc or {}).get("windows") if isinstance(events_doc, dict) else None
+    return {
+        "id": status["id"],
+        "dir": str(clip_dir),
+        "title": manifest.get("title") or meta.get("title") or status["id"],
+        "createdAt": manifest.get("createdAt") or meta.get("createdAt"),
+        "durationSec": manifest.get("durationSec"),
+        "status": status,
+        "raw": raw,
+        "useData": use_data,
+        "capture": manifest.get("capture") or {},
+        "request": manifest.get("studyRequest"),
+        "flags": meta.get("userFlags") or [],
+        "windows": {
+            "total": len(windows or []),
+            "confirmed": sum(1 for w in windows or [] if isinstance(w, dict) and w.get("confirmed")),
+            "byKind": _count_kinds(windows or []),
+        }
+        if status["labelMode"] == "event_windows"
+        else None,
+        "goldLog": gold_log,
+        "evals": evals,
+    }
+
+
+def _count_kinds(windows: list[Any]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for w in windows:
+        if isinstance(w, dict):
+            k = str(w.get("kind") or "?")
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+def study_record(d: Path) -> dict[str, Any]:
+    doc = load_study(d)
+    if doc is None:
+        raise FileNotFoundError(f"No study at {d}")
+    clips = [clip_record(c) for c in sorted((d / "footage").glob("*")) if c.is_dir() and not c.name.startswith(".")]
+    by_id = {c["id"]: c for c in clips}
+    log = read_log(d / "log.jsonl")
+    counts = {"VALID": 0, "INCOMPLETE": 0, "INVALID": 0}
+    for c in clips:
+        counts[c["status"]["status"]] = counts.get(c["status"]["status"], 0) + 1
+    requests = []
+    for r in doc.get("requests") or []:
+        statuses = [by_id[c]["status"]["status"] for c in r.get("clips") or [] if c in by_id]
+        state = (
+            "closed"
+            if r.get("closed")
+            else "gold"
+            if statuses and "VALID" in statuses
+            else "recorded"
+            if statuses
+            else "open"
+        )
+        requests.append({**r, "state": state})
+    experiments = [e for e in log if e.get("event") == "experiment"]
+    insights = [e for e in log if e.get("event") == "insight"]
+    return {
+        "study": doc,
+        "dir": str(d),
+        "clips": clips,
+        "counts": counts,
+        "requests": requests,
+        "openRequests": [r for r in requests if r["state"] == "open"],
+        "experiments": experiments,
+        "insights": insights,
+        "log": log,
+        "generatedAt": utc_now(),
+    }
+
+
+def list_studies(vault_root: Path) -> list[dict[str, Any]]:
+    out = []
+    root = projects_root(vault_root)
+    if not root.is_dir():
+        return out
+    for sj in sorted(root.glob("*/*/*/study.json")):
+        try:
+            rec = study_record(sj.parent)
+        except Exception:
+            continue
+        doc = rec["study"]
+        latest = rec["insights"][-1]["text"] if rec["insights"] else None
+        out.append(
+            {
+                "projectId": doc["projectId"],
+                "surface": doc["surface"],
+                "id": doc["id"],
+                "title": doc.get("title"),
+                "question": doc.get("question"),
+                "counts": rec["counts"],
+                "clipCount": len(rec["clips"]),
+                "openRequests": rec["openRequests"],
+                "experimentCount": len(rec["experiments"]),
+                "latestInsight": latest,
+                "labelKinds": (doc.get("labels") or {}).get("kinds") or [],
+                "dir": rec["dir"],
+            }
+        )
+    return out
