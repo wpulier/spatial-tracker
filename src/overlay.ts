@@ -43,5 +43,5 @@ export {
   ProjectGestureBar,
   type ProjectGestureBarProps,
 } from "./react/ProjectGestureBar";
-export { ABC_SLOTS, ALL_ABC_SUITE_IDS } from "./processors/abc-benchmark";
+export { ABC_SLOTS, ALL_ABC_SUITE_IDS } from "./protocol";
 export { BUILTIN_STACKS } from "./core/defaults-store";

@@ -105,7 +105,33 @@ export type TrackerSourceKind =
 
 export type AbcSlotId = "A" | "B" | "C";
 
+export const ABC_SLOTS: readonly AbcSlotId[] = ["A", "B", "C"] as const;
+
 export type AbcSuiteId = ModalityId | "pipeline";
+
+export const ALL_ABC_SUITE_IDS: readonly AbcSuiteId[] = [
+  "hands",
+  "pose",
+  "subjects",
+  "segmentation",
+  "depth",
+  "face",
+  "objects",
+  "motion",
+  "geometry",
+  "semantics",
+  "audio",
+  "preprocess",
+  "acoustic",
+  "affect",
+  "biometrics",
+  "optics",
+  "pointTrack",
+  "grounding",
+  "scene3d",
+  "wildlifeDocs",
+  "pipeline",
+] as const;
 
 export type SmoothingProfileId = "raw" | "snappy" | "balanced" | "cinema";
 
@@ -579,6 +605,37 @@ export interface AbcMethodMetrics {
   activeEngineLabel: string;
   score: number;
   domainMetrics?: AbcDomainMetrics;
+}
+
+export function createEmptyMethodMetrics(
+  id: AbcSlotId,
+  suiteId: AbcSuiteId = "hands",
+): AbcMethodMetrics {
+  return {
+    id,
+    suiteId,
+    frames: 0,
+    durationSec: 0,
+    avgFps: 0,
+    avgLatencyMs: 0,
+    p95LatencyMs: 0,
+    pointerJitterPx: 0,
+    detectionRatePct: 0,
+    pinchCount: 0,
+    activeEngineLabel: "—",
+    score: 0,
+    domainMetrics: {},
+  };
+}
+
+export function createEmptyMetricsMap(
+  suiteId: AbcSuiteId = "hands",
+): Record<AbcSlotId, AbcMethodMetrics> {
+  return {
+    A: createEmptyMethodMetrics("A", suiteId),
+    B: createEmptyMethodMetrics("B", suiteId),
+    C: createEmptyMethodMetrics("C", suiteId),
+  };
 }
 
 export type EngineRuntime =

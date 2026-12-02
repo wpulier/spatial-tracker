@@ -200,9 +200,13 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
     expect(store.isLabControllerLoaded()).toBe(false);
 
     // Entering Lab mode or invoking Compare triggers lazy dynamic import()
+    const unloadedMetrics = store.getState().abcMetrics;
     store.actions.enterSoloGym("hands");
     await store.ensureLabController();
     expect(store.isLabControllerLoaded()).toBe(true);
+    // Shared Lab metrics factory guarantees identical public state before & after lazy load
+    expect(store.getState().abcMetrics).toEqual(unloadedMetrics);
+    expect(store.getState().abcMetrics.A.suiteId).toBe("hands");
 
     store.actions.selectDynamicCompareSuite("solo", "depth");
     expect(store.getState().activeDynamicSuite?.kind).toBe("solo");
@@ -210,5 +214,101 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
     expect(store.getPipeline().abcCollector).not.toBeNull();
 
     store.dispose();
+  });
+
+  it("cancels pending startup, stops late webcam streams, and aborts in-flight lazy Lab loads on unmount", async () => {
+    // 1. Delayed browser-router init completing AFTER unmount must NOT set running=true or schedule rAF
+    const store1 = new TrackerStore();
+    store1.mount();
+
+    let resolveRouter!: (router: { getRuntimeStatuses: () => Record<string, never> }) => void;
+    const pipeline1 = store1.getPipeline();
+    vi.spyOn(pipeline1, "ensureBrowserRouterLoaded").mockReturnValue(
+      new Promise((resolve) => {
+        resolveRouter = resolve as unknown as typeof resolveRouter;
+      }) as ReturnType<typeof pipeline1.ensureBrowserRouterLoaded>,
+    );
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockReturnValue(999);
+
+    const startSyntheticPromise = store1.actions.start("synthetic");
+    store1.unmount();
+
+    resolveRouter({ getRuntimeStatuses: () => ({}) });
+    await startSyntheticPromise;
+
+    expect(store1.getState().running).toBe(false);
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(store1.hasPipelineInstance()).toBe(false);
+    store1.dispose();
+
+    // 2. Late getUserMedia permission grant resolving AFTER unmount must stop all tracks & stay unattached
+    const store2 = new TrackerStore();
+    store2.mount();
+
+    const pipeline2 = store2.getPipeline();
+    vi.spyOn(pipeline2, "ensureBrowserRouterLoaded").mockResolvedValue({
+      getRuntimeStatuses: () => ({}),
+    } as unknown as Awaited<ReturnType<typeof pipeline2.ensureBrowserRouterLoaded>>);
+
+    const stopTrackSpy = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrackSpy }],
+      getVideoTracks: () => [
+        {
+          stop: stopTrackSpy,
+          label: "Late Webcam",
+          getSettings: () => ({ deviceId: "cam-1" }),
+        },
+      ],
+    } as unknown as MediaStream;
+
+    let resolveGUM!: (stream: MediaStream) => void;
+    let markGumCalled!: () => void;
+    const gumCalled = new Promise<void>((resolve) => {
+      markGumCalled = resolve;
+    });
+    const origMediaDevices = navigator.mediaDevices;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(() => {
+          markGumCalled();
+          return new Promise<MediaStream>((resolve) => {
+            resolveGUM = resolve;
+          });
+        }),
+        enumerateDevices: vi.fn(async () => []),
+      },
+    });
+
+    try {
+      const startWebcamPromise = store2.actions.start("webcam");
+      await gumCalled;
+      store2.unmount();
+
+      resolveGUM(fakeStream);
+      await startWebcamPromise;
+
+      expect(stopTrackSpy).toHaveBeenCalledTimes(1);
+      expect(store2.getState().running).toBe(false);
+      expect(store2.getState().videoStream).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMediaDevices,
+      });
+      store2.dispose();
+    }
+
+    // 3. In-flight lazy LabBenchmarkController dynamic import resolving AFTER unmount must NOT instantiate controller or pipeline
+    const store3 = new TrackerStore();
+    store3.mount();
+    const labPromise = store3.ensureLabController();
+    store3.unmount();
+    const loadedAfterUnmount = await labPromise;
+    expect(loadedAfterUnmount).toBeNull();
+    expect(store3.isLabControllerLoaded()).toBe(false);
+    expect(store3.hasPipelineInstance()).toBe(false);
+    store3.dispose();
   });
 });

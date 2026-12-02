@@ -1,5 +1,9 @@
 import {
+  ABC_SLOTS,
+  ALL_ABC_SUITE_IDS,
   DEFAULT_LAYERS,
+  createEmptyMethodMetrics,
+  createEmptyMetricsMap,
   decodeUint8Base64,
   type AbcDomainMetrics,
   type AbcMethodMetrics,
@@ -30,7 +34,7 @@ import { resolveModelForStack, type SpatialDefaultsState, type StackedSituationD
 import { DEFAULT_ACTION_SHAPERS, mergeActionShapers } from "../core/serving-controls";
 import { extractFootPoints, extractPoseBoneLengths } from "./kinematics";
 
-export const ABC_SLOTS: readonly AbcSlotId[] = ["A", "B", "C"] as const;
+export { ABC_SLOTS, ALL_ABC_SUITE_IDS, createEmptyMethodMetrics, createEmptyMetricsMap };
 
 export const SMOOTHING_PRESETS: Record<
   SmoothingProfileId,
@@ -644,56 +648,6 @@ export const ABC_SUITES: Record<AbcSuiteId, AbcSuiteDefinition> = {
     },
   },
 };
-
-export const ALL_ABC_SUITE_IDS: readonly AbcSuiteId[] = [
-  "hands",
-  "pose",
-  "subjects",
-  "segmentation",
-  "depth",
-  "face",
-  "objects",
-  "motion",
-  "geometry",
-  "semantics",
-  "audio",
-  "preprocess",
-  "acoustic",
-  "affect",
-  "biometrics",
-  "optics",
-  "pointTrack",
-  "grounding",
-  "scene3d",
-  "wildlifeDocs",
-  "pipeline",
-] as const;
-
-export function createEmptyMethodMetrics(id: AbcSlotId, suiteId?: AbcSuiteId): AbcMethodMetrics {
-  return {
-    id,
-    suiteId,
-    frames: 0,
-    durationSec: 0,
-    avgFps: 0,
-    avgLatencyMs: 0,
-    p95LatencyMs: 0,
-    pointerJitterPx: 0,
-    detectionRatePct: 0,
-    pinchCount: 0,
-    activeEngineLabel: "—",
-    score: 0,
-    domainMetrics: {},
-  };
-}
-
-export function createEmptyMetricsMap(suiteId?: AbcSuiteId): Record<AbcSlotId, AbcMethodMetrics> {
-  return {
-    A: createEmptyMethodMetrics("A", suiteId),
-    B: createEmptyMethodMetrics("B", suiteId),
-    C: createEmptyMethodMetrics("C", suiteId),
-  };
-}
 
 /**
  * Applies a Method A/B/C profile cleanly onto a SpatialTrackerConfig.

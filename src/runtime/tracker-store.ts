@@ -80,12 +80,14 @@ export class TrackerStore {
   private readonly assets?: TrackerStoreOptions["assets"];
   private pipeline: SpatialRuntimePipeline | null = null;
   private labController: LabBenchmarkController | null = null;
-  private labControllerPromise: Promise<LabBenchmarkController> | null = null;
+  private labControllerPromise: Promise<LabBenchmarkController | null> | null = null;
   private preLabMisfireSnapshots: MisfireFlightSnapshot[] = [];
 
   private listeners = new Set<() => void>();
   private mounted = false;
+  private unmounted = false;
   private disposed = false;
+  private lifeEpoch = 0;
 
   // Cached catalog merge so engines array stays referentially stable when inputs don't change
   private lastBackendEnginesRef: RouterEngineDescriptor[] | null = null;
@@ -340,16 +342,33 @@ export class TrackerStore {
     return this.labController !== null;
   }
 
+  /**
+   * True if the runtime frame pipeline is currently instantiated (diagnostic for teardown tests).
+   */
+  hasPipelineInstance(): boolean {
+    return this.pipeline !== null;
+  }
+
   preloadLabController(): void {
-    if (this.labController || this.labControllerPromise || this.disposed) return;
+    if (this.labController || this.labControllerPromise || this.disposed || this.unmounted) return;
     void this.ensureLabController();
   }
 
-  async ensureLabController(): Promise<LabBenchmarkController> {
+  async ensureLabController(): Promise<LabBenchmarkController | null> {
+    if (this.disposed || this.unmounted) return null;
     if (this.labController) return this.labController;
     if (!this.labControllerPromise) {
-      this.labControllerPromise = import("./controllers/lab-benchmark-controller").then(
-        ({ LabBenchmarkController: LabCtor }) => {
+      const epoch = this.lifeEpoch;
+      const pending = import("./controllers/lab-benchmark-controller")
+        .then(({ LabBenchmarkController: LabCtor }) => {
+          // Guard BEFORE constructing LabBenchmarkController so an unmounted/disposed store
+          // never allocates a controller or recreates the pipeline on a late import resolution.
+          if (this.disposed || this.unmounted || epoch !== this.lifeEpoch) {
+            if (this.labControllerPromise === pending) {
+              this.labControllerPromise = null;
+            }
+            return null;
+          }
           const ctrl = new LabCtor(
             {
               channel: this.channel,
@@ -363,16 +382,18 @@ export class TrackerStore {
             },
             this.preLabMisfireSnapshots,
           );
-          if (this.disposed) {
-            ctrl.dispose();
-            return ctrl;
-          }
           this.labController = ctrl;
           this.preLabMisfireSnapshots = [];
           this.notify();
           return ctrl;
-        },
-      );
+        })
+        .catch(() => {
+          if (this.labControllerPromise === pending) {
+            this.labControllerPromise = null;
+          }
+          return null;
+        });
+      this.labControllerPromise = pending;
     }
     return this.labControllerPromise;
   }
@@ -516,7 +537,9 @@ export class TrackerStore {
   mount(): void {
     if (this.mounted) return;
     this.disposed = false;
+    this.unmounted = false;
     this.mounted = true;
+    this.cameraSource.onMount();
     this.projectsDefaults.subscribeExternalStores();
     this.connection.mount();
   }
@@ -533,7 +556,9 @@ export class TrackerStore {
    */
   unmount(): void {
     if (!this.mounted) return;
+    this.lifeEpoch += 1;
     this.mounted = false;
+    this.unmounted = true;
     this.labController?.dispose();
     this.labController = null;
     this.labControllerPromise = null;
@@ -546,7 +571,9 @@ export class TrackerStore {
 
   dispose(): void {
     if (this.disposed) return;
+    this.lifeEpoch += 1;
     this.disposed = true;
+    this.unmounted = true;
     this.mounted = false;
     this.labController?.dispose();
     this.labController = null;
@@ -606,12 +633,15 @@ export class TrackerStore {
       exitLabSession: () => pd.exitLabSession(),
       switchSessionModel: (categoryId, modelId) => pd.switchSessionModel(categoryId, modelId),
       retryCategoryModel: async (categoryId: CategoryId, modelId: string) => {
+        const epoch = this.lifeEpoch;
         if (modelId.startsWith("backend:")) {
           const health = await conn.probeService({ silent: false });
+          if (this.disposed || this.unmounted || epoch !== this.lifeEpoch) return;
           if (health?.ok) {
             this.getPipeline().handleServiceStateTransition("online");
           }
         }
+        if (this.disposed || this.unmounted || epoch !== this.lifeEpoch) return;
         pd.switchSessionModel(categoryId, modelId);
       },
       toggleSessionCategory: (categoryId, enabled) => pd.toggleSessionCategory(categoryId, enabled),
@@ -676,7 +706,7 @@ export class TrackerStore {
           return;
         }
         void this.ensureLabController().then((ctrl) =>
-          ctrl.selectAbcSuite(suiteId, autoLoadScenario),
+          ctrl?.selectAbcSuite(suiteId, autoLoadScenario),
         );
       },
       selectDynamicCompareSuite: (kind, targetId, dimensionId) => {
@@ -685,7 +715,7 @@ export class TrackerStore {
           return;
         }
         void this.ensureLabController().then((ctrl) =>
-          ctrl.selectDynamicCompareSuite(kind, targetId, dimensionId),
+          ctrl?.selectDynamicCompareSuite(kind, targetId, dimensionId),
         );
       },
       selectMethod: (id) => {
@@ -693,17 +723,18 @@ export class TrackerStore {
           this.labController.selectMethod(id);
           return;
         }
-        void this.ensureLabController().then((ctrl) => ctrl.selectMethod(id));
+        void this.ensureLabController().then((ctrl) => ctrl?.selectMethod(id));
       },
       updateMethod: (id, patch) => {
         if (this.labController) {
           this.labController.updateMethod(id, patch);
           return;
         }
-        void this.ensureLabController().then((ctrl) => ctrl.updateMethod(id, patch));
+        void this.ensureLabController().then((ctrl) => ctrl?.updateMethod(id, patch));
       },
       runAbcBenchmark: async (opts) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.runAbcBenchmark(opts);
       },
       cancelAbcBenchmark: () => {
@@ -714,21 +745,21 @@ export class TrackerStore {
           this.labController.applyWinnerMethod();
           return;
         }
-        void this.ensureLabController().then((ctrl) => ctrl.applyWinnerMethod());
+        void this.ensureLabController().then((ctrl) => ctrl?.applyWinnerMethod());
       },
       resetAbcMetrics: () => {
         if (this.labController) {
           this.labController.resetAbcMetrics();
           return;
         }
-        void this.ensureLabController().then((ctrl) => ctrl.resetAbcMetrics());
+        void this.ensureLabController().then((ctrl) => ctrl?.resetAbcMetrics());
       },
       setGhostCompareEnabled: (enabled) => {
         if (this.labController) {
           this.labController.setGhostCompareEnabled(enabled);
           return;
         }
-        void this.ensureLabController().then((ctrl) => ctrl.setGhostCompareEnabled(enabled));
+        void this.ensureLabController().then((ctrl) => ctrl?.setGhostCompareEnabled(enabled));
       },
       setSplitWipeEnabled: (enabled) => cam.updateCalibration({ splitWipeEnabled: enabled }),
       setSplitWipeX: (x) =>
@@ -766,34 +797,42 @@ export class TrackerStore {
       // Lazy Frontier & Hardware Benchmark Actions
       queryVlm: async (prompt, explicitEngineId) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.queryVlm(prompt, explicitEngineId);
       },
       queryGrounding: async (prompt, explicitEngineId) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.queryGrounding(prompt, explicitEngineId);
       },
       reverseGroundAt: async (nx, ny, explicitEngineId) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.reverseGroundAt(nx, ny, explicitEngineId);
       },
       setObjectExemplar: async (bbox, label) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return false;
         return ctrl.setObjectExemplar(bbox, label);
       },
       exportScene3dPly: async () => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return { ok: false, error: "Tracker store unmounted" };
         return ctrl.exportScene3dPly();
       },
       seedPointTrack: async (nx, ny, opts) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.seedPointTrack(nx, ny, opts);
       },
       captureScene3d: async (explicitEngineId) => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return;
         return ctrl.captureScene3d(explicitEngineId);
       },
       runBackendHardwareBenchmark: async () => {
         const ctrl = await this.ensureLabController();
+        if (!ctrl) return [];
         return ctrl.runBackendHardwareBenchmark();
       },
       fetchBackendAudit: () => conn.fetchBackendAudit(),
