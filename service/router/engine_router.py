@@ -19,6 +19,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -38,6 +39,49 @@ MODELS_DIR = SERVICE_ROOT / "models"
 APPLE_VISION_BIN = SERVICE_ROOT / "native" / "apple-vision-worker" / "apple-vision-worker"
 LEGACY_LOCAL_DATA_DIR = SERVICE_ROOT.parent.parent / ".local-data"
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+_JPEG_SOF_MARKERS = frozenset({
+    0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+})
+
+
+def _probe_image_dimensions(img_bytes: bytes) -> tuple[int, int] | None:
+    """Zero-decode (width, height) header reader for JPEG & PNG so portrait/landscape aspect ratios stay exact."""
+    n = len(img_bytes)
+    if n < 24:
+        return None
+    # PNG IHDR
+    if img_bytes[:8] == b"\x89PNG\r\n\x1a\n" and img_bytes[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", img_bytes[16:24])
+        return (int(w), int(h)) if (w > 0 and h > 0) else None
+    # JPEG SOF marker scan
+    if img_bytes[0] == 0xFF and img_bytes[1] == 0xD8:
+        i = 2
+        while i + 3 < n:
+            if img_bytes[i] != 0xFF:
+                i += 1
+                continue
+            while i < n and img_bytes[i] == 0xFF:
+                i += 1
+            if i >= n:
+                break
+            marker = img_bytes[i]
+            i += 1
+            if marker in (0xD8, 0x01) or (0xD0 <= marker <= 0xD7):
+                continue
+            if marker in (0xD9, 0xDA):
+                break
+            if i + 2 > n:
+                break
+            seg_len = struct.unpack(">H", img_bytes[i : i + 2])[0]
+            if seg_len < 2 or i + seg_len > n:
+                break
+            if marker in _JPEG_SOF_MARKERS and seg_len >= 7:
+                h, w = struct.unpack(">HH", img_bytes[i + 3 : i + 7])
+                return (int(w), int(h)) if (w > 0 and h > 0) else None
+            i += seg_len
+    return None
 
 
 def resolve_tracker_data_dir() -> Path:
@@ -353,6 +397,7 @@ class PerceptionRouter:
             on_preview_jpeg_cb=frame_provider.push_jpeg_frame if frame_provider else None,
         )
         self._sota = SotaRunnerPool(MODELS_DIR)
+        self._latest_audio_cache: dict[str, Any] | None = None
         self._preprocess = DarkRoomPreprocessor()
         self._scene_graph = MultiSubjectSceneGraph()
 
@@ -1027,6 +1072,16 @@ class PerceptionRouter:
         )
         if not resp.get("ok"):
             raise MlWorkerError(str(resp.get("error") or f"Worker inference failed for {plugin.id}"))
+        raw_dims = resp.get("imageDims")
+        if (
+            isinstance(raw_dims, list)
+            and len(raw_dims) == 2
+            and isinstance(raw_dims[0], (int, float))
+            and isinstance(raw_dims[1], (int, float))
+            and raw_dims[0] > 0
+            and raw_dims[1] > 0
+        ):
+            ctx._image_dims = (int(raw_dims[0]), int(raw_dims[1]))
         raw_dt = resp.get("dtMs")
         dt_ms = float(raw_dt) if isinstance(raw_dt, (int, float)) else None
         sub = resp.get("sub")
@@ -1477,7 +1532,7 @@ class PerceptionRouter:
         subj_eng = str((r_map.get("subjects") or {}).get("primaryEngineId") or "backend:botsort")
         mode = "botsort-reid" if subj_eng == "backend:botsort-reid" else "bytetrack" if subj_eng == "backend:bytetrack" else "botsort"
         t0 = time.perf_counter()
-        audio_state = self._sota.vlm_audio.latest_audio()
+        audio_state = self._get_latest_audio()
         graph = self._scene_graph.update(
             poses=poses,
             faces=faces,
@@ -1777,12 +1832,14 @@ class PerceptionRouter:
         eng = str(payload.get("engineId") or (self.routing.get("acoustic") or {}).get("primaryEngineId") or "backend:yamnet-events")
         if self._ml_supervisor is not None:
             pool_name = "realtime" if eng == "backend:yamnet-events" else "heavy"
+            forwarded_payload = dict(payload)
+            forwarded_payload["engineId"] = eng
             t0 = time.perf_counter()
             try:
                 res = self._ml_supervisor.call_rpc(
                     pool_name,
                     "transcribe_audio",
-                    {"payload": payload},
+                    {"payload": forwarded_payload},
                 )
             except MlWorkerError as exc:
                 return {"ok": False, "error": str(exc), "engineId": eng}
@@ -1839,6 +1896,13 @@ class PerceptionRouter:
             "latencyMs": round(dt_ms, 1),
         }
 
+    def _get_latest_audio(self) -> dict[str, Any]:
+        if self._ml_supervisor is not None:
+            with self._lock:
+                if self._latest_audio_cache is not None:
+                    return dict(self._latest_audio_cache)
+        return self._sota.vlm_audio.latest_audio()
+
     def update_audio(self, payload: dict[str, Any]) -> dict[str, Any]:
         rms_db = float(payload.get("rmsDb", -60.0))
         vad = payload.get("vadActive")
@@ -1851,17 +1915,32 @@ class PerceptionRouter:
         vad_thresh = payload.get("vadThreshold")
         hangover_ms = payload.get("hangoverMs")
         t0 = time.perf_counter()
-        audio = self._sota.vlm_audio.update_audio_frame(
-            rms_db=rms_db,
-            vad_active=bool(vad) if isinstance(vad, bool) else None,
-            speaker_scores={str(k): float(v) for k, v in scores.items()} if scores else None,
-            active_speaker_id=str(active_id) if active_id else None,
-            transcript=str(transcript) if transcript else None,
-            pcm_samples=pcm,
-            sample_rate=sr,
-            vad_threshold=float(vad_thresh) if isinstance(vad_thresh, (int, float)) else None,
-            hangover_ms=float(hangover_ms) if isinstance(hangover_ms, (int, float)) else None,
-        )
+        if self._ml_supervisor is not None:
+            try:
+                res = self._ml_supervisor.call_rpc(
+                    "realtime",
+                    "update_audio",
+                    {"payload": payload},
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc)}
+            if not res.get("ok") or not isinstance(res.get("audio"), dict):
+                return res
+            audio = dict(res["audio"])
+            with self._lock:
+                self._latest_audio_cache = dict(audio)
+        else:
+            audio = self._sota.vlm_audio.update_audio_frame(
+                rms_db=rms_db,
+                vad_active=bool(vad) if isinstance(vad, bool) else None,
+                speaker_scores={str(k): float(v) for k, v in scores.items()} if scores else None,
+                active_speaker_id=str(active_id) if active_id else None,
+                transcript=str(transcript) if transcript else None,
+                pcm_samples=pcm,
+                sample_rate=sr,
+                vad_threshold=float(vad_thresh) if isinstance(vad_thresh, (int, float)) else None,
+                hangover_ms=float(hangover_ms) if isinstance(hangover_ms, (int, float)) else None,
+            )
         dt_ms = (time.perf_counter() - t0) * 1000.0
         eng_id = str(audio.get("engineId") or "backend:silero-vad")
         if eng_id.startswith("backend:"):
@@ -2027,6 +2106,29 @@ class PerceptionRouter:
             return dt_ms
         return None
 
+    def _run_preprocess_inproc(
+        self,
+        jpeg_bytes: bytes,
+        *,
+        engine_id: str,
+        force_boost: bool,
+        trigger_luma: float | None = None,
+        clahe_clip_limit: float | None = None,
+        gamma_floor: float | None = None,
+        include_histogram: bool = False,
+    ) -> tuple[bytes, dict[str, Any]]:
+        zd_sess = self._ensure_zero_dce() if engine_id == "backend:zero-dce-plus" else None
+        return self._preprocess.process_jpeg(
+            jpeg_bytes,
+            engine_id=engine_id,
+            force_boost=force_boost,
+            zero_dce_session=zd_sess,
+            trigger_luma=float(trigger_luma) if isinstance(trigger_luma, (int, float)) else None,
+            clahe_clip_limit=float(clahe_clip_limit) if isinstance(clahe_clip_limit, (int, float)) else None,
+            gamma_floor=float(gamma_floor) if isinstance(gamma_floor, (int, float)) else None,
+            include_histogram=include_histogram,
+        )
+
     def infer_jpeg(
         self,
         jpeg_bytes: bytes,
@@ -2100,17 +2202,55 @@ class PerceptionRouter:
                 pre_eng = "backend:opencv-clahe-gamma"
             pre_params = dict(eff_model_params.get("preprocess") or {})
             pre_params.update(eff_model_params.get(pre_eng) or {})
-            zd_sess = self._ensure_zero_dce() if pre_eng == "backend:zero-dce-plus" else None
-            infer_bytes, pre_meta = self._preprocess.process_jpeg(
-                jpeg_bytes,
-                engine_id=pre_eng,
-                force_boost=eff_dark,
-                zero_dce_session=zd_sess,
-                trigger_luma=float(pre_params["triggerLuma"]) if isinstance(pre_params.get("triggerLuma"), (int, float)) else None,
-                clahe_clip_limit=float(pre_params["claheClipLimit"]) if isinstance(pre_params.get("claheClipLimit"), (int, float)) else None,
-                gamma_floor=float(pre_params["gammaFloor"]) if isinstance(pre_params.get("gammaFloor"), (int, float)) else None,
-                include_histogram=("lumaHistogram" in eff_requested_signals),
-            )
+            trig_luma = float(pre_params["triggerLuma"]) if isinstance(pre_params.get("triggerLuma"), (int, float)) else None
+            clahe_clip = float(pre_params["claheClipLimit"]) if isinstance(pre_params.get("claheClipLimit"), (int, float)) else None
+            g_floor = float(pre_params["gammaFloor"]) if isinstance(pre_params.get("gammaFloor"), (int, float)) else None
+            inc_hist = "lumaHistogram" in eff_requested_signals
+
+            if pre_eng == "backend:zero-dce-plus" and self._ml_supervisor is not None:
+                # Honor worker-onnx process boundary: Zero-DCE++ ONNX runs inside the realtime worker!
+                t0_pre = time.perf_counter()
+                try:
+                    pre_res, out_jpeg = self._ml_supervisor.call_rpc_with_payload(
+                        "realtime",
+                        "preprocess_jpeg",
+                        {
+                            "engineId": pre_eng,
+                            "forceBoost": eff_dark,
+                            "triggerLuma": trig_luma,
+                            "claheClipLimit": clahe_clip,
+                            "gammaFloor": g_floor,
+                            "includeHistogram": inc_hist,
+                        },
+                        payload=jpeg_bytes,
+                    )
+                    if pre_res.get("ok") and isinstance(pre_res.get("meta"), dict):
+                        infer_bytes = out_jpeg or jpeg_bytes
+                        pre_meta = dict(pre_res["meta"])
+                    else:
+                        raise MlWorkerError(str(pre_res.get("error") or "Zero-DCE++ worker preprocess failed"))
+                except MlWorkerError:
+                    infer_bytes = jpeg_bytes
+                    pre_meta = {
+                        "mode": "passthrough",
+                        "meanLuma": 100.0,
+                        "boostApplied": False,
+                        "addedLatencyMs": round((time.perf_counter() - t0_pre) * 1000.0, 2),
+                        "engineId": pre_eng,
+                        "triggerLuma": trig_luma if trig_luma is not None else 65.0,
+                        "claheClipLimit": clahe_clip if clahe_clip is not None else 2.6,
+                        "gammaFloor": g_floor if g_floor is not None else 0.42,
+                    }
+            else:
+                infer_bytes, pre_meta = self._run_preprocess_inproc(
+                    jpeg_bytes,
+                    engine_id=pre_eng,
+                    force_boost=eff_dark,
+                    trigger_luma=trig_luma,
+                    clahe_clip_limit=clahe_clip,
+                    gamma_floor=g_floor,
+                    include_histogram=inc_hist,
+                )
             patch["preprocess"] = pre_meta
             patch["activeEngines"]["preprocess"] = pre_eng
             patch["timingsMs"][pre_eng] = pre_meta["addedLatencyMs"]
@@ -2125,7 +2265,7 @@ class PerceptionRouter:
             patch["routingStatus"]["preprocess"] = {
                 "requestedModelId": pre_eng,
                 "actualModelId": pre_eng,
-                "runtimeTag": "OpenCV",
+                "runtimeTag": "ONNX" if pre_eng == "backend:zero-dce-plus" else "OpenCV",
                 "state": "live",
                 "epoch": 0,
                 "latencyMs": pre_meta["addedLatencyMs"],
@@ -2166,11 +2306,17 @@ class PerceptionRouter:
         )
         if patch.get("hands"):
             bgr = ctx._bgr_image
-            ar = (float(bgr.shape[1]) / max(1.0, float(bgr.shape[0]))) if bgr is not None else (16.0 / 9.0)
+            if bgr is not None:
+                ar = float(bgr.shape[1]) / max(1.0, float(bgr.shape[0]))
+            elif ctx._image_dims is not None:
+                ar = float(ctx._image_dims[0]) / max(1.0, float(ctx._image_dims[1]))
+            else:
+                dims = _probe_image_dimensions(infer_bytes) or _probe_image_dimensions(jpeg_bytes)
+                ar = (float(dims[0]) / max(1.0, float(dims[1]))) if dims else (16.0 / 9.0)
             enrich_hands_list(patch.get("hands"), aspect_ratio=ar, mirrored=eff_mirror)
 
         # 2. Audio attachment
-        audio_state = self._sota.vlm_audio.latest_audio()
+        audio_state = self._get_latest_audio()
         if "audio" in req_tasks or audio_state.get("vadActive") or audio_state.get("speakerScores"):
             patch["audio"] = audio_state
 

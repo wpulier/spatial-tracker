@@ -108,12 +108,16 @@ def main() -> int:
                     "_auditMeta": {},
                 }
                 dt_ms = plugin.run(ctx, sub)
+                img_dims: list[int] | None = None
+                if ctx._bgr_image is not None:
+                    img_dims = [int(ctx._bgr_image.shape[1]), int(ctx._bgr_image.shape[0])]
                 _send(
                     {
                         "reqId": req_id,
                         "ok": True,
                         "available": True,
                         "dtMs": dt_ms,
+                        "imageDims": img_dims,
                         "sub": sub,
                     }
                 )
@@ -171,6 +175,24 @@ def main() -> int:
             if op == "transcribe_audio":
                 res = router.transcribe_audio(dict(req.get("payload") or {}))
                 _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
+            if op == "update_audio":
+                res = router.update_audio(dict(req.get("payload") or {}))
+                _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
+            if op == "preprocess_jpeg":
+                out_bytes, pre_meta = router._run_preprocess_inproc(
+                    payload,
+                    engine_id=str(req.get("engineId") or "backend:zero-dce-plus"),
+                    force_boost=bool(req.get("forceBoost", False)),
+                    trigger_luma=req.get("triggerLuma"),
+                    clahe_clip_limit=req.get("claheClipLimit"),
+                    gamma_floor=req.get("gammaFloor"),
+                    include_histogram=bool(req.get("includeHistogram", False)),
+                )
+                _send({"reqId": req_id, "ok": True, "result": {"ok": True, "meta": pre_meta}}, out_bytes)
                 return
 
             if op == "unload_idle":

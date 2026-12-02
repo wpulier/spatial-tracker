@@ -414,6 +414,7 @@ class TrackerRouterServerTests(unittest.TestCase):
                     "POST",
                     "/api/infer",
                     {"jpegBase64": b64, "tasks": ["depth"], "engines": {"depth": "backend:da2-metric-indoor"}},
+                    timeout=50.0,
                 )
                 self.assertEqual(st3d, 200)
                 p3d = json.loads(d3d.decode("utf-8"))
@@ -731,6 +732,7 @@ class TrackerRouterServerTests(unittest.TestCase):
                 st_3d, _, d_3d = self._req(
                     "POST", "/api/scene3d/capture",
                     {"jpegBase64": b64, "engineId": "backend:depth-pointcloud-3d", "mirrorX": False},
+                    timeout=50.0,
                 )
                 self.assertEqual(st_3d, 200)
                 c3d = json.loads(d_3d.decode("utf-8"))

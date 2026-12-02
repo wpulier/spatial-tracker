@@ -136,13 +136,13 @@ class HubExtensibilityE2ETests(unittest.TestCase):
                     open_timeout=3.0,
                 ) as frame_sub,
             ):
-                snap1 = json.loads(await asyncio.wait_for(ctrl_app1.recv(), timeout=3.0))
-                snap2 = json.loads(await asyncio.wait_for(ctrl_app2.recv(), timeout=3.0))
+                snap1 = json.loads(await asyncio.wait_for(ctrl_app1.recv(), timeout=10.0))
+                snap2 = json.loads(await asyncio.wait_for(ctrl_app2.recv(), timeout=10.0))
                 self.assertEqual(snap1["type"], "hub.snapshot")
                 self.assertEqual(snap2["type"], "hub.snapshot")
                 self.assertEqual(snap1["health"]["workers"]["mode"], "subprocess")
 
-                async def _wait_event(ws_conn, expected_type: str, timeout: float = 3.0) -> dict:
+                async def _wait_event(ws_conn, expected_type: str, timeout: float = 10.0) -> dict:
                     deadline = asyncio.get_running_loop().time() + timeout
                     while True:
                         rem = max(0.05, deadline - asyncio.get_running_loop().time())

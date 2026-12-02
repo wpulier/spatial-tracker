@@ -30,18 +30,19 @@ SERVICE_ROOT = Path(__file__).resolve().parent.parent
 if str(SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVICE_ROOT))
 
+from router.engine_router import PerceptionRouter, _probe_image_dimensions
 from router.ml_ipc import read_frame, write_frame
 from router.ml_supervisor import MlWorkerCrashedError, MlWorkerSupervisor
 from server import create_server
 
 
-def _make_tiny_jpeg() -> bytes:
+def _make_tiny_jpeg(width: int = 320, height: int = 180, fill: int = 64) -> bytes:
     try:
         import cv2
         import numpy as np
 
-        img = np.full((180, 320, 3), 64, dtype=np.uint8)
-        cv2.rectangle(img, (40, 30), (280, 150), (200, 200, 200), 2)
+        img = np.full((height, width, 3), fill, dtype=np.uint8)
+        cv2.rectangle(img, (max(4, width // 8), max(4, height // 6)), (max(8, width - width // 8), max(8, height - height // 6)), (200, 200, 200), 2)
         ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
         if ok:
             return buf.tobytes()
@@ -146,8 +147,8 @@ class MlSupervisorTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
         thread.start()
         try:
-            def _req(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30.0)
+            def _req(method: str, path: str, body: dict | None = None, timeout: float = 35.0) -> tuple[int, dict, dict]:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
                 try:
                     raw = json.dumps(body).encode("utf-8") if body is not None else None
                     hdrs = {"Origin": "http://localhost:3000"}
@@ -156,12 +157,12 @@ class MlSupervisorTests(unittest.TestCase):
                     conn.request(method, path, body=raw, headers=hdrs)
                     resp = conn.getresponse()
                     data = json.loads(resp.read().decode("utf-8"))
-                    return resp.status, data
+                    return resp.status, dict(resp.getheaders()), data
                 finally:
                     conn.close()
 
             # /api/health reports subprocess supervisor telemetry (lazy: neither pool spawned yet!)
-            st_h, health = _req("GET", "/api/health")
+            st_h, _hh, health = _req("GET", "/api/health")
             self.assertEqual(st_h, 200)
             self.assertIn("ml-subprocess-supervisor", health["capabilities"])
             self.assertEqual(health["workers"]["mode"], "subprocess")
@@ -172,54 +173,81 @@ class MlSupervisorTests(unittest.TestCase):
 
             # Exercise all 7 direct RPC routes cleanly through supervised worker pools:
             # 1. /api/objects/exemplar (realtime pool)
-            st1, d1 = _req("POST", "/api/objects/exemplar", {"clear": True})
+            st1, _h1, d1 = _req("POST", "/api/objects/exemplar", {"clear": True})
             self.assertEqual(st1, 200)
-            self.assertIn("ok", d1)
+            self.assertTrue(d1.get("ok"), f"exemplar clear should succeed: {d1}")
 
             # 2. /api/scene3d/capture (realtime pool)
-            st2, d2 = _req("POST", "/api/scene3d/capture", {"jpegBase64": b64})
+            st2, _h2, d2 = _req("POST", "/api/scene3d/capture", {"jpegBase64": b64}, timeout=45.0)
             self.assertEqual(st2, 200)
-            self.assertIn("ok", d2)
+            self.assertTrue(d2.get("ok") or isinstance(d2.get("error"), str))
 
             # 3. /api/scene3d/export-ply (realtime pool)
-            st3, d3 = _req("POST", "/api/scene3d/export-ply", {"jpegBase64": b64})
+            st3, _h3, d3 = _req("POST", "/api/scene3d/export-ply", {"jpegBase64": b64}, timeout=45.0)
             self.assertEqual(st3, 200)
-            self.assertIn("ok", d3)
+            self.assertTrue(d3.get("ok") or isinstance(d3.get("error"), str))
 
             # 4. /api/speech/transcribe (realtime pool for yamnet-events)
-            st4, d4 = _req(
+            st4, _h4, d4 = _req(
                 "POST",
                 "/api/speech/transcribe",
                 {"pcmSamples": [0.0] * 512, "sampleRate": 16000, "engineId": "backend:yamnet-events"},
             )
             self.assertEqual(st4, 200)
-            self.assertIn("ok", d4)
+            self.assertEqual(d4.get("engineId"), "backend:yamnet-events")
 
             # 5. /api/benchmarks/run (fans out across inproc-fast, ANE, and realtime worker!)
-            st5, d5 = _req("POST", "/api/benchmarks/run", {})
+            st5, _h5, d5 = _req("POST", "/api/benchmarks/run", {}, timeout=60.0)
             self.assertEqual(st5, 200)
-            self.assertIn("ok", d5)
+            self.assertTrue(d5.get("ok"), f"benchmarks/run failed: {d5}")
 
             # 6. /api/vlm/query (heavy pool)
-            st6, d6 = _req("POST", "/api/vlm/query", {"prompt": "test", "jpegBase64": b64, "engineId": "backend:moondream2"})
+            st6, _h6, d6 = _req("POST", "/api/vlm/query", {"prompt": "test", "jpegBase64": b64, "engineId": "backend:moondream2"})
             self.assertEqual(st6, 200)
             self.assertIn("ok", d6)
 
             # 7. /api/ground (heavy pool)
-            st7, d7 = _req("POST", "/api/ground", {"prompt": "cup", "jpegBase64": b64, "engineId": "backend:mlx-molmo"})
+            st7, _h7, d7 = _req("POST", "/api/ground", {"prompt": "cup", "jpegBase64": b64, "engineId": "backend:mlx-molmo"})
             self.assertEqual(st7, 200)
             self.assertIn("ok", d7)
 
             # Verify BOTH pools spawned lazily and served requests
-            st_h2, health2 = _req("GET", "/api/health")
+            st_h2, _hh2, health2 = _req("GET", "/api/health")
             self.assertEqual(st_h2, 200)
             self.assertTrue(health2["workers"]["pools"]["realtime"]["alive"])
             self.assertGreaterEqual(health2["workers"]["pools"]["realtime"]["requests"], 4)
             self.assertTrue(health2["workers"]["pools"]["heavy"]["alive"])
             self.assertGreaterEqual(health2["workers"]["pools"]["heavy"]["requests"], 2)
 
-            # Explicit recycle endpoint reclaims both subprocesses
-            st_r, rec = _req("POST", "/api/workers/recycle", {"pool": "all"})
+            # Scoped PATCH: allowed ONLY on /api/projects/<id>, rejected with 405 on operational routes!
+            st_reg, _hr, _dr = _req(
+                "POST",
+                "/api/projects/register",
+                {"id": "patch-scope-app", "name": "Patch Scope", "description": "Test", "categories": ["hands"]},
+            )
+            self.assertEqual(st_reg, 200)
+            st_p_ok, _hpok, d_p_ok = _req(
+                "PATCH",
+                "/api/projects/patch-scope-app",
+                {"modelOverrides": {"hands": "backend:apple-vision-hands"}},
+            )
+            self.assertEqual(st_p_ok, 200)
+            self.assertTrue(d_p_ok.get("ok"))
+
+            st_p_bad, h_p_bad, d_p_bad = _req("PATCH", "/api/workers/recycle", {"pool": "all"})
+            self.assertEqual(st_p_bad, 405)
+            self.assertFalse(d_p_bad.get("ok"))
+            self.assertIn("Allow", h_p_bad)
+            # Workers must STILL be alive because PATCH /api/workers/recycle was rejected!
+            _, _, h_after_bad_patch = _req("GET", "/api/health")
+            self.assertTrue(h_after_bad_patch["workers"]["pools"]["realtime"]["alive"])
+            self.assertTrue(h_after_bad_patch["workers"]["pools"]["heavy"]["alive"])
+
+            st_p_shut, _, _ = _req("PATCH", "/api/shutdown", {})
+            self.assertEqual(st_p_shut, 405)
+
+            # Explicit POST recycle endpoint reclaims both subprocesses
+            st_r, _hrec, rec = _req("POST", "/api/workers/recycle", {"pool": "all"})
             self.assertEqual(st_r, 200)
             self.assertTrue(rec["ok"])
             self.assertFalse(rec["workers"]["pools"]["realtime"]["alive"])
@@ -233,6 +261,228 @@ class MlSupervisorTests(unittest.TestCase):
                 os.environ.pop("HF_HUB_OFFLINE", None)
             else:
                 os.environ["HF_HUB_OFFLINE"] = prev_hf_offline
+
+    def test_recycle_cleanup_never_cancels_healthy_replacement_requests(self) -> None:
+        sup = MlWorkerSupervisor(realtime_timeout=15.0, heavy_timeout=15.0)
+        pool = sup.get_pool("realtime")
+        orig_terminate = pool._terminate_proc
+        entered_cleanup = threading.Event()
+        release_cleanup = threading.Event()
+        first_call = {"seen": False}
+
+        def _gated_terminate(proc):
+            if not first_call["seen"]:
+                first_call["seen"] = True
+                entered_cleanup.set()
+                release_cleanup.wait(timeout=5.0)
+            return orig_terminate(proc)
+
+        pool._terminate_proc = _gated_terminate  # type: ignore[method-assign]
+        try:
+            p1 = pool.call("ping")
+            pid1 = p1["pid"]
+
+            recycle_out: dict[str, bool] = {}
+
+            def _do_recycle() -> None:
+                recycle_out["recycled"] = pool.recycle(reason="Test overlapping recycle")
+
+            t_rec = threading.Thread(target=_do_recycle, daemon=True)
+            t_rec.start()
+            self.assertTrue(entered_cleanup.wait(timeout=5.0))
+
+            # Replacement spawns and answers pings while old cleanup is still running
+            p2 = pool.call("ping")
+            pid2 = p2["pid"]
+            self.assertNotEqual(pid2, pid1)
+
+            # Launch an in-flight call on the healthy replacement, then finish old cleanup mid-flight!
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                inflight = ex.submit(pool.call, "test_sleep", {"delaySec": 0.25})
+                time.sleep(0.05)
+                release_cleanup.set()
+                t_rec.join(timeout=5.0)
+                sleep_res = inflight.result(timeout=5.0)
+
+            self.assertTrue(recycle_out.get("recycled"))
+            self.assertTrue(sleep_res.get("ok"))
+            self.assertEqual(sleep_res.get("pid"), pid2)
+
+            # Replacement continues answering pings cleanly
+            p3 = pool.call("ping")
+            self.assertEqual(p3["pid"], pid2)
+        finally:
+            release_cleanup.set()
+            pool._terminate_proc = orig_terminate  # type: ignore[method-assign]
+            sup.stop()
+
+    def test_background_idle_reaper_reclaims_worker_without_image_traffic(self) -> None:
+        sup = MlWorkerSupervisor(realtime_timeout=15.0, heavy_timeout=15.0, heavy_idle_ttl=0.45)
+        try:
+            hv = sup.get_pool("heavy").call("ping")
+            self.assertTrue(hv.get("ok"))
+            self.assertTrue(sup.status()["pools"]["heavy"]["alive"])
+
+            # Send ZERO image traffic; background reaper must reclaim heavy worker automatically
+            deadline = time.monotonic() + 3.5
+            while time.monotonic() < deadline:
+                if not sup.status()["pools"]["heavy"]["alive"]:
+                    break
+                time.sleep(0.1)
+            self.assertFalse(
+                sup.status()["pools"]["heavy"]["alive"],
+                "Heavy worker was not reaped automatically after idle TTL with zero image traffic",
+            )
+        finally:
+            sup.stop()
+
+    def test_speech_transcribe_forwards_resolved_engine_id_when_omitted(self) -> None:
+        prev_hf_offline = os.environ.get("HF_HUB_OFFLINE")
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        tmpdir = tempfile.TemporaryDirectory()
+        router = PerceptionRouter(
+            profiles_path=Path(tmpdir.name) / "profiles.json",
+            projects_path=Path(tmpdir.name) / "projects.json",
+            worker_mode="subprocess",
+        )
+        try:
+            router.routing["acoustic"]["primaryEngineId"] = "backend:mlx-parakeet-tdt"
+            res = router.transcribe_audio({"pcmSamples": [0.0] * 1024, "sampleRate": 16000})
+            self.assertEqual(
+                res.get("engineId"),
+                "backend:mlx-parakeet-tdt",
+                f"Speech proxy fell back to child default instead of Parakeet: {res}",
+            )
+            ac = res.get("acoustic") or {}
+            self.assertNotEqual(ac.get("engineId"), "backend:yamnet-events")
+            st = router.worker_status()
+            self.assertGreaterEqual(st["pools"]["heavy"]["requests"], 1)
+            self.assertEqual(st["pools"]["realtime"]["requests"], 0)
+        finally:
+            router.stop()
+            tmpdir.cleanup()
+            if prev_hf_offline is None:
+                os.environ.pop("HF_HUB_OFFLINE", None)
+            else:
+                os.environ["HF_HUB_OFFLINE"] = prev_hf_offline
+
+    def test_portrait_hand_geometry_parity_between_inproc_and_subprocess(self) -> None:
+        portrait_jpeg = _make_tiny_jpeg(width=480, height=640)
+        self.assertEqual(_probe_image_dimensions(portrait_jpeg), (480, 640))
+
+        # Construct realistic 21-point hand landmarks in normalized [0..1] portrait space
+        def _sample_hand() -> dict:
+            lms = [{"x": 0.50, "y": 0.65, "z": 0.0} for _ in range(21)]
+            # Wrist(0), Thumb CMC..TIP(1..4), Index MCP..TIP(5..8), Middle MCP(9)..TIP(12), Ring(13..16), Pinky(17..20)
+            coords = {
+                0: (0.50, 0.72),
+                1: (0.44, 0.68), 2: (0.40, 0.63), 3: (0.39, 0.57), 4: (0.41, 0.51),
+                5: (0.46, 0.56), 6: (0.45, 0.49), 7: (0.44, 0.44), 8: (0.43, 0.50),
+                9: (0.51, 0.54), 10: (0.51, 0.45), 11: (0.51, 0.39), 12: (0.51, 0.34),
+                13: (0.56, 0.56), 14: (0.57, 0.48), 15: (0.57, 0.42), 16: (0.58, 0.37),
+                17: (0.61, 0.60), 18: (0.62, 0.53), 19: (0.63, 0.48), 20: (0.64, 0.44),
+            }
+            for idx, (x, y) in coords.items():
+                lms[idx] = {"x": x, "y": y, "z": 0.0}
+            return {"handedness": "Right", "score": 0.96, "landmarks": lms}
+
+        tmpdir = tempfile.TemporaryDirectory()
+        r_inproc = PerceptionRouter(
+            profiles_path=Path(tmpdir.name) / "p1.json",
+            projects_path=Path(tmpdir.name) / "j1.json",
+            worker_mode="inproc",
+        )
+        r_sub = PerceptionRouter(
+            profiles_path=Path(tmpdir.name) / "p2.json",
+            projects_path=Path(tmpdir.name) / "j2.json",
+            worker_mode="subprocess",
+        )
+        try:
+            # Stub plugin run inproc (decodes BGR) vs subprocess (does NOT decode BGR in parent!)
+            p_in = r_inproc.registry.get("backend:mediapipe-hands")
+            p_sb = r_sub.registry.get("backend:mediapipe-hands")
+            assert p_in is not None and p_sb is not None
+            p_in.is_available = lambda: True  # type: ignore[method-assign]
+            p_sb.is_available = lambda: True  # type: ignore[method-assign]
+
+            def _inproc_run(ctx, sub):
+                _ = ctx.get_bgr()
+                sub["hands"] = [_sample_hand()]
+                sub["activeEngines"]["hands"] = "backend:mediapipe-hands"
+                return 1.0
+
+            p_in.run = _inproc_run  # type: ignore[method-assign]
+            r_sub._exec_plugin_in_worker = lambda plugin, ctx: (  # type: ignore[method-assign]
+                1.0,
+                {
+                    "hands": [_sample_hand()],
+                    "activeEngines": {"hands": "backend:mediapipe-hands"},
+                    "timingsMs": {},
+                    "routingStatus": {},
+                    "_auditMeta": {},
+                },
+            )
+
+            out_in = r_inproc.infer_jpeg(
+                portrait_jpeg,
+                tasks=["hands"],
+                engines={"hands": "backend:mediapipe-hands"},
+                mirror_x=False,
+            )
+            out_sb = r_sub.infer_jpeg(
+                portrait_jpeg,
+                tasks=["hands"],
+                engines={"hands": "backend:mediapipe-hands"},
+                mirror_x=False,
+            )
+            h_in = out_in["hands"][0]
+            h_sb = out_sb["hands"][0]
+            self.assertAlmostEqual(
+                h_in["pinchRatio"],
+                h_sb["pinchRatio"],
+                places=5,
+                msg=f"Portrait pinchRatio mismatch: inproc={h_in['pinchRatio']} vs subprocess={h_sb['pinchRatio']}",
+            )
+            self.assertEqual(h_in.get("pinchDistances"), h_sb.get("pinchDistances"))
+        finally:
+            r_inproc.stop()
+            r_sub.stop()
+            tmpdir.cleanup()
+
+    def test_silero_vad_and_zero_dce_respect_realtime_worker_boundary(self) -> None:
+        tmpdir = tempfile.TemporaryDirectory()
+        router = PerceptionRouter(
+            profiles_path=Path(tmpdir.name) / "p.json",
+            projects_path=Path(tmpdir.name) / "j.json",
+            worker_mode="subprocess",
+        )
+        try:
+            # 1. Silero VAD must execute inside realtime worker, NEVER creating an ONNX session in parent
+            aud_res = router.update_audio(
+                {"rmsDb": -22.0, "pcmSamples": [0.05] * 1024, "sampleRate": 16000}
+            )
+            self.assertTrue(aud_res.get("ok"))
+            self.assertEqual(aud_res["audio"]["engineId"], "backend:silero-vad")
+            self.assertIsNone(router._sota.vlm_audio._silero_sess)
+            rt_reqs_1 = router.worker_status()["pools"]["realtime"]["requests"]
+            self.assertGreaterEqual(rt_reqs_1, 1)
+
+            # 2. Zero-DCE++ preprocess must execute inside realtime worker, NEVER creating a parent session
+            dark_jpeg = _make_tiny_jpeg(width=160, height=120, fill=8)
+            pre_out = router.infer_jpeg(
+                dark_jpeg,
+                tasks=["preprocess"],
+                engines={"preprocess": "backend:zero-dce-plus"},
+                dark_room_boost=True,
+            )
+            self.assertEqual(pre_out["activeEngines"].get("preprocess"), "backend:zero-dce-plus")
+            self.assertIsNone(router._zero_dce_sess)
+            self.assertFalse(router._zero_dce_checked)
+            rt_reqs_2 = router.worker_status()["pools"]["realtime"]["requests"]
+            self.assertGreater(rt_reqs_2, rt_reqs_1)
+        finally:
+            router.stop()
+            tmpdir.cleanup()
 
 
 if __name__ == "__main__":

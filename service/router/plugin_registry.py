@@ -45,6 +45,7 @@ class InferContext:
     _bgr_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _bgr_decoded: bool = field(default=False, repr=False)
     _bgr_image: Any = field(default=None, repr=False)
+    _image_dims: tuple[int, int] | None = field(default=None, repr=False)
 
     def params_for(self, engine_id: str, category: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}

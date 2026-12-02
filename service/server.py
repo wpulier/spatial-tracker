@@ -326,10 +326,19 @@ def make_handler(
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
 
-        def _send_json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
+        def _send_json(
+            self,
+            payload: dict,
+            status: HTTPStatus = HTTPStatus.OK,
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self._send_cors_pna()
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
@@ -1100,7 +1109,26 @@ def make_handler(
             self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
 
         def do_PATCH(self) -> None:
-            self.do_POST()
+            self._response_started = False
+            try:
+                parsed = urllib.parse.urlsplit(self.path)
+                path = parsed.path
+                if path.startswith("/api/projects/"):
+                    pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                    if pid and "/" not in pid and pid != "register":
+                        body = self._read_json_body()
+                        res = router.update_project(pid, body)
+                        self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                        return
+                self._send_json(
+                    {"ok": False, "error": f"Method PATCH not allowed for {path}"},
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    extra_headers={"Allow": "GET, POST, OPTIONS"},
+                )
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                self._send_internal_error(exc)
 
         def do_DELETE(self) -> None:
             self._response_started = False
