@@ -246,6 +246,8 @@ def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str
 
 
 EXPERIMENT_FIELDS = (
+    "experimentId",
+    "promotable",
     "approach",
     "change",
     "candidate",
@@ -276,6 +278,7 @@ def log_experiment(d: Path, run: dict[str, Any]) -> dict[str, Any]:
         clips.append(
             {
                 "id": str(c["id"]),
+                "runId": str(c["runId"]) if c.get("runId") else None,
                 "status": str(c.get("status") or "UNKNOWN"),
                 "labelsSha256": c.get("labelsSha256"),
                 "metrics": c.get("metrics") if isinstance(c.get("metrics"), dict) else {},
