@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Review workstation</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131824; --panel-2: #192131; --border: #253046;
+    --text: #e6ecf8; --muted: #8ea0be; --accent: #38bdf8;
+    --green: #22c55e; --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
+    /* Unified Palette across Studio Datasets, inspector.html, review.html & qa-ledger */
+    --palm: #38bdf8; --pinch: #f59e0b; --zoom: #a855f7; --rest: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; background: var(--panel); }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  main { max-width: 1560px; margin: 0 auto; padding: 18px 24px 48px; display: grid; gap: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:hover td { background: rgba(56, 189, 248, 0.06); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.rank1 { background: rgba(34,197,94,0.18); color: #4ade80; border: 1px solid rgba(34,197,94,0.4); }
+  .pill.rank2 { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+  .pill.rank3 { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); }
+  .pill.verdict-MATCH { background: rgba(34,197,94,0.16); color: #4ade80; }
+  .pill.verdict-TIMING_LAG { background: rgba(245,158,11,0.18); color: #fcd34d; }
+  .pill.verdict-FLICKER, .pill.verdict-PARTIAL { background: rgba(249,115,22,0.2); color: #fb923c; }
+  .pill.verdict-MISSED, .pill.verdict-SPURIOUS { background: rgba(239,68,68,0.2); color: #f87171; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button.btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 11px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  button.btn:hover { border-color: var(--accent); }
+  button.btn.active { background: rgba(56,189,248,0.18); border-color: var(--accent); color: #e0f2fe; }
+  .video-grid { display: grid; grid-template-columns: 1fr 1.35fr; gap: 14px; align-items: start; }
+  @media (max-width: 1020px) { .video-grid { grid-template-columns: 1fr; } }
+  .vwrap { background: #05070b; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .vhead { display: flex; justify-content: space-between; align-items: center; padding: 7px 11px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 12px; }
+  video { width: 100%; display: block; background: #000; max-height: 430px; }
+  .controls-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; margin-top: 10px; }
+  .live-badges { display: flex; gap: 10px; align-items: center; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .lane-wrap { display: grid; gap: 8px; margin-top: 10px; }
+  .lane-row { display: grid; grid-template-columns: 190px 1fr; gap: 10px; align-items: center; }
+  .lane-label { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane-bar { position: relative; height: 22px; background: #0c111b; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; cursor: pointer; }
+  .seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; opacity: 0.92; }
+  .seg.palm { background: var(--palm); opacity: 0.28; }
+  .seg.pinch { background: var(--pinch); }
+  .seg.double_pinch { background: var(--zoom); }
+  .seg.rest { background: var(--red); opacity: 0.85; }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; pointer-events: none; z-index: 5; }
+  .sel-dot { position: absolute; top: 1px; width: 4px; height: 20px; background: var(--red); z-index: 4; }
+  .clickable-row { cursor: pointer; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .scroll-table { max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .pill.verdict-PHANTOM { background: rgba(239,68,68,0.2); color: #f87171; }
+  .pill.grade { font-variant-numeric: tabular-nums; border: 1px solid currentColor; }
+  .grade-A, .grade-B { color: #4ade80; } .grade-C { color: #7dd3fc; } .grade-D { color: #fcd34d; } .grade-F { color: #f87171; }
+  .tick { position: absolute; top: 1px; width: 4px; height: 20px; z-index: 4; }
+  .blind-note { padding: 14px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .blind-note a, header a, .card a { color: var(--accent); }
+  /* study / clip header cards */
+  .dim { color: var(--muted); } .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .badge { display: inline-block; border-radius: 999px; padding: 1px 9px; font-weight: 700; font-size: 11.5px; border: 1px solid currentColor; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; } @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .note { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; color: var(--muted); }
+  .card ul { margin: 6px 0; padding-left: 20px; } .card li { margin: 4px 0; } .card td { white-space: normal; vertical-align: top; }
+  .crumbs { font-size: 12.5px; } main a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="suiteTitle">Top-K Model Ranking &amp; IN/OUT Review Workstation</h1>
+    <div class="sub" id="suiteSub">Zero-server programmatic status IN/OUT audit · Opens directly via file://</div>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <a id="ledgerBackLink" class="btn" href="../../index.html" style="display:none;text-decoration:none">← Progression Ledger</a>
+    <div class="tabs" id="scenarioTabs"></div>
+  </div>
+</header>
+
+<main>
+<!--__WORKSTATION_HEADER__-->
+  <section class="card" id="goalGateCard" style="display:none">
+    <h2>
+      <span id="goalGateTitle">Live-Chrome Goal Gate Verdict</span>
+      <div class="tabs" id="goalGateBadges"></div>
+    </h2>
+    <div id="goalGateBody"></div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Cross-Scenario Candidate Leaderboard (Mean &amp; Worst-Case Floor · Telemetry)</span>
+      <span class="sub" id="scenarioCountNote"></span>
+    </h2>
+    <div style="overflow-x:auto">
+      <table id="leaderboardTable"></table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Synced review: original footage vs. each run's recording</span>
+      <div class="tabs" id="modelPicker"></div>
+    </h2>
+    <div class="video-grid">
+      <div class="vwrap">
+        <div class="vhead"><span><strong>Original Input Footage</strong></span><span id="idealLiveBadge" class="pill">—</span></div>
+        <video id="vidOrig" muted playsinline preload="metadata"></video>
+      </div>
+      <div class="vwrap">
+        <div class="vhead"><span id="overlayTitle"><strong>#1 Live Service Overlay</strong></span><span id="actualLiveBadge" class="pill">—</span></div>
+        <video id="vidOverlay" muted playsinline preload="metadata"></video>
+      </div>
+    </div>
+    <div class="controls-bar">
+      <button class="btn" id="btnPlay">▶ Play</button>
+      <button class="btn" id="btnPrev">-0.5s</button>
+      <button class="btn" id="btnNext">+0.5s</button>
+      <button class="btn" data-speed="0.25">0.25×</button>
+      <button class="btn" data-speed="0.5">0.5×</button>
+      <button class="btn active" data-speed="1">1×</button>
+      <input id="scrubber" type="range" min="0" max="60" step="0.033" value="0" style="flex:1;min-width:180px" />
+      <div class="live-badges">
+        <span id="skyLiveReadout" class="pill" data-sky="1" style="background:rgba(168,85,247,0.16);color:#d8b4fe;border:1px solid rgba(168,85,247,0.35)">FOV 76.0° · Az 180° · Alt 35°</span>
+        <span id="timeReadout">0.00s / 0.00s</span>
+      </div>
+    </div>
+    <div id="feelStrip" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:11.5px;color:var(--muted)"></div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>IN/OUT timeline: gold vs. each run (click anywhere to jump)</span>
+      <div class="legend" id="legend"></div>
+    </h2>
+    <div class="lane-wrap" id="timelineLanes"></div>
+    <div class="lane-row" id="skyRow" style="margin-top:10px">
+      <div class="lane-label"><strong>LIVE SKY RESPONSE</strong><br/><span style="font-size:10px">Purple: FOV · Amber: Pan °/s</span></div>
+      <div id="skyChartWrap" class="lane-bar" style="height:64px;background:#080c14"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Visual Ideal vs. Actual IN/OUT Event Boundary Comparison — <span id="ganttModelLabel"></span></span>
+      <span class="sub">Dashed outline = Original Ideal IN→OUT · Solid fill = Actual Live Status IN→OUT · Click any event to jump</span>
+    </h2>
+    <div id="inOutGantt" style="display:grid;gap:6px;margin-top:8px"></div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Ideal vs. Actual IN/OUT Event Boundary Table — <span id="tableModelLabel"></span></span>
+      <div class="tabs" id="rowFilters">
+        <button class="btn active" data-filter="active">Active Gestures</button>
+        <button class="btn" data-filter="issues">Issues / Flickers / Spurious</button>
+        <button class="btn" data-filter="all">All Segments</button>
+      </div>
+    </h2>
+    <div class="scroll-table">
+      <table id="inOutTable"></table>
+    </div>
+  </section>
+</main>
+
+<script>
+const DATA = /*__WORKSTATION_DATA__*/null;
+let curScenarioIdx = 0;
+let curRunIdx = 0;
+let curFilter = "active";
+
+const vidOrig = document.getElementById("vidOrig");
+const vidOverlay = document.getElementById("vidOverlay");
+const scrubber = document.getElementById("scrubber");
+const timeReadout = document.getElementById("timeReadout");
+const btnPlay = document.getElementById("btnPlay");
+
+document.getElementById("suiteTitle").textContent = DATA.name;
+document.title = DATA.name;
+document.getElementById("suiteSub").textContent = DATA.subtitle || ("Generated " + DATA.generatedAt + " · Programmatic status IN/OUT metadata locked to exact source video timestamps");
+document.getElementById("scenarioCountNote").textContent = DATA.leaderboardNote || (DATA.scenarios.length + " scenario" + (DATA.scenarios.length === 1 ? "" : "s") + " · Top-" + DATA.topK + " recordings retained");
+
+// Shared helpers (studies use any label kinds; telescope uses palm / pinch / double_pinch / rest).
+const KNOWN_STATES = new Set(["palm", "pinch", "double_pinch", "rest"]);
+const KIND_COLORS = { select: "#ef4444", dismiss: "#f59e0b", negative_select: "#64748b", negative_dismiss: "#64748b", aim_left: "#38bdf8", aim_right: "#a855f7", aim_none: "#64748b", hold_still: "#22c55e", hand_moving: "#f59e0b", no_hand: "#64748b", bystander_wave: "#fb923c", bystander_present: "#fb923c" };
+function kindColor(k) {
+  if (KIND_COLORS[k]) return KIND_COLORS[k];
+  let h = 0;
+  for (const c of String(k)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return "hsl(" + h + ",70%,55%)";
+}
+function segStyle(state) { return KNOWN_STATES.has(state) ? "" : "background:" + kindColor(state) + ";opacity:0.85;"; }
+function gradePill(g, score) { return g ? '<span class="pill grade grade-' + g + '">' + g + (score != null ? " " + score : "") + "</span>" : ""; }
+function esc(v) { return String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+function hasSky(sc) { return (sc.runs || []).some((r) => r.skyCurve && r.skyCurve.length > 1); }
+function goldLocked(sc) { return !sc.gold || sc.gold.locked !== false; }
+function runTitle(r) { return "#" + r.rank + " " + esc(r.modelId) + (r.grade ? " · " + r.grade : "") + (r.compositeScore != null ? " (" + r.compositeScore + ")" : ""); }
+
+function renderGoalGate() {
+  const card = document.getElementById("goalGateCard");
+  if (!card || !DATA.goalGate) return;
+  card.style.display = "block";
+  const g = DATA.goalGate;
+  const badges = document.getElementById("goalGateBadges");
+  const vCls = g.verdict === "ELIGIBLE_FOR_HOLDOUT_AND_LIVE_CHECK" || g.verdict === "PASSED_TRIPWIRE"
+    ? "verdict-MATCH"
+    : g.verdict === "WITHIN_NOISE"
+      ? "verdict-TIMING_LAG"
+      : "verdict-MISSED";
+  const badgeHtml = [
+    `<span class="pill ${vCls}">${g.verdict || "BASELINE_SCORED"}</span>`,
+    `<span class="pill ${g.promotable ? "verdict-MATCH" : "verdict-TIMING_LAG"}">${g.promotable ? "PROMOTABLE" : "NOT PROMOTABLE"}</span>`,
+    `<span class="pill rank2">Scorer v${DATA.scorerVersion || "2.0.0"} · N=${DATA.repeatCount || 1}</span>`,
+    DATA.reproducibility ? `<span class="pill ${DATA.reproducibility === "REPRODUCIBLE_CLEAN" || DATA.reproducibility === "CLEAN_COMMIT" ? "verdict-MATCH" : "verdict-TIMING_LAG"}">${DATA.reproducibility}</span>` : "",
+  ].join("");
+  if (badges) badges.innerHTML = badgeHtml;
+  const reasons = (g.notPromotableReasons || []).map((r) => `<li>${r}</li>`).join("");
+  const checks = (g.candidateAbsolute?.checks || g.baselineAbsolute?.checks || []);
+  const checkRows = checks.map((c) => {
+    const cls = c.status === "PASS" ? "verdict-MATCH" : c.status === "BLOCKED_MISSING_DATA" ? "verdict-TIMING_LAG" : "verdict-MISSED";
+    return `<tr><td><code>${c.id}</code></td><td>${c.label}</td><td class="num">${c.actual ?? "—"}</td><td class="num">${c.op} ${c.target}</td><td><span class="pill ${cls}">${c.status}</span></td></tr>`;
+  }).join("");
+  const nfMetrics = DATA.noiseFloor?.metrics ? Object.entries(DATA.noiseFloor.metrics).slice(0, 8).map(([k, v]) =>
+    `<span class="pill" style="background:var(--panel-2);border:1px solid var(--border);color:var(--muted)">${k}: spread ${v.spread} (σ=${v.stddev})</span>`
+  ).join(" ") : "";
+  const body = document.getElementById("goalGateBody");
+  if (body) {
+    body.innerHTML = `
+      <div style="margin-bottom:8px;font-size:12.5px">${g.reason || "Baseline absolute hard-check evaluation."}</div>
+      ${reasons ? `<ul style="margin:4px 0 10px 18px;color:#fcd34d;font-size:11.5px">${reasons}</ul>` : ""}
+      ${nfMetrics ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"><strong style="font-size:11px;color:var(--muted);align-self:center">LIVE NOISE FLOOR (N=${DATA.noiseFloor.repeatCount}):</strong> ${nfMetrics}</div>` : ""}
+      ${checkRows ? `<div class="scroll-table"><table><thead><tr><th>Check</th><th>Requirement</th><th class="num">Actual</th><th class="num">Target</th><th>Status</th></tr></thead><tbody>${checkRows}</tbody></table></div>` : ""}
+    `;
+  }
+}
+
+function renderFeelStrip(run) {
+  const el = document.getElementById("feelStrip");
+  if (!el) return;
+  if (!run || !run.feel) { el.innerHTML = run && run.recipeSummary ? `<span class="pill" style="background:rgba(56,189,248,0.12);color:#7dd3fc;border:1px solid rgba(56,189,248,0.28)">${esc(run.recipeSummary)}</span>` : ""; return; }
+  const f = run?.feel || {};
+  const pills = [];
+  if (run?.recipeSummary) pills.push(`<span class="pill" style="background:rgba(56,189,248,0.12);color:#7dd3fc;border:1px solid rgba(56,189,248,0.28)">Recipe: ${run.recipeSummary}</span>`);
+  pills.push(`<span class="pill" style="background:var(--panel-2);border:1px solid var(--border)">Freshness: <strong>${f.uniqueHandsHz ?? "—"} Hz</strong></span>`);
+  pills.push(`<span class="pill" style="background:var(--panel-2);border:1px solid var(--border)">Aim Jitter: <strong>${f.aimJitterNorm ?? "—"}</strong></span>`);
+  pills.push(`<span class="pill" style="background:var(--panel-2);border:1px solid var(--border)">Release Drift: <strong>${f.releaseDriftDeg ?? "—"}°</strong></span>`);
+  pills.push(`<span class="pill" style="background:var(--panel-2);border:1px solid var(--border)">Zoom Max Jump: <strong>${f.zoomStaircaseMaxLog ?? "—"}</strong></span>`);
+  el.innerHTML = pills.join("");
+}
+
+function renderLeaderboard() {
+  const tbl = document.getElementById("leaderboardTable");
+  const v = (x, unit = "") => (x === null || x === undefined ? "—" : x + unit);
+  const withGrade = DATA.leaderboard.some((m) => m.grade);
+  const rows = DATA.leaderboard.map((m) => {
+    const cls = m.rank <= 3 ? "rank" + m.rank : "";
+    return `<tr>
+      <td><span class="pill ${cls}">#${m.rank}</span></td>
+      <td><code>${esc(m.modelId)}</code>${m.recipeSummary ? `<div style="font-size:10.5px;color:var(--muted)">${esc(m.recipeSummary)}</div>` : ""}</td>
+      ${withGrade ? `<td>${gradePill(m.grade)}</td>` : ""}
+      <td class="num"><strong>${v(m.meanCompositeScore)}</strong> / 100</td>
+      <td class="num">${v(m.minCompositeScore)}</td>
+      <td class="num"><strong>${v(m.meanDebouncedF1, "%")}</strong></td>
+      <td class="num">${v(m.meanLagAlignedF1, "%")}</td>
+      <td class="num">${v(m.meanEventMatchRate, "%")}</td>
+      <td class="num">${v(m.meanActiveIoU)}</td>
+      <td class="num">${m.medianInDeltaMs ?? "—"}ms / ${m.medianOutDeltaMs ?? "—"}ms</td>
+      <td class="num">${v(m.totalFlickers)}</td>
+      <td class="num">${v(m.totalUnexpectedSelects)}</td>
+      <td class="num">${v(m.meanZeroHandDropRate, "%")}</td>
+      <td class="num">${v(m.meanAvgFps, " fps")}</td>
+    </tr>`;
+  }).join("");
+  tbl.innerHTML = `<thead><tr>
+    <th>Rank</th><th>Candidate / Recipe</th>${withGrade ? "<th>Grade</th>" : ""}<th class="num">Mean Score</th><th class="num">Floor (Min)</th>
+    <th class="num">Debounced F1</th><th class="num">Lag-Aligned F1</th><th class="num">Event Match</th>
+    <th class="num">Mean IoU</th><th class="num">Med IN / OUT Δ</th><th class="num">Flickers</th>
+    <th class="num">False Clicks</th><th class="num">0H Drop</th><th class="num">Avg FPS</th>
+  </tr></thead><tbody>${rows || `<tr><td colspan="14" style="color:var(--muted)">${esc(DATA.emptyLeaderboardNote || "No runs yet.")}</td></tr>`}</tbody>`;
+}
+
+function renderScenarioTabs() {
+  const el = document.getElementById("scenarioTabs");
+  el.innerHTML = DATA.scenarios.map((s, i) =>
+    `<button class="btn ${i === curScenarioIdx ? "active" : ""}" data-sc="${i}">${s.label}</button>`
+  ).join("");
+  el.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => { curScenarioIdx = Number(b.dataset.sc); curRunIdx = 0; loadScenario(); };
+  });
+}
+
+function seekBoth(t) {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const clamped = Math.max(0, Math.min(sc.durationSec || 60, t));
+  if (vidOrig.readyState >= 1) vidOrig.currentTime = clamped;
+  if (vidOverlay.readyState >= 1) vidOverlay.currentTime = clamped;
+  scrubber.value = String(clamped);
+  updatePlayheads(clamped);
+}
+
+function findStateAt(segs, t, inKey, outKey) {
+  for (const s of segs) {
+    if (t >= s[inKey] && t <= s[outKey]) return s.state;
+  }
+  return "—";
+}
+
+function updatePlayheads(t) {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const dur = Math.max(0.1, sc.durationSec || 1);
+  const pct = Math.max(0, Math.min(100, (t / dur) * 100));
+  document.querySelectorAll(".playhead").forEach((ph) => { ph.style.left = pct + "%"; });
+  timeReadout.textContent = t.toFixed(2) + "s / " + dur.toFixed(2) + "s";
+  const idealSt = findStateAt(sc.idealSegments, t, "idealInSec", "idealOutSec");
+  const run = sc.runs[curRunIdx];
+  const actSt = run ? findStateAt(run.actualSegments, t, "actualInSec", "actualOutSec") : "—";
+  const ib = document.getElementById("idealLiveBadge");
+  const ab = document.getElementById("actualLiveBadge");
+  ib.textContent = "IDEAL: " + idealSt;
+  ab.textContent = "ACTUAL: " + actSt;
+  ab.className = "pill " + (idealSt === actSt ? "verdict-MATCH" : "verdict-TIMING_LAG");
+  const skyEl = document.getElementById("skyLiveReadout");
+  if (skyEl && run && run.skyCurve && run.skyCurve.length > 0) {
+    let best = run.skyCurve[0];
+    for (let i = 1; i < run.skyCurve.length; i++) {
+      if (run.skyCurve[i][0] <= t) best = run.skyCurve[i];
+      else break;
+    }
+    skyEl.textContent = "FOV " + best[1].toFixed(1) + "° · Az " + best[2].toFixed(0) + "° · Alt " + best[3].toFixed(0) + "°";
+  }
+}
+
+function renderSkyChart() {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const run = sc.runs[curRunIdx];
+  const showSky = hasSky(sc);
+  const skyRow = document.getElementById("skyRow");
+  if (skyRow) skyRow.style.display = showSky ? "" : "none";
+  document.querySelectorAll("[data-sky]").forEach((el) => { el.style.display = showSky ? "" : "none"; });
+  if (!showSky) return;
+  const dur = Math.max(0.1, sc.durationSec || 1);
+  const wrap = document.getElementById("skyChartWrap");
+  if (!wrap) return;
+  const pts = (run && run.skyCurve) || [];
+  if (pts.length < 2) {
+    wrap.innerHTML = '<div style="padding:20px;color:var(--muted);font-size:11px">No sky camera telemetry recorded.</div><div class="playhead"></div>';
+    return;
+  }
+  const W = 1000, H = 64;
+  // Log FOV curve (0.05°..110° -> y = 58..6)
+  const logMin = Math.log(0.05), logMax = Math.log(110);
+  const fovPts = pts.map((p) => {
+    const x = (p[0] / dur) * W;
+    const norm = Math.max(0, Math.min(1, (Math.log(Math.max(0.05, p[1])) - logMin) / (logMax - logMin)));
+    const y = H - 6 - norm * (H - 12);
+    return x.toFixed(1) + "," + y.toFixed(1);
+  }).join(" ");
+  const panBars = pts.map((p) => {
+    if (p[4] < 1.5) return "";
+    const x = (p[0] / dur) * W;
+    const h = Math.min(H - 8, (p[4] / 80) * (H - 10));
+    return '<rect x="' + x.toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="3.5" height="' + h.toFixed(1) + '" fill="rgba(245,158,11,0.52)" />';
+  }).join("");
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:100%;display:block">${panBars}<polyline fill="none" stroke="#c084fc" stroke-width="2.2" points="${fovPts}" /></svg><div class="playhead"></div>`;
+  wrap.onclick = (ev) => {
+    const rect = wrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    seekBoth(frac * dur);
+  };
+}
+
+function renderInOutGantt() {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const run = sc.runs[curRunIdx];
+  const wrap = document.getElementById("inOutGantt");
+  const lbl = document.getElementById("ganttModelLabel");
+  if (wrap && (!goldLocked(sc) || !run)) {
+    wrap.innerHTML = `<div class="blind-note">${!goldLocked(sc) ? "Hidden until this clip's gold labels are locked." : "No runs on this clip yet."}</div>`;
+    if (lbl) lbl.textContent = "";
+    return;
+  }
+  if (!wrap || !run) return;
+  if (lbl) lbl.textContent = "#" + run.rank + " " + run.modelId;
+  const active = (run.inOutRows || []).filter((r) => r.isActiveEvent);
+  const padSec = 0.75;
+  wrap.innerHTML = active.map((r) => {
+    const hasIdeal = r.idealInSec !== null && r.idealInSec !== undefined;
+    const iIn = hasIdeal ? r.idealInSec : r.actualInSec;
+    const iOut = hasIdeal ? r.idealOutSec : r.actualOutSec;
+    const w0 = Math.max(0, Math.min(iIn, r.actualInSec ?? iIn) - padSec);
+    const w1 = Math.min(sc.durationSec || 60, Math.max(iOut, r.actualOutSec ?? iOut) + padSec);
+    const span = Math.max(0.5, w1 - w0);
+    const iLeft = ((iIn - w0) / span) * 100;
+    const iWidth = hasIdeal ? Math.max(2, ((iOut - iIn) / span) * 100) : 0;
+    const hasAct = r.actualInSec !== null && r.actualOutSec !== null;
+    const aLeft = hasAct ? ((r.actualInSec - w0) / span) * 100 : 0;
+    const aWidth = hasAct ? Math.max(2, ((r.actualOutSec - r.actualInSec) / span) * 100) : 0;
+    const color = r.state === "double_pinch" ? "var(--zoom)" : r.state === "pinch" ? "var(--pinch)" : kindColor(r.state);
+    const inStr = r.inDeltaMs !== null ? (r.inDeltaMs >= 0 ? "+" : "") + r.inDeltaMs + "ms" : "MISS";
+    const outStr = r.outDeltaMs !== null ? (r.outDeltaMs >= 0 ? "+" : "") + r.outDeltaMs + "ms" : "—";
+    const kindLabel = r.state === "double_pinch" ? "2H Zoom" : r.state === "pinch" ? "1H Pan" : esc(r.state);
+    return `<div class="clickable-row" data-jump="${Math.max(0, iIn - 0.35)}" style="display:grid;grid-template-columns:145px 1fr 185px;gap:10px;align-items:center;padding:3px 6px;border-radius:6px;background:rgba(255,255,255,0.02)">
+      <div style="font-size:11px;white-space:nowrap"><code>${esc(r.segId || "—")}</code> <span style="color:var(--muted)">${kindLabel}</span></div>
+      <div style="position:relative;height:20px;background:#0a0f18;border:1px solid var(--border);border-radius:4px;overflow:hidden">
+        ${hasAct ? `<div style="position:absolute;top:4px;bottom:4px;left:${aLeft}%;width:${aWidth}%;background:${color};opacity:0.85;border-radius:3px"></div>` : ""}
+        ${hasIdeal ? `<div style="position:absolute;top:1px;bottom:1px;left:${iLeft}%;width:${iWidth}%;border:1.5px dashed #f8fafc;border-radius:3px;pointer-events:none"></div>` : ""}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;font-variant-numeric:tabular-nums">
+        <span style="color:var(--muted)">IN ${inStr} · OUT ${outStr}</span>
+        <span class="pill verdict-${r.verdict}">${r.verdict}</span>
+      </div>
+    </div>`;
+  }).join("");
+  wrap.querySelectorAll(".clickable-row").forEach((el) => {
+    el.onclick = () => seekBoth(Number(el.dataset.jump));
+  });
+}
+
+function renderTimeline() {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const dur = Math.max(0.1, sc.durationSec || 1);
+  const wrap = document.getElementById("timelineLanes");
+  const curRun = sc.runs[curRunIdx];
+  const renderBar = (segs, inKey, outKey, selectEvents = []) => {
+    const blocks = segs.map((s) => {
+      const left = (s[inKey] / dur) * 100;
+      const width = Math.max(0.25, ((s[outKey] - s[inKey]) / dur) * 100);
+      return `<div class="seg ${esc(s.state)}" style="left:${left}%;width:${width}%;${segStyle(s.state)}" title="${esc(s.state)}: ${s[inKey].toFixed(2)}s → ${s[outKey].toFixed(2)}s"></div>`;
+    }).join("");
+    const dots = selectEvents.map((ev) => {
+      const kind = ev.kind || "select";
+      return `<div class="tick" style="left:${(ev.tSec / dur) * 100}%;background:${kindColor(kind)}" title="${esc(kind)} @ ${ev.tSec.toFixed(2)}s"></div>`;
+    }).join("");
+    return blocks + dots + '<div class="playhead"></div>';
+  };
+
+  // Visual green/red agreement diff ribbon comparing Ideal vs selected model at 200 slices
+  const diffSlices = [];
+  const N = 220;
+  for (let i = 0; i < N; i++) {
+    const t = ((i + 0.5) / N) * dur;
+    const idSt = findStateAt(sc.idealSegments, t, "idealInSec", "idealOutSec");
+    const acSt = curRun ? findStateAt(curRun.actualSegments, t, "actualInSec", "actualOutSec") : "—";
+    // No gold label at this moment (sparse event windows): neither a match nor a miss.
+    const bg = idSt === "—" ? "rgba(100,116,139,0.25)" : idSt === acSt ? "rgba(34,197,94,0.75)" : "rgba(239,68,68,0.85)";
+    diffSlices.push(`<div style="position:absolute;top:0;bottom:0;left:${(i / N) * 100}%;width:${100 / N + 0.15}%;background:${bg}"></div>`);
+  }
+
+  if (!goldLocked(sc)) {
+    wrap.innerHTML = `<div class="blind-note">${sc.gold.noteHtml || "This clip's gold labels aren't locked yet, so what the system did on it stays hidden."}</div>`;
+    renderLegend(sc);
+    return;
+  }
+  let html = `<div class="lane-row">
+    <div class="lane-label"><strong>${esc(DATA.goldLabel || "IDEAL (Original Ref)")}</strong></div>
+    <div class="lane-bar">${renderBar(sc.idealSegments, "idealInSec", "idealOutSec")}</div>
+  </div>
+  <div class="lane-row">
+    <div class="lane-label"><strong>DIFF (#${curRun ? curRun.rank : 1} vs Ideal)</strong></div>
+    <div class="lane-bar" style="height:10px">${diffSlices.join("")}<div class="playhead"></div></div>
+  </div>`;
+
+  for (const r of sc.runs.slice(0, DATA.topK)) {
+    html += `<div class="lane-row">
+      <div class="lane-label" title="${esc(r.recipeSummary || "")}"><strong>#${r.rank}</strong> ${esc(r.modelId)}${r.grade ? " · " + r.grade : ""}${r.compositeScore != null ? " (" + r.compositeScore + ")" : ""}</div>
+      <div class="lane-bar">${renderBar(r.actualSegments, "actualInSec", "actualOutSec", (r.selectEvents || []).concat(r.ticks || []))}</div>
+    </div>`;
+  }
+  for (const c of (curRun && curRun.curves) || []) {
+    const pts = c.points || [];
+    if (pts.length < 2) continue;
+    const vals = pts.map((p) => p[1]);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const poly = pts.map((p) => ((p[0] / dur) * 1000).toFixed(1) + "," + (40 - 4 - ((p[1] - lo) / Math.max(1e-9, hi - lo)) * 32).toFixed(1)).join(" ");
+    html += `<div class="lane-row"><div class="lane-label"><strong>${esc(c.label)}</strong></div>
+      <div class="lane-bar" style="height:40px;background:#080c14"><svg viewBox="0 0 1000 40" preserveAspectRatio="none" style="width:100%;height:100%;display:block"><polyline fill="none" stroke="${kindColor(c.label)}" stroke-width="2" points="${poly}" /></svg><div class="playhead"></div></div></div>`;
+  }
+  wrap.innerHTML = html;
+  renderLegend(sc);
+  wrap.querySelectorAll(".lane-bar").forEach((bar) => {
+    bar.onclick = (ev) => {
+      const rect = bar.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      seekBoth(frac * dur);
+    };
+  });
+}
+
+function renderLegend(sc) {
+  const el = document.getElementById("legend");
+  if (!el) return;
+  const states = new Set();
+  (sc.idealSegments || []).forEach((s) => states.add(s.state));
+  (sc.runs || []).forEach((r) => (r.actualSegments || []).forEach((s) => states.add(s.state)));
+  const names = { palm: "Open Palm Aim", pinch: "1H Pan (Pinch)", double_pinch: "2H Zoom (Double Pinch)", rest: "Rest / 0 hands" };
+  const sw = (st) => KNOWN_STATES.has(st) ? `var(--${st === "double_pinch" ? "zoom" : st})` : kindColor(st);
+  el.innerHTML = [...states].map((st) => `<span><i class="swatch" style="background:${sw(st)}"></i>${esc(names[st] || st)}</span>`).join("")
+    + `<span><i class="swatch" style="background:var(--green)"></i>Match</span><span><i class="swatch" style="background:var(--red)"></i>Mismatch / select</span>`;
+}
+
+function renderInOutTable() {
+  const sc = DATA.scenarios[curScenarioIdx];
+  const run = sc.runs[curRunIdx];
+  const tblEl = document.getElementById("inOutTable");
+  if (!goldLocked(sc) || !run) {
+    tblEl.innerHTML = `<tbody><tr><td style="color:var(--muted)">${!goldLocked(sc) ? "Hidden until this clip's gold labels are locked." : "No runs on this clip yet."}</td></tr></tbody>`;
+    document.getElementById("tableModelLabel").textContent = "";
+    return;
+  }
+  document.getElementById("tableModelLabel").textContent = "#" + run.rank + " " + run.modelId;
+  let rows = run.inOutRows || [];
+  if (curFilter === "active") rows = rows.filter((r) => r.isActiveEvent);
+  else if (curFilter === "issues") rows = rows.filter((r) => r.isActiveEvent && r.verdict !== "MATCH");
+
+  const bodyRows = rows.map((r) => {
+    const inD = r.inDeltaMs !== null ? (r.inDeltaMs >= 0 ? "+" : "") + r.inDeltaMs + "ms" : "—";
+    const outD = r.outDeltaMs !== null ? (r.outDeltaMs >= 0 ? "+" : "") + r.outDeltaMs + "ms" : "—";
+    const act = r.actualInSec !== null && r.actualInSec !== undefined ? r.actualInSec.toFixed(2) + "s → " + r.actualOutSec.toFixed(2) + "s" : "(missed)";
+    const hasIdeal = r.idealInSec !== null && r.idealInSec !== undefined;
+    const ideal = hasIdeal ? r.idealInSec.toFixed(2) + "s → " + r.idealOutSec.toFixed(2) + "s" : "<em>(none)</em>";
+    return `<tr class="clickable-row" data-jump="${Math.max(0, (hasIdeal ? r.idealInSec : r.actualInSec) - 0.35)}">
+      <td><code>${esc(r.segId || "—")}</code></td>
+      <td><code>${esc(r.state)}</code></td>
+      <td>${ideal}</td>
+      <td>${act}</td>
+      <td class="num">${inD}</td>
+      <td class="num">${outD}</td>
+      <td class="num">${r.iouOverlap != null ? r.iouOverlap.toFixed(2) : "—"}</td>
+      <td class="num">${r.flickerCount ?? "—"}</td>
+      <td><span class="pill verdict-${r.verdict}">${r.verdict}</span></td>
+    </tr>`;
+  });
+
+  if (curFilter === "issues" || curFilter === "all") {
+    for (const sp of run.spuriousSegments || []) {
+      bodyRows.push(`<tr class="clickable-row" data-jump="${Math.max(0, sp.actualInSec - 0.35)}">
+        <td><code>EXTRA</code></td>
+        <td><code>${sp.state}</code></td>
+        <td><em>(none)</em></td>
+        <td>${sp.actualInSec.toFixed(2)}s → ${sp.actualOutSec.toFixed(2)}s</td>
+        <td class="num">—</td><td class="num">—</td><td class="num">0.00</td><td class="num">—</td>
+        <td><span class="pill verdict-SPURIOUS">SPURIOUS</span></td>
+      </tr>`);
+    }
+  }
+
+  const tbl = tblEl;
+  tbl.innerHTML = `<thead><tr>
+    <th>Seg</th><th>State</th><th>Ideal IN → OUT</th><th>Actual IN → OUT</th>
+    <th class="num">IN Δ</th><th class="num">OUT Δ</th><th class="num">IoU</th><th class="num">Flickers</th><th>Verdict</th>
+  </tr></thead><tbody>${bodyRows.join("") || '<tr><td colspan="9" style="color:var(--muted)">No rows match this filter.</td></tr>'}</tbody>`;
+
+  tbl.querySelectorAll("tr.clickable-row").forEach((tr) => {
+    tr.onclick = () => seekBoth(Number(tr.dataset.jump));
+  });
+}
+
+function selectRun(idx) {
+  curRunIdx = idx;
+  const sc = DATA.scenarios[curScenarioIdx];
+  const run = sc.runs[curRunIdx];
+  const picker = document.getElementById("modelPicker");
+  picker.innerHTML = sc.runs.slice(0, DATA.topK).map((r, i) =>
+    `<button class="btn ${i === curRunIdx ? "active" : ""}" data-ri="${i}">${runTitle(r)}</button>`
+  ).join("");
+  if (!run) {
+    vidOverlay.removeAttribute("src");
+    vidOverlay.load();
+    document.getElementById("overlayTitle").innerHTML = `<strong>${!goldLocked(sc) ? "Runs hidden until gold is locked" : "No runs on this clip yet"}</strong>`;
+    renderFeelStrip(null);
+    renderTimeline();
+    renderSkyChart();
+    renderInOutGantt();
+    renderInOutTable();
+    return;
+  }
+  picker.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => selectRun(Number(b.dataset.ri));
+  });
+  const tKeep = vidOrig.currentTime || 0;
+  const wasPlaying = !vidOrig.paused;
+  if (run?.videoRel) {
+    vidOverlay.src = run.videoRel;
+    vidOverlay.onloadedmetadata = () => {
+      vidOverlay.currentTime = tKeep;
+      if (wasPlaying) vidOverlay.play().catch(() => {});
+    };
+  } else {
+    vidOverlay.removeAttribute("src");
+    vidOverlay.load();
+  }
+  document.getElementById("overlayTitle").innerHTML = run.videoRel
+    ? `<strong>#${run.rank} ${esc(DATA.overlayLabel || "Live Service Overlay")} · <code>${esc(run.modelId)}</code></strong>`
+    : `<strong>#${run.rank} <code>${esc(run.modelId)}</code> · no recording for this run (lanes and table below)</strong>`;
+  renderFeelStrip(run);
+  renderTimeline();
+  renderSkyChart();
+  renderInOutGantt();
+  renderInOutTable();
+}
+
+function loadScenario() {
+  renderScenarioTabs();
+  const sc = DATA.scenarios[curScenarioIdx];
+  scrubber.max = String(sc.durationSec || 60);
+  if (sc.originalVideoRel) vidOrig.src = sc.originalVideoRel;
+  renderTimeline();
+  selectRun(0);
+  updatePlayheads(0);
+}
+
+btnPlay.onclick = () => {
+  if (vidOrig.paused) {
+    vidOrig.play().catch(() => {});
+    vidOverlay.play().catch(() => {});
+    btnPlay.textContent = "⏸ Pause";
+  } else {
+    vidOrig.pause();
+    vidOverlay.pause();
+    btnPlay.textContent = "▶ Play";
+  }
+};
+document.getElementById("btnPrev").onclick = () => seekBoth((vidOrig.currentTime || 0) - 0.5);
+document.getElementById("btnNext").onclick = () => seekBoth((vidOrig.currentTime || 0) + 0.5);
+document.querySelectorAll("[data-speed]").forEach((b) => {
+  b.onclick = () => {
+    const sp = Number(b.dataset.speed);
+    vidOrig.playbackRate = sp;
+    vidOverlay.playbackRate = sp;
+    document.querySelectorAll("[data-speed]").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+  };
+});
+scrubber.oninput = () => seekBoth(Number(scrubber.value));
+vidOrig.ontimeupdate = () => {
+  const t = vidOrig.currentTime || 0;
+  scrubber.value = String(t);
+  if (Math.abs((vidOverlay.currentTime || 0) - t) > 0.18 && vidOverlay.readyState >= 2) {
+    vidOverlay.currentTime = t;
+  }
+  updatePlayheads(t);
+};
+document.querySelectorAll("#rowFilters button").forEach((b) => {
+  b.onclick = () => {
+    curFilter = b.dataset.filter;
+    document.querySelectorAll("#rowFilters button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    renderInOutTable();
+  };
+});
+
+if (window.location.pathname.includes("/qa-ledger/attempts/")) {
+  const backLink = document.getElementById("ledgerBackLink");
+  if (backLink) backLink.style.display = "inline-flex";
+}
+const wantClip = new URLSearchParams(location.hash.replace(/^#/, "")).get("clip");
+if (wantClip) {
+  const i = DATA.scenarios.findIndex((s) => s.id === wantClip);
+  if (i >= 0) curScenarioIdx = i;
+}
+renderGoalGate();
+renderLeaderboard();
+loadScenario();
+</script>
+</body>
+</html>
