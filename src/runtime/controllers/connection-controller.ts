@@ -375,7 +375,14 @@ export class ConnectionController {
       },
     });
     this.controlClient = controlClient;
-    controlClient.connect({ wsPort: this.serviceHealth?.wsPort ?? null });
+    const curHealth = this.serviceHealth;
+    const controlWsSupported = curHealth
+      ? Boolean(curHealth.controlWsChannel === "control" || curHealth.ws?.controlChannel === "control")
+      : undefined;
+    controlClient.connect({
+      wsPort: curHealth?.wsPort ?? null,
+      controlWsSupported,
+    });
 
     if (project && typeof window !== "undefined") {
       this.heartbeatTimer = setInterval(() => {

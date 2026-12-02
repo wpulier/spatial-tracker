@@ -103,6 +103,7 @@ export class CameraSourceController {
   private uploadedVideoUrl: string | null = null;
   private capturedVideoUrl: string | null = null;
   private startSeq = 0;
+  private disposed = false;
   private browserStatusesSig = "";
   private nativeAneSig = "";
   private nativeAneTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,6 +114,10 @@ export class CameraSourceController {
   private activeHeadlessBmImg: HTMLImageElement | null = null;
 
   constructor(private readonly host: CameraSourceHost) {}
+
+  onMount(): void {
+    this.disposed = false;
+  }
 
   setSourceLabel(label: string | null): void {
     if (this.sourceLabel === label) return;
@@ -305,6 +310,7 @@ export class CameraSourceController {
   }
 
   async start(overrideSource?: TrackerSourceKind): Promise<void> {
+    if (this.disposed) return;
     const mySeq = ++this.startSeq;
     const targetSource = overrideSource ?? this.host.projectsDefaults.config.sourceKind;
     if (overrideSource && overrideSource !== this.host.projectsDefaults.config.sourceKind) {
@@ -318,7 +324,7 @@ export class CameraSourceController {
     this.host.notify();
 
     const router = await this.host.getPipeline().ensureBrowserRouterLoaded();
-    if (mySeq !== this.startSeq) return;
+    if (this.disposed || mySeq !== this.startSeq) return;
     this.browserRuntimeStatuses = router.getRuntimeStatuses();
     this.host.notify();
 
@@ -337,7 +343,7 @@ export class CameraSourceController {
       this.previewSource = null;
       this.phoneQrReceiver?.stop(false);
       const h = await this.host.connection.probeService();
-      if (mySeq !== this.startSeq) return;
+      if (this.disposed || mySeq !== this.startSeq) return;
       if (!h?.ok) {
         this.running = false;
         this.sourceLabel = null;
@@ -357,7 +363,7 @@ export class CameraSourceController {
           mirrorX: cfg.calibration.mirrorX,
           requestedSignals: [...this.requestedSignals],
         });
-        if (mySeq !== this.startSeq) {
+        if (this.disposed || mySeq !== this.startSeq) {
           void this.host.serviceClient.stopNativeCamera().catch(() => {});
           return;
         }
@@ -369,11 +375,10 @@ export class CameraSourceController {
         this.host.getPipeline().startLoop();
       } catch (err) {
         this.nativeAneSig = "";
-        if (mySeq === this.startSeq) {
-          this.running = false;
-          this.sourceLabel = null;
-          this.error = err instanceof Error ? err.message : "Native ANE camera permission denied.";
-        }
+        if (this.disposed || mySeq !== this.startSeq) return;
+        this.running = false;
+        this.sourceLabel = null;
+        this.error = err instanceof Error ? err.message : "Native ANE camera permission denied.";
       }
       this.host.connection.syncRuntimeSideEffects();
       this.host.notify();
@@ -387,7 +392,7 @@ export class CameraSourceController {
       this.previewSource = null;
       this.phoneQrReceiver?.stop(false);
       const gen = await this.host.getPipeline().ensureSyntheticLoaded();
-      if (mySeq !== this.startSeq) return;
+      if (this.disposed || mySeq !== this.startSeq) return;
       gen.reset();
       this.sourceLabel = "Synthetic Multi-Modality Signal";
       this.running = true;
@@ -418,7 +423,11 @@ export class CameraSourceController {
         p.playbackPlaying = true;
         this.playbackPlaying = true;
         await vid.play().catch(() => {});
-        if (mySeq !== this.startSeq) return;
+        if (this.disposed || mySeq !== this.startSeq) {
+          vid.pause();
+          vid.removeAttribute("src");
+          return;
+        }
         this.sourceLabel =
           scenId === "uploaded"
             ? `Real Clip · ${this.uploadedVideoName ?? "Uploaded"}`
@@ -457,7 +466,7 @@ export class CameraSourceController {
       this.phoneQrReceiver?.stop(false);
       try {
         const res = await startWebcamStream(this.selectedWebcamId || undefined);
-        if (mySeq !== this.startSeq) {
+        if (this.disposed || mySeq !== this.startSeq) {
           stopMediaStream(res.stream);
           return;
         }
@@ -468,11 +477,10 @@ export class CameraSourceController {
         this.running = true;
         this.host.getPipeline().startLoop();
       } catch (err) {
-        if (mySeq === this.startSeq) {
-          this.running = false;
-          this.sourceLabel = null;
-          this.error = err instanceof Error ? err.message : "Camera permission denied or unavailable.";
-        }
+        if (this.disposed || mySeq !== this.startSeq) return;
+        this.running = false;
+        this.sourceLabel = null;
+        this.error = err instanceof Error ? err.message : "Camera permission denied or unavailable.";
       }
       this.host.connection.syncRuntimeSideEffects();
       this.host.notify();
@@ -489,6 +497,10 @@ export class CameraSourceController {
           this.host.signalingUrl,
           this.host.phoneJoinPath,
           (snap) => {
+            if (this.disposed) {
+              if (snap.stream) stopMediaStream(snap.stream);
+              return;
+            }
             this.phoneQr = snap;
             if (snap.stream && snap.stream !== this.videoStream) {
               this.attachHeadlessStream(snap.stream);
@@ -502,7 +514,7 @@ export class CameraSourceController {
         );
       }
       await this.phoneQrReceiver.start(false);
-      if (mySeq !== this.startSeq) {
+      if (this.disposed || mySeq !== this.startSeq) {
         this.phoneQrReceiver?.stop(false);
         return;
       }
@@ -530,10 +542,10 @@ export class CameraSourceController {
       this.host.notify();
 
       let h: TrackerServiceHealth | null = await this.host.connection.probeService();
-      if (mySeq !== this.startSeq) return;
+      if (this.disposed || mySeq !== this.startSeq) return;
       if (!h?.ok && this.host.connection.getMonitorLocalSupported()) {
         h = await this.host.connection.startLocalServiceAndProbe();
-        if (mySeq !== this.startSeq) return;
+        if (this.disposed || mySeq !== this.startSeq) return;
       }
       if (!h?.ok) {
         this.sourceLabel = "Blackmagic · Offline";
@@ -594,7 +606,8 @@ export class CameraSourceController {
   }
 
   async smartStart(): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.disposed) return;
+    const preSeq = this.startSeq;
     const preferred = this.host.projectsDefaults.config.sourceKind;
     if (
       preferred === "blackmagic" ||
@@ -606,6 +619,7 @@ export class CameraSourceController {
       return;
     }
     const h = await this.host.connection.probeService();
+    if (this.disposed || preSeq !== this.startSeq) return;
     if (preferred === "native-ane" && h?.ok) {
       await this.start("native-ane");
       return;
@@ -619,25 +633,33 @@ export class CameraSourceController {
 
   async setSourceKind(next: TrackerSourceKind): Promise<void> {
     this.host.projectsDefaults.persistStoredConfig((prev) => ({ ...prev, sourceKind: next }));
-    if (this.running) await this.start(next);
+    if (this.running && !this.disposed) await this.start(next);
   }
 
   async refreshWebcamDevices(): Promise<void> {
-    this.webcamDevices = await listVideoInputDevices();
+    const devs = await listVideoInputDevices();
+    if (this.disposed) return;
+    this.webcamDevices = devs;
     this.host.notify();
   }
 
   async selectWebcamDevice(deviceId: string): Promise<void> {
     this.selectedWebcamId = deviceId;
     this.host.notify();
-    if (this.running && this.host.projectsDefaults.config.sourceKind === "webcam") {
+    if (this.running && !this.disposed && this.host.projectsDefaults.config.sourceKind === "webcam") {
+      const mySeq = ++this.startSeq;
       try {
         stopMediaStream(this.videoStream);
         const res = await startWebcamStream(deviceId);
+        if (this.disposed || mySeq !== this.startSeq) {
+          stopMediaStream(res.stream);
+          return;
+        }
         this.attachHeadlessStream(res.stream);
         this.webcamDevices = res.devices;
         this.sourceLabel = res.label;
       } catch (err) {
+        if (this.disposed || mySeq !== this.startSeq) return;
         this.error = err instanceof Error ? err.message : "Could not switch camera.";
       }
       this.host.notify();
@@ -645,11 +667,17 @@ export class CameraSourceController {
   }
 
   async startPhoneQrRoom(forceNew = false): Promise<void> {
+    if (this.disposed) return;
+    const mySeq = this.startSeq;
     if (!this.phoneQrReceiver) {
       this.phoneQrReceiver = new TrackerPhoneQrReceiver(
         this.host.signalingUrl,
         this.host.phoneJoinPath,
         (snap) => {
+          if (this.disposed) {
+            if (snap.stream) stopMediaStream(snap.stream);
+            return;
+          }
           this.phoneQr = snap;
           if (snap.stream && snap.stream !== this.videoStream) {
             this.attachHeadlessStream(snap.stream);
@@ -660,6 +688,9 @@ export class CameraSourceController {
       );
     }
     await this.phoneQrReceiver.start(forceNew);
+    if (this.disposed || mySeq !== this.startSeq) {
+      this.phoneQrReceiver?.stop(false);
+    }
   }
 
   // Router / Layers / Calibration Compatibility Mutations
@@ -900,6 +931,8 @@ export class CameraSourceController {
   }
 
   async captureWebcamVideoClip(durationMs = 6000): Promise<void> {
+    if (this.disposed) return;
+    const mySeq = this.startSeq;
     this.capturingVideoClip = true;
     this.error = null;
     this.host.notify();
@@ -908,31 +941,47 @@ export class CameraSourceController {
       let owned = false;
       if (!stream) {
         const res = await startWebcamStream(this.selectedWebcamId || undefined);
+        if (this.disposed || mySeq !== this.startSeq) {
+          stopMediaStream(res.stream);
+          return;
+        }
         stream = res.stream;
         owned = true;
       }
       const recorded = await recordWebcamVideoClip(stream, durationMs);
       if (owned) stopMediaStream(stream);
+      if (this.disposed || mySeq !== this.startSeq) {
+        URL.revokeObjectURL(recorded.url);
+        return;
+      }
       if (this.capturedVideoUrl) URL.revokeObjectURL(this.capturedVideoUrl);
       this.capturedVideoUrl = recorded.url;
       this.capturedClipReady = true;
       this.host.notify();
       await this.selectRecordedScenario("captured");
     } catch (err) {
-      this.error = err instanceof Error ? err.message : "Could not capture webcam clip.";
+      if (!this.disposed) {
+        this.error = err instanceof Error ? err.message : "Could not capture webcam clip.";
+      }
     } finally {
       this.capturingVideoClip = false;
-      this.host.notify();
+      if (!this.disposed) this.host.notify();
     }
   }
 
   // Audio VAD, Neutral Calibration, Requested Signals & Frame Snapshots
   async startAudioVad(): Promise<void> {
+    if (this.disposed) return;
+    const mySeq = this.startSeq;
     this.audioVadError = null;
     const p = this.host.getPipeline();
     if (!p.audioVad) p.audioVad = new WebAudioVadSource();
     try {
       const startRes = await p.audioVad.start();
+      if (this.disposed || mySeq !== this.startSeq) {
+        p.audioVad.stop();
+        return;
+      }
       if (!startRes.ok) {
         this.audioVadActive = false;
         this.audioVadError = startRes.error ?? "Microphone permission denied.";
@@ -946,6 +995,7 @@ export class CameraSourceController {
       this.updateSlot("audio", { enabled: true, primaryEngineId: currentAudioEngine });
       this.updateCalibration({ enableAudioVad: true });
     } catch (err) {
+      if (this.disposed || mySeq !== this.startSeq) return;
       this.audioVadActive = false;
       this.audioVadError = err instanceof Error ? err.message : "Microphone permission denied.";
     }
@@ -1039,7 +1089,11 @@ export class CameraSourceController {
   }
 
   dispose(): void {
+    // Invalidate EVERY outstanding async startup/camera/audio/video promise before tearing down
+    this.disposed = true;
+    this.startSeq += 1;
     this.running = false;
+    this.audioVadActive = false;
     if (this.nativeAneTimer !== null) {
       clearTimeout(this.nativeAneTimer);
       this.nativeAneTimer = null;
@@ -1053,6 +1107,7 @@ export class CameraSourceController {
     this.detachHeadlessBlackmagicImage();
     stopMediaStream(this.videoStream);
     this.videoStream = null;
+    this.previewSource = null;
     this.phoneQrReceiver?.dispose();
     this.phoneQrReceiver = null;
     if (this.uploadedVideoUrl) {
