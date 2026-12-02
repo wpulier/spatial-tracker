@@ -183,15 +183,16 @@ export class HubControlClient {
     }
   }
 
-  private dispatchRaw(raw: unknown): void {
-    if (this.closed) return;
+  private dispatchRaw(raw: unknown): HubControlEvent | null {
+    if (this.closed) return null;
     const ev = parseHubControlEvent(raw);
     if (ev) {
       this.options.onEvent(ev);
     }
+    return ev;
   }
 
-  connect(opts?: { wsPort?: number | null }): void {
+  connect(opts?: { wsPort?: number | null; controlWsSupported?: boolean }): void {
     this.disconnect();
     this.closed = false;
 
@@ -199,6 +200,11 @@ export class HubControlClient {
     const customSse = this.options.eventSourceFactory;
     const headless = isHeadlessTestDom();
     if (headless && !customWs && !customSse) {
+      return;
+    }
+
+    if (opts?.controlWsSupported === false) {
+      this.openSseFallback();
       return;
     }
 
@@ -215,11 +221,11 @@ export class HubControlClient {
   }
 
   private openWebSocket(wsUrl: string): void {
-    let opened = false;
+    let confirmed = false;
     let fellBack = false;
 
     const fallbackToSse = () => {
-      if (this.closed || opened || fellBack) return;
+      if (this.closed || confirmed || fellBack) return;
       fellBack = true;
       this.clearTimer();
       const sock = this.ws;
@@ -244,23 +250,32 @@ export class HubControlClient {
         : (new WebSocket(wsUrl) as unknown as HubControlSocketLike);
       this.ws = sock;
 
+      // Keep fallback armed until the hub proves control-channel support with a real control frame
+      // (a legacy v0.1.0 hub opens the frame socket on :8771 without ever emitting hub.snapshot).
       this.connectTimer = setTimeout(fallbackToSse, this.wsConnectTimeoutMs);
 
       sock.onopen = () => {
         if (this.closed || this.ws !== sock) return;
-        opened = true;
-        this.clearTimer();
-        this.setTransport("ws");
+        // Intentionally do NOT declare WS active or clear connectTimer here;
+        // wait for the first valid HubControlEvent (hub.snapshot / control push).
       };
 
       sock.onmessage = (ev) => {
         if (this.closed || this.ws !== sock) return;
-        this.dispatchRaw(ev.data);
+        const parsed = parseHubControlEvent(ev.data);
+        if (!parsed) return;
+        if (!confirmed) {
+          confirmed = true;
+          this.clearTimer();
+          this.setTransport("ws");
+        }
+        if (this.closed || this.ws !== sock) return;
+        this.options.onEvent(parsed);
       };
 
       sock.onerror = () => {
         if (this.closed || this.ws !== sock) return;
-        if (!opened) {
+        if (!confirmed) {
           fallbackToSse();
         }
       };
@@ -269,7 +284,7 @@ export class HubControlClient {
         if (this.closed || this.ws !== sock) return;
         this.clearTimer();
         this.ws = null;
-        if (!opened) {
+        if (!confirmed) {
           fallbackToSse();
           return;
         }

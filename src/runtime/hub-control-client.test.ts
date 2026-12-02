@@ -97,12 +97,17 @@ describe("HubControlClient (unified :8771 WS + /api/events SSE adapter)", () => 
     expect(wsCreated[0].url).toBe("ws://127.0.0.1:8771/?channel=control");
     expect(sseCreated).toHaveLength(0);
 
+    // Socket open alone does NOT prove control-channel support (legacy v0.1.0 hub opens :8771 as frame stream)
     wsCreated[0].emitOpen();
+    expect(control.getTransport()).toBe("none");
+    expect(control.isWebSocketActive()).toBe(false);
+
+    // First valid control event (hub.snapshot) confirms WS control support and cancels SSE fallback
+    wsCreated[0].emitMessage({ type: "hub.snapshot", bootId: "boot-1", projects: [], engines: [] });
     expect(control.getTransport()).toBe("ws");
     expect(control.isWebSocketActive()).toBe(true);
     expect(transports).toEqual(["ws"]);
 
-    wsCreated[0].emitMessage({ type: "hub.snapshot", bootId: "boot-1", projects: [], engines: [] });
     wsCreated[0].emitMessage({ type: "hub.blackmagic", bootId: "boot-1" });
     wsCreated[0].emitMessage({ type: "projects_updated", projectId: "telescope" });
     expect(events.map((e) => e.type)).toEqual(["hub.snapshot", "hub.blackmagic", "projects_updated"]);
@@ -188,6 +193,76 @@ describe("HubControlClient (unified :8771 WS + /api/events SSE adapter)", () => 
     });
 
     control.connect({ wsPort: null });
+    expect(wsCreated).toHaveLength(0);
+    expect(sseCreated).toHaveLength(1);
+    control.disconnect();
+  });
+
+  it("falls back to SSE when connected to a legacy v0.1.0 WS frame socket that opens cleanly but never emits control events", () => {
+    const client = new SpatialTrackerServiceClient("http://127.0.0.1:8770");
+    const wsCreated: FakeSocket[] = [];
+    const sseCreated: FakeSocket[] = [];
+    const events: HubControlEvent[] = [];
+    const transports: HubControlTransportKind[] = [];
+
+    const control = new HubControlClient(client, {
+      wsConnectTimeoutMs: 300,
+      webSocketFactory: (url) => {
+        const s = new FakeSocket(url);
+        wsCreated.push(s);
+        return s;
+      },
+      eventSourceFactory: (url) => {
+        const s = new FakeSocket(url);
+        sseCreated.push(s);
+        return s;
+      },
+      onEvent: (ev) => events.push(ev),
+      onTransportChange: (t) => transports.push(t),
+    });
+
+    control.connect({ wsPort: 8771 });
+    expect(wsCreated).toHaveLength(1);
+
+    // Legacy v0.1.0 hub accepts the socket and only streams frame payloads (no hub.snapshot)
+    wsCreated[0].emitOpen();
+    wsCreated[0].emitMessage({ hands: [], fps: 30 });
+    expect(control.getTransport()).toBe("none");
+    expect(sseCreated).toHaveLength(0);
+
+    // After handshake timeout without a control frame, legacy WS is closed and SSE fallback takes over
+    vi.advanceTimersByTime(300);
+    expect(wsCreated[0].closed).toBe(true);
+    expect(sseCreated).toHaveLength(1);
+    sseCreated[0].emitOpen();
+    expect(control.getTransport()).toBe("sse");
+    expect(transports).toEqual(["sse"]);
+
+    sseCreated[0].emitMessage({ type: "projects_updated", projectId: "legacy-app" });
+    expect(events.map((e) => e.type)).toEqual(["projects_updated"]);
+    control.disconnect();
+  });
+
+  it("skips WS immediately when health reports controlWsSupported=false (legacy v0.1.0 capability check)", () => {
+    const client = new SpatialTrackerServiceClient("http://127.0.0.1:8770");
+    const wsCreated: FakeSocket[] = [];
+    const sseCreated: FakeSocket[] = [];
+
+    const control = new HubControlClient(client, {
+      webSocketFactory: (url) => {
+        const s = new FakeSocket(url);
+        wsCreated.push(s);
+        return s;
+      },
+      eventSourceFactory: (url) => {
+        const s = new FakeSocket(url);
+        sseCreated.push(s);
+        return s;
+      },
+      onEvent: () => {},
+    });
+
+    control.connect({ wsPort: 8771, controlWsSupported: false });
     expect(wsCreated).toHaveLength(0);
     expect(sseCreated).toHaveLength(1);
     control.disconnect();
