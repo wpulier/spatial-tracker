@@ -296,6 +296,18 @@ class TestArena(unittest.TestCase):
         fresh = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
         self.assertNotIn("changed since", fresh["error"], "same defaults as the experiment saw: only the arena blocks it")
 
+    def test_a_study_started_from_a_goal_learns_its_defaults_home_from_its_first_gym_recording(self) -> None:
+        port = self._serve()
+        made = self._call(port, "POST", "/api/studies", {"projectId": "tracker", "surface": "gym", "id": "solo-hands", "question": "Does a resting hand click?"})
+        self.assertTrue(made["ok"], made)
+        self.assertFalse(made["study"].get("defaultsTarget"))
+        self._record_gym(port)
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual(rec["study"]["defaultsTarget"], SOLO_TARGET)
+        self.assertEqual(rec["study"]["question"], "Does a resting hand click?", "the person's goal stays")
+        row = next(s for s in self._call(port, "GET", "/api/studies?projectId=tracker")["studies"] if s["id"] == "solo-hands")
+        self.assertEqual(row["defaultsTarget"], SOLO_TARGET)
+
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()
         self._call(port, "POST", "/api/studies", {"projectId": "telescope", "surface": "motor", "id": "select-dismiss", "question": "Q?"})

@@ -95,10 +95,47 @@ export function performedGestures(bindings: Record<string, StackActionBinding | 
   return out;
 }
 
+// ── which study Rec Test files into (the Gym zone's "Record into") ──────────────────────────────
+
+const RECORD_TARGETS_KEY = "spatial-tracker-gym-record-targets-v1";
+
+/** One key per Gym context: a Solo scenario or a Stack. */
+export function gymContextKey(session: Pick<LabSessionState, "mode" | "activeStackId">, scenarioId: string): string | null {
+  if (session.mode === "gym-solo") return `solo:${scenarioId}`;
+  if (session.mode === "gym-stack" && session.activeStackId) return `stack:${session.activeStackId}`;
+  return null;
+}
+
+function readTargets(): Record<string, string> {
+  try {
+    const raw = globalThis.localStorage?.getItem(RECORD_TARGETS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The study chosen in the Gym zone for this context, or null for the context's own study. */
+export function getGymRecordTarget(key: string | null): string | null {
+  return key ? readTargets()[key] ?? null : null;
+}
+
+export function setGymRecordTarget(key: string | null, studyId: string | null): void {
+  if (!key) return;
+  const all = readTargets();
+  if (studyId) all[key] = studyId;
+  else delete all[key];
+  try {
+    globalThis.localStorage?.setItem(RECORD_TARGETS_KEY, JSON.stringify(all));
+  } catch {
+    // per-viewer convenience only
+  }
+}
+
 /** The study a Gym recording belongs to, or null outside the Gym (or in an unsaved custom stack). */
 export function gymStudyStamp(
   session: LabSessionState,
-  opts: { scenarioId: string; scenarioTitle?: string | null; stackName?: string | null },
+  opts: { scenarioId: string; scenarioTitle?: string | null; stackName?: string | null; studyId?: string | null },
 ): GymStudyStamp | null {
   const recipe = sessionRecipe(session);
   const kinds = gymLabelKinds(recipe.actionBindings);
@@ -113,7 +150,7 @@ export function gymStudyStamp(
     return {
       projectId: GYM_PROJECT_ID,
       surface: GYM_SURFACE,
-      study: toGymStudyId(scenarioId),
+      study: opts.studyId ? toGymStudyId(opts.studyId) : toGymStudyId(scenarioId),
       studyTitle: `Gym · ${opts.scenarioTitle || scenarioId}`,
       studyLabels: labels,
       defaultsTarget: { kind: "gym-solo", categoryId: session.soloCategoryId, scenarioId },
@@ -126,7 +163,7 @@ export function gymStudyStamp(
     return {
       projectId: GYM_PROJECT_ID,
       surface: GYM_SURFACE,
-      study: toGymStudyId(session.activeStackId),
+      study: opts.studyId ? toGymStudyId(opts.studyId) : toGymStudyId(session.activeStackId),
       studyTitle: `Gym stack · ${opts.stackName || session.activeStackId}`,
       studyLabels: labels,
       defaultsTarget: { kind: "gym-stack", stackId: session.activeStackId, scenarioId: opts.scenarioId },
@@ -153,6 +190,60 @@ export function mergeScenarioBindings<B extends { enabled: boolean; primitiveId:
     const base = out[action];
     const merged = { enabled: base?.enabled ?? true, primitiveId: base?.primitiveId ?? "", ...base, ...patch } as B;
     if (merged.primitiveId) out[action] = merged;
+  }
+  return out;
+}
+
+// ── promoted here, not yet shipped (factory defaults are what every new install and project starts with) ──
+
+export interface UnshippedChange {
+  path: string;
+  factory: unknown;
+  saved: unknown;
+}
+
+function leafDiff(factory: unknown, saved: unknown, prefix: string, out: UnshippedChange[]): void {
+  if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+    const f = factory && typeof factory === "object" ? (factory as Record<string, unknown>) : {};
+    for (const [k, v] of Object.entries(saved as Record<string, unknown>)) leafDiff(f[k], v, prefix ? `${prefix}.${k}` : k, out);
+    return;
+  }
+  if (/(^|\.)mirrorX$/.test(prefix)) return; // a camera fact, never a default worth shipping
+  if (saved !== undefined && JSON.stringify(saved) !== JSON.stringify(factory)) out.push({ path: prefix, factory: factory ?? null, saved });
+}
+
+/**
+ * What this machine's saved Gym defaults for a scenario or stack carry that the tracker's factory
+ * defaults don't (promotions, Save to Stack). Shipping them is a code change: src/core/defaults-store.ts
+ * (BUILTIN_STACKS, factory category defaults) or the scenario plugin's soloActionBindings.
+ */
+export function unshippedDefaults(
+  saved: {
+    stacks: ReadonlyArray<{ id: string }>;
+    categoryDefaults?: Record<string, string>;
+    gymScenarioOverrides?: Record<string, GymScenarioOverride>;
+  },
+  factory: { stacks: ReadonlyArray<{ id: string }>; categoryDefaults?: Record<string, string> },
+  target: { kind: string; stackId?: string; scenarioId?: string; categoryId?: string },
+  pluginBindings?: Record<string, unknown>,
+): UnshippedChange[] {
+  const out: UnshippedChange[] = [];
+  if (target.kind === "gym-stack" && target.stackId) {
+    const s = saved.stacks.find((x) => x.id === target.stackId) as Record<string, unknown> | undefined;
+    const f = factory.stacks.find((x) => x.id === target.stackId) as Record<string, unknown> | undefined;
+    if (!s || !f) return out;
+    for (const k of ["modelOverrides", "actionBindings", "interactionConfig", "calibrationOverrides", "modelParamOverrides"]) leafDiff(f[k], s[k], k, out);
+    return out;
+  }
+  if (target.kind === "gym-solo" && target.scenarioId) {
+    if (target.categoryId) {
+      leafDiff(factory.categoryDefaults?.[target.categoryId], saved.categoryDefaults?.[target.categoryId], `categoryDefaults.${target.categoryId}`, out);
+    }
+    const ov = saved.gymScenarioOverrides?.[target.scenarioId];
+    if (!ov) return out;
+    leafDiff(pluginBindings ?? {}, ov.actionBindings, "actionBindings", out);
+    leafDiff({}, ov.calibrationOverrides, "calibrationOverrides", out);
+    leafDiff({}, ov.actionShapers, "actionShapers", out);
   }
   return out;
 }

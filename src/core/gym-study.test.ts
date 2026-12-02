@@ -74,3 +74,23 @@ describe("Gym recordings as QA studies", () => {
     expect(JSON.parse(JSON.stringify(recipe))).toEqual(recipe);
   });
 });
+
+describe("promoted here, not yet shipped", () => {
+  it("lists a Solo scenario's promoted binding and a stack's saved changes against the factory", async () => {
+    const { unshippedDefaults } = await import("./gym-study");
+    const factory = createFactoryDefaultsState();
+    const saved = {
+      ...factory,
+      gymScenarioOverrides: { "solo-hands": { actionBindings: { select: { primitiveId: "pinch-release" } } } },
+      stacks: factory.stacks.map((s) => (s.id === "expert-sky-solo" ? { ...s, calibrationOverrides: { ...s.calibrationOverrides, pinchThreshold: 0.07, mirrorX: false } } : s)),
+    };
+    const plugin = { select: { enabled: true, primitiveId: "pinch-down" } };
+    expect(unshippedDefaults(saved, factory, { kind: "gym-solo", scenarioId: "solo-hands", categoryId: "hands" }, plugin)).toEqual([
+      { path: "actionBindings.select.primitiveId", factory: "pinch-down", saved: "pinch-release" },
+    ]);
+    expect(unshippedDefaults(saved, factory, { kind: "gym-stack", stackId: "expert-sky-solo" })).toEqual([
+      { path: "calibrationOverrides.pinchThreshold", factory: 0.055, saved: 0.07 },
+    ]);
+    expect(unshippedDefaults(factory, factory, { kind: "gym-stack", stackId: "expert-sky-solo" })).toEqual([]);
+  });
+});

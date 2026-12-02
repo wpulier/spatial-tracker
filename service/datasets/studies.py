@@ -694,6 +694,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "scorer": doc.get("scorer") or "gesture-events",
                 "readiness": rec["readiness"],
                 "arena": rec["arena"],
+                "defaultsTarget": doc.get("defaultsTarget"),
                 "clips": [
                     {
                         "id": c["id"],

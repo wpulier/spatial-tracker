@@ -515,8 +515,8 @@ export function PoweringView({ initialProjectId, onOpenDefaults }: PoweringViewP
       <section className="mt-8" data-testid="gym-studies">
         <StudiesSection
           projectId={GYM_PROJECT_ID}
-          title="Gym studies (this Studio)"
-          blurb="Rec Test in the Gym files each recording into its scenario's study. A winning experiment is promoted into that scenario's saved defaults."
+          title="Gym studies (all scenarios)"
+          blurb="Every Gym scenario's studies in one list. Each scenario's own zone is under its stage in the Gym tab."
         />
       </section>
 

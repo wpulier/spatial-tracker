@@ -42,6 +42,7 @@ import { GestureFlipStrip } from "./GestureFlipStrip";
 import { DISCOVER_GROUPS, GymDiscoverGallery } from "./GymDiscoverGallery";
 import { GymInspectorPanel } from "./GymInspectorPanel";
 import { GymQuickJump } from "./GymQuickJump";
+import { GymStudiesZone } from "./GymStudiesZone";
 import { GymWorkbenchDock, type GymWorkbenchTab } from "./GymWorkbenchDock";
 import {
   getHumanEngineNameById,
@@ -1179,6 +1180,8 @@ export function GymView({
                 />
               }
             />
+            {/* The Gym's QA zone: this scenario's studies, worked to a promoted result. */}
+            <GymStudiesZone scenarioId={activeScenarioId} contextTitle={activeContextTitle} />
           </>
         )}
       </div>

@@ -394,3 +394,38 @@ Promotion goes through the hub (`POST /api/studies/tracker/gym/<study>/promote`)
 - a change has no saved home in that scenario (e.g. a solo scenario's `interactionConfig`).
 
 `force: true` overrides the first three and records that it did. `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults and their fingerprint.
+
+## 14. How it's organized: two zones, and where results flow
+
+Every study lives in one of two zones, and every result flows to one place:
+
+```
+            Projects zone (apps built on the tracker)              Gym zone (the tracker itself)
+            projects/<app>/<surface>/<study>                       projects/tracker/gym/<scenario | stack>
+            Studio › Powering › <app>                              Studio › Gym (under the stage) · Powering lists all
+                     │                                                        │
+   goal / Record / Add footage → context → benchmark → arena → iterate   (the same loop, §0)
+                     │                                                        │
+            promote (--goal)                                         promote (hub)
+                     ▼                                                        ▼
+   the app's defaults file + hub project  ── product value      Gym scenario/stack saved defaults (this machine)
+                     │                                                        │
+         --propose-upstream ─────────────────────────────────►  experiment in tracker/gym/<stack>, proven on Gym footage
+                                                                              │ ships in a PR (factory defaults)
+                                                                              ▼
+                                                     BUILTIN_STACKS / scenario plugin defaults: every new install
+                                                     and every new project built on that stack starts from it
+```
+
+- **Projects zone.** An app's studies answer the app's questions with the app's footage. A win is product value: it goes into the app's own defaults file (`--promote-run --goal`). Studio › Powering shows each app's studies under the app.
+- **Gym zone.** The tracker's own studies, one or more per Gym scenario or stack. Each one starts from:
+  - **a goal:** New study in the zone under the Gym stage, tied to that scenario;
+  - **a recording:** Rec Test;
+  - **an upload:** Add footage.
+
+  "Record here" picks which of the scenario's studies Rec Test files into. A win goes into that scenario's or stack's saved defaults through the hub, and the Gym runs with it at once.
+- **Project → tracker.** A project's proven win may hold for every app on the same stack, or it may be specific to that app. `study-experiment.mjs --study <app study> --promote-run <runId> --goal <goal> --propose-upstream` doesn't assume either. It turns the run's changes into a ready-to-run experiment in `tracker/gym/<stackId>`, the stack named by the app's `activeStackId` (or `--stack`). It also logs a note in both studies and adds a footage request. The stack only changes if that experiment wins on the stack's own gold footage.
+- **Tracker → future projects.** Gym promotions are saved on this machine's hub. Out of the box, new installs and new projects start from the factory defaults in code. The Gym zone lists what has been promoted here but isn't in the factory yet ("Saved on this machine, not yet in the tracker's factory defaults"). Once those changes hold up on more footage, ship them in a PR: change `BUILTIN_STACKS` in `src/core/defaults-store.ts` for a stack, or the scenario plugin's `soloActionBindings` and the factory category default for a solo scenario. The study's promotion note has the exact diff.
+- **Tracker → existing projects.** An app copies its preset stack once (Powering › Preset), so later stack improvements don't reach it by themselves. To take them, re-apply the preset, then run the app's own studies to confirm nothing regressed for that app.
+
+Every arrow above runs through a study, so each move from one place to another is backed by a graded result on gold footage.

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Check, Circle, ExternalLink, Flag, FolderOpen, Loader2, Square } from "lucide-react";
-import { gymStudyStamp, type GymStudyStamp } from "../../core/gym-study";
+import { getGymRecordTarget, gymContextKey, gymStudyStamp, type GymStudyStamp } from "../../core/gym-study";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder } from "./dual-session-recorder";
@@ -114,6 +114,8 @@ export function SessionRecordControl({
             scenarioId,
             scenarioTitle,
             stackName: tracker.defaults.stacks.find((s) => s.id === tracker.session.activeStackId)?.name ?? null,
+            // The Gym zone's "Record into" choice for this scenario (a study started from a goal), if any.
+            studyId: getGymRecordTarget(gymContextKey(tracker.session, scenarioId)),
           })
         : null;
     studyRef.current = stamp;
@@ -206,7 +208,7 @@ export function SessionRecordControl({
         <button
           type="button"
           onClick={() => void handleStop()}
-          title="Stop recording and save Raw + Overlay + Live Trace to Untagged Datasets"
+          title={origin === "gym-capture" ? "Stop and save the original video, overlay and live trace into this scenario's QA study" : "Stop recording and save Raw + Overlay + Live Trace to Untagged Datasets"}
           className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-rose-100 hover:bg-rose-500/35"
         >
           <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
@@ -238,7 +240,9 @@ export function SessionRecordControl({
         onClick={handleStart}
         title={
           tracker.running
-            ? "Record Raw Original + Vision Overlay + Live Trace straight to Untagged Datasets"
+            ? origin === "gym-capture"
+              ? "Record the original video, overlay and live trace into this scenario's QA study (the zone under the stage picks which)"
+              : "Record Raw Original + Vision Overlay + Live Trace straight to Untagged Datasets"
             : "Start camera first to record a test session"
         }
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-medium transition ${

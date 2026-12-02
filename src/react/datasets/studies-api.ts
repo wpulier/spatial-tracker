@@ -70,6 +70,8 @@ export interface StudySummary {
   scorer?: string;
   readiness?: StudyReadiness;
   arena?: StudyArenaItem[];
+  /** Gym studies: the scenario or stack whose saved defaults a winning run is promoted into. */
+  defaultsTarget?: { kind: string; scenarioId?: string; stackId?: string; categoryId?: string } | null;
   clips?: StudyClipSummary[];
 }
 
@@ -84,6 +86,8 @@ export interface NewStudy {
   labels?: { kinds?: string[]; howTo?: string; mode?: "event_windows" | "frame_exact" };
   /** Study scorer (scripts/lib/scorers): gesture-events by default. */
   scorer?: string;
+  /** Gym studies: where a winning run's settings go (the scenario's or stack's saved defaults). */
+  defaultsTarget?: Record<string, string>;
   requests?: Array<{ ask: string; why?: string; expectedCounts?: Record<string, number> }>;
   by?: string;
 }

@@ -7,7 +7,7 @@
  * and a link to its review page. Expanding a row lists the footage (with each clip's gold state and
  * labelling link), lets you add footage recorded outside the app, and shows the baseline command.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ExternalLink, Plus, Upload } from "lucide-react";
 import { useSpatialTracker } from "./provider";
 import {
@@ -121,11 +121,32 @@ function AddFootage({ study, serviceUrl, onDone }: { study: StudySummary; servic
   );
 }
 
-function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: string; surfaces: string[]; serviceUrl: string; onDone: () => void }) {
+/** What a new study starts with when it's created from a particular place (e.g. the Gym's current scenario). */
+export interface NewStudyDefaults {
+  surface?: string;
+  kinds?: string[];
+  defaultsTarget?: Record<string, string>;
+  /** Shown above the form: what the new study will be tied to. */
+  note?: string;
+}
+
+function NewStudyForm({
+  projectId,
+  surfaces,
+  serviceUrl,
+  onDone,
+  defaults,
+}: {
+  projectId: string;
+  surfaces: string[];
+  serviceUrl: string;
+  onDone: (id: string) => void;
+  defaults?: NewStudyDefaults;
+}) {
   const [title, setTitle] = useState("");
   const [question, setQuestion] = useState("");
-  const [surface, setSurface] = useState(surfaces[0] ?? "app");
-  const [kinds, setKinds] = useState("select, dismiss");
+  const [surface, setSurface] = useState(defaults?.surface ?? surfaces[0] ?? "app");
+  const [kinds, setKinds] = useState((defaults?.kinds?.length ? defaults.kinds : ["select", "dismiss"]).join(", "));
   const [mode, setMode] = useState<"event_windows" | "frame_exact">("event_windows");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,16 +162,18 @@ function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: 
       title: title.trim(),
       question: question.trim(),
       labels: { mode, kinds: kinds.split(",").map((k) => k.trim().toLowerCase().replace(/\s+/g, "_")).filter(Boolean) },
+      ...(defaults?.defaultsTarget ? { defaultsTarget: defaults.defaultsTarget } : {}),
       by: "Studio",
     });
     setBusy(false);
-    if (res.ok) onDone();
+    if (res.ok) onDone(id);
     else setError(res.error || "Couldn't create the study");
   };
 
   return (
     <div className="space-y-2.5 rounded-[20px] border border-white/[0.08] bg-white/[0.025] p-4">
       <div className="text-[13px] font-medium text-white">New study</div>
+      {defaults?.note && <div className="text-[11.5px] text-white/50">{defaults.note}</div>}
       <div className="grid gap-2 sm:grid-cols-2">
         <input aria-label="Study title" placeholder="Title, e.g. Two hands, one cursor" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
         <input aria-label="Screen" placeholder="Screen, e.g. motor" value={surface} onChange={(e) => setSurface(e.target.value)} className={inputCls} />
@@ -181,10 +204,20 @@ export function StudiesSection({
   projectId,
   title = "QA Studies",
   blurb = "One question per study, answered with real footage. A recording counts once a person locks its gold labels.",
+  newStudyDefaults,
+  onCreated,
+  filter,
+  rowExtra,
 }: {
   projectId: string;
   title?: string;
   blurb?: string;
+  newStudyDefaults?: NewStudyDefaults;
+  onCreated?: (studyId: string) => void;
+  /** Show only some studies (e.g. the Gym zone: the ones for the scenario on stage). */
+  filter?: (s: StudySummary) => boolean;
+  /** Extra controls at the end of a row (e.g. "Record here"). */
+  rowExtra?: (s: StudySummary) => ReactNode;
 }) {
   const tracker = useSpatialTracker();
   const [studies, setStudies] = useState<StudySummary[] | null | "unsupported">(null);
@@ -203,7 +236,7 @@ export function StudiesSection({
     };
   }, [projectId, tracker.serviceConnected, tracker.serviceUrl, tracker.qaRevision, reload]);
 
-  const list = Array.isArray(studies) ? studies : [];
+  const list = (Array.isArray(studies) ? studies : []).filter((s) => !filter || filter(s));
   const surfaces = [...new Set(list.map((s) => s.surface))];
 
   return (
@@ -235,9 +268,11 @@ export function StudiesSection({
               projectId={projectId}
               surfaces={surfaces}
               serviceUrl={tracker.serviceUrl}
-              onDone={() => {
+              defaults={newStudyDefaults}
+              onDone={(id) => {
                 setCreating(false);
                 setReload((n) => n + 1);
+                onCreated?.(id);
               }}
             />
           )}
@@ -272,6 +307,7 @@ export function StudiesSection({
                       </div>
                     </button>
                     <div className="flex items-center gap-2">
+                      {rowExtra?.(s)}
                       <a
                         href={studyPageUrl(tracker.serviceUrl, s)}
                         target="_blank"

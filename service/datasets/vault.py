@@ -658,6 +658,18 @@ class DatasetVault:
                         },
                         by=str(sm.get("recordedBy") or "recorder"),
                     )
+                else:
+                    # A study started from a goal (no recording yet) learns where its defaults live from
+                    # its first Gym recording; an existing target is never replaced.
+                    from .scenario_defaults import valid_target
+                    from .studies import _write_study_doc
+
+                    existing = load_study(study_d) or {}
+                    target = valid_target(sm.get("defaultsTarget"))
+                    if target and not existing.get("defaultsTarget"):
+                        existing["defaultsTarget"] = target
+                        _write_study_doc(study_d, existing)
+                        append_log(study_d, "definition_updated", fields="defaultsTarget", by=str(sm.get("recordedBy") or "recorder"))
                 wanted = str(sm.get("studyRequest") or "").strip()
                 request_counts = None
                 for r in (load_study(study_d) or {}).get("requests") or []:
