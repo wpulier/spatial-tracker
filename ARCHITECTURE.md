@@ -101,6 +101,7 @@ flowchart LR
 - **React / Next.js / Vite**: Import only `@spatial-tracker/sdk/provider` (`SpatialTrackerProvider`, `useSpatialTracker`, `useSpatialTrackerActions`) and `@spatial-tracker/sdk/overlay`. Pass a `SpatialProjectManifest` so per-project model overrides and gesture bindings isolate cleanly on the Hub (`GET/PATCH /api/projects/<id>`).
 - **Non-React (Vue, Svelte, Electron, Node, Three.js)**: Instantiate headless `TrackerStore` directly from `@spatial-tracker/sdk/provider` (`store.mount()`, `store.subscribe()`, `store.getState()`, `store.actions`, `store.channel`).
 - **Native / Python / Robotics**: Connect directly to `http://127.0.0.1:8770` + `ws://127.0.0.1:8771/?channel=frames|control|all` (or VMC OSC `:39539`).
+- **QA from day one**: every consumer app gets QA studies (real footage, gold labels, graded runs, experiments): record with `@spatial-tracker/sdk/capture`, declare questions in `qa/<surface>.studies.json` and checks in `qa/<surface>.goal.json`. Checklist and templates: [docs/QA_STUDIES.md › Adding QA to a new project](./docs/QA_STUDIES.md#9-adding-qa-to-a-new-project).
 
 ---
 

@@ -356,3 +356,37 @@ class TestQaStudies(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStudyDefinitions(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "datasets"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_definition_updates_keep_footage_and_mark_old_scorer_results_stale(self) -> None:
+        from datasets.studies import load_study, read_log, update_study_definition
+
+        create_study(self.root, {"projectId": "telescope", "surface": "motor", "id": "two-hands", "question": "Which hand aims?", "labels": {"kinds": ["aim_left", "aim_right"]}, "requests": [{"ask": "30 s"}]})
+        d = study_dir(self.root, "telescope", "motor", "two-hands")
+        spec = {"id": "two-hands", "question": "With two hands up, which hand aims?", "scorer": "aim-hand", "labels": {"kinds": ["aim_left", "aim_right", "aim_none"]}, "notes": ["Scored by aim-hand."]}
+        res = update_study_definition(d, spec, by="test")
+        self.assertEqual(set(res["changed"]), {"question", "scorer", "labels"})
+        self.assertEqual(res["notesAdded"], 1)
+        doc = load_study(d)
+        self.assertEqual(doc["scorer"], "aim-hand")
+        self.assertEqual(len(doc["requests"]), 1, "requests are untouched")
+        again = update_study_definition(d, spec, by="test")
+        self.assertEqual(again, {"changed": [], "notesAdded": 0}, "running it twice changes nothing")
+        self.assertEqual([e["event"] for e in read_log(d / "log.jsonl")].count("definition_updated"), 1)
+
+        # A run scored by the old scorer reads as superseded once the study's scorer changes.
+        from datasets.runs import list_runs
+
+        run_d = d / "footage" / "clip-a" / "runs" / "replay-defaults"
+        run_d.mkdir(parents=True)
+        (run_d / "run.json").write_text(json.dumps({"id": "replay-defaults", "kind": "replay", "trace": "trace.jsonl"}))
+        (run_d / "score.json").write_text(json.dumps({"scorer": "gesture-events", "grade": "B", "composite": 81}))
+        self.assertTrue(list_runs(d / "footage" / "clip-a", "verified")[0]["score"]["superseded"])

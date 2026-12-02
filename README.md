@@ -18,6 +18,7 @@ See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the full system topology, proce
     - `@spatial-tracker/sdk/overlay` — `<TrackerServiceBadge />`, `<ProjectGestureBar />`, `<SpatialOverlayCanvas />`, `<HandOrthoTriViewCanvas />`, `<ActiveGesturePill />`.
     - `@spatial-tracker/sdk/phone` — `<SpatialTrackerPhoneSender />` (WebRTC mobile camera sender).
     - `@spatial-tracker/sdk/avatar` — `<AvatarMirror3DStage />` (optional Three.js / VRM stage).
+    - `@spatial-tracker/sdk/capture` — `useSessionRecorder`, `fetchStudies`, `addFootageToStudy`: record QA footage into a study from inside the app ([docs/QA_STUDIES.md](./docs/QA_STUDIES.md)).
   - **Graceful Online / Offline Awareness**: Automatically uses local ANE/CoreML/MLX/Blackmagic when `:8770` is live, and falls back seamlessly to on-device browser MediaPipe/WebGPU when offline.
 
 ---

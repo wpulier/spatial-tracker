@@ -51,3 +51,85 @@ test("gesture-events grades a run and gives the workstation matched, missed and 
   assert.deepEqual(ws.ticks.map((t) => t.kind), ["select", "select"]);
   assert.equal(ws.lanes[0].id, "actual");
 });
+
+test("hold-stability: coverage, dropouts, jitter and phantom hands from the trace's palm positions", () => {
+  const scorer = getScorer("hold-stability");
+  const eventsJson = { windows: [{ kind: "hold_still", startSec: 0, endSec: 2 }, { kind: "no_hand", startSec: 2.1, endSec: 3 }] };
+  const rows = [];
+  for (let f = 0; f < 90; f++) {
+    const t = f / 30;
+    const dropped = f >= 30 && f < 33;
+    const phantom = f === 75 || f === 80;
+    const inHold = t <= 2;
+    const hands = (inHold && !dropped) || phantom ? [{ handedness: "Left", cx: 0.5 + (f % 2) * 0.001, cy: 0.5 }] : [];
+    rows.push({ videoTimeSec: t, handsCount: hands.length, hands });
+  }
+  const res = scorer.score({ traceRows: rows, eventsJson });
+  assert.equal(res.metrics.holdFrames, 61);
+  assert.equal(res.metrics.holdDropoutFrames, 3);
+  assert.equal(res.metrics.phantomHandFrames, 2);
+  assert.ok(Math.abs(res.metrics.holdJitterMilli - 1) < 0.01, "1 milli-unit of frame-to-frame palm movement");
+  assert.equal(res.grade, gradeOf(res.composite));
+  const ws = scorer.toWorkstation(res, rows, { eventsJson });
+  assert.deepEqual(ws.rows.map((r) => r.verdict), ["PARTIAL", "PARTIAL"]);
+  assert.ok(ws.lanes[0].segments.some((s) => s.kind === "hold_still"), "tracked frames in a hold read as the gold kind");
+  assert.equal(scorer.pool([res, res]).holdDropoutFrames, 6);
+});
+
+test("aim-hand: flips inside a window, deliberate handover latency, and the handedness convention", () => {
+  const scorer = getScorer("aim-hand");
+  const eventsJson = { windows: [{ kind: "aim_left", startSec: 0, endSec: 2 }, { kind: "aim_right", startSec: 2, endSec: 4 }] };
+  const rows = [];
+  for (let f = 0; f < 120; f++) {
+    const t = f / 30;
+    // the cursor follows the hand at x=0.3, flips to the other hand for 1.0–1.2 s, then hands over at 2.2 s
+    const onRight = (t >= 1.0 && t < 1.2) || t >= 2.2;
+    rows.push({
+      videoTimeSec: t,
+      pointerNorm: { x: onRight ? 0.7 : 0.3, y: 0.5 },
+      hands: [
+        { handedness: "Left", cx: 0.3, cy: 0.5 },
+        { handedness: "Right", cx: 0.7, cy: 0.5 },
+      ],
+    });
+  }
+  const res = scorer.score({ traceRows: rows, eventsJson, mirror: 1 });
+  assert.equal(res.metrics.unintendedHandovers, 2, "away and back inside aim_left");
+  assert.equal(res.metrics.expectedHandovers, 1);
+  assert.equal(res.metrics.handoverMisses, 0);
+  assert.equal(res.metrics.medianHandoverMs, 200);
+  assert.equal(res.metrics.labelledHandPct, 100);
+  assert.equal(scorer.score({ traceRows: rows, eventsJson, mirror: 0 }).metrics.labelledHandPct, 0, "unmirrored footage swaps handedness");
+  const ws = scorer.toWorkstation(res, rows, { eventsJson });
+  assert.deepEqual(ws.rows.map((r) => r.verdict), ["FLICKER", "MATCH"]);
+  assert.ok(ws.lanes[0].segments.some((s) => s.kind === "flipped"));
+});
+
+test("the goal gate judges a non-gesture study's metrics through its scorer's pool()", async () => {
+  const { compareCandidateAgainstBaseline } = await import("./goal-evaluator.mjs");
+  const scorer = getScorer("hold-stability");
+  const goal = {
+    hardChecks: [
+      { id: "hold_tracked", label: "held hand tracked", metric: "holdCoveragePct", op: ">=", target: 98, requiresCoverage: "hold", minRegressionMargin: 0 },
+      { id: "no_phantom_hands", label: "no phantom hands", metric: "phantomHandFrames", op: "<=", target: 0, requiresCoverage: "no_hand", minRegressionMargin: 0 },
+    ],
+    hypothesisMetrics: { holdDropoutFrames: { direction: "lower", minGain: 1, requiresCoverage: ["hold"] } },
+  };
+  const eventsJson = { windows: [{ kind: "hold_still", startSec: 0, endSec: 3 }, { kind: "no_hand", startSec: 3.1, endSec: 4 }] };
+  const run = (dropFrom, dropTo) => {
+    const rows = [];
+    for (let f = 0; f < 120; f++) {
+      const t = f / 30;
+      const hand = t <= 3 && !(f >= dropFrom && f < dropTo);
+      rows.push({ videoTimeSec: t, handsCount: hand ? 1 : 0, hands: hand ? [{ cx: 0.5, cy: 0.5 }] : [] });
+    }
+    return scorer.score({ traceRows: rows, eventsJson });
+  };
+  const baselinePooled = scorer.pool([run(10, 20)]); // 10 dropped frames during the hold
+  const candidatePooled = scorer.pool([run(0, 0)]);
+  const v = compareCandidateAgainstBaseline({ goal, baselinePooled, candidatePooled, hypothesisMetric: "holdDropoutFrames", reproducibility: "CLEAN_COMMIT" });
+  assert.equal(v.hypothesisCheck?.improvement, 10, JSON.stringify(v));
+  assert.ok(v.eligible, `${v.verdict}: ${v.reason}`);
+  const worse = compareCandidateAgainstBaseline({ goal, baselinePooled: candidatePooled, candidatePooled: baselinePooled, hypothesisMetric: "holdDropoutFrames", reproducibility: "CLEAN_COMMIT" });
+  assert.ok(!worse.eligible, "a config that drops frames is not eligible");
+});

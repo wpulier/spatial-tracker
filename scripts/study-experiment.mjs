@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareCandidateAgainstBaseline } from "./lib/goal-evaluator.mjs";
-import { SCORER_VERSION, gradeOf, poolScenarioMetrics } from "./lib/in-out-matcher.mjs";
+import { SCORER_VERSION, gradeOf } from "./lib/in-out-matcher.mjs";
 import {
   actionRates,
   clipsForConfig,
@@ -32,6 +32,7 @@ import {
   gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
+import { getScorer } from "./lib/scorers/index.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
 import { computeClipStatus, getGitRepoState, listVaultDatasets, studyDirFor } from "./lib/vault-resolver.mjs";
 
@@ -199,7 +200,10 @@ async function runExperiment(o) {
 
   const durations = Object.fromEntries(clips.map((c) => [c.id, c.durationSec]));
   const base = configs[0];
-  const basePooled = poolScenarioMetrics(clips.map((c) => scores[base.id][c.id]?.eval).filter(Boolean));
+  // Pool with the study's own scorer (gesture events, hold stability, aim hand...) so the gate judges its metrics.
+  const scorer = getScorer(study.scorer);
+  const poolFor = (configId) => scorer.pool(clips.map((c) => scores[configId][c.id]).filter(Boolean));
+  const basePooled = poolFor(base.id);
   const rows = [];
   for (const config of configs) {
     const pick = clipsForConfig(config, clips);
@@ -229,7 +233,7 @@ async function runExperiment(o) {
         .join(" · ");
       row.gestureRates = verdicts;
     } else if (goal && spec.hypothesis) {
-      const candPooled = poolScenarioMetrics(clips.map((c) => scores[config.id][c.id]?.eval).filter(Boolean));
+      const candPooled = poolFor(config.id);
       const v = compareCandidateAgainstBaseline({
         goal: goal.goal,
         baselinePooled: basePooled,

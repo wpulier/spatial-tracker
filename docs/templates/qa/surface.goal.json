@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.1",
+  "projectId": "my-app",
+  "scorerVersion": "2.0.0",
+  "description": "What good looks like on this screen. Targets are starting points; recalibrate after the first gold footage.",
+  "baselineRecipe": "../src/tracker-defaults.json",
+  "replay": {
+    "profile": "default",
+    "fullStack": false,
+    "tasks": ["hands"]
+  },
+  "simLive": {
+    "about": "Optional: how to drive one study clip through the app as if live. {clipId} {recipePath} {runId} {study} are filled in; runs from the repo root.",
+    "command": ["node", "scripts/sim-clip.mjs", "--dataset", "{clipId}", "--recipe", "{recipePath}", "--study-run", "{clipId}", "--run-id", "{runId}"]
+  },
+  "trainDatasets": [],
+  "holdoutDatasets": [],
+  "hardChecks": [
+    { "id": "zero_phantom_selects", "label": "Nothing gets selected that the user didn't mean", "metric": "phantomSelects", "op": "<=", "target": 0, "requiresCoverage": "negative_select", "minRegressionMargin": 0 },
+    { "id": "deliberate_selects_land", "label": "At most 1 of 10+ deliberate selects missed", "metric": "selectMisses", "op": "<=", "target": 1, "minCountField": "selectExpected", "minPooledCount": 10, "requiresCoverage": "positive_select", "minRegressionMargin": 0, "minImprovementMargin": 1 }
+  ],
+  "hypothesisMetrics": {
+    "selectMisses": { "direction": "lower", "minGain": 1, "requiresCoverage": ["positive_select"] },
+    "phantomSelects": { "direction": "lower", "minGain": 1, "requiresCoverage": ["negative_select"] }
+  },
+  "tunables": {
+    "calibrationOverrides.pinchThreshold": { "values": [0.045, 0.055, 0.065], "requiresCoverage": ["positive_select", "negative_select"] },
+    "modelOverrides.hands": { "values": ["backend:mediapipe-hands", "backend:apple-vision-hands"], "requiresCoverage": ["positive_select"] },
+    "actionBindings.select.primitiveId": { "values": ["depth-poke", "pinch-down"], "requiresCoverage": ["positive_select", "negative_select"] }
+  },
+  "sweep": { "mode": "one-at-a-time", "maxCandidates": 40 }
+}

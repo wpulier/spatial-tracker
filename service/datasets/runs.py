@@ -151,6 +151,8 @@ def score_run(clip_dir: Path, run_id: str, stage: str, *, timeout: float = 120.0
     mode, labels_file = labels_of(clip_dir)
     args = ["node", str(SCORE_SCRIPT), "--scorer", study_scorer(clip_dir), "--trace", str(trace), "--source", f"run:{doc['id']}"]
     args += ["--events" if mode == "event_windows" else "--timeline", str(labels_file)]
+    ed = (read_json(clip_dir / "manifest.json") or {}).get("evalDefaults") or {}
+    args += ["--mirror", "0" if ed.get("mirror") == 0 else "1"]
     if isinstance(doc.get("config"), dict) and doc["config"].get("models"):
         args += ["--models-json", json.dumps(doc["config"]["models"])]
     try:
@@ -181,6 +183,7 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
     if not rd.is_dir():
         return []
     current_sha = None
+    current_scorer = study_scorer(clip_dir)
     if include_score:
         _, labels_file = labels_of(clip_dir)
         if labels_file is not None:
@@ -214,7 +217,9 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
                     "labelsSha256": score.get("labelsSha256"),
                     "clipStatusAtScore": score.get("clipStatusAtScore"),
                     "scoredAt": score.get("scoredAt"),
-                    "superseded": bool(current_sha) and score.get("labelsSha256") != current_sha,
+                    # Stale if the labels changed since, or the study now uses a different scorer.
+                    "superseded": (bool(current_sha) and score.get("labelsSha256") != current_sha)
+                    or (bool(score.get("scorer")) and score.get("scorer") != current_scorer),
                 }
             else:
                 item["score"] = None

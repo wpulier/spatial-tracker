@@ -50,7 +50,15 @@ const PROJECT: SpatialProjectManifest = {
 // Wrap your app root:
 // <SpatialTrackerProvider project={PROJECT}>
 //   <TrackerServiceBadge theme="light" minimal />
-// </SpatialTrackerProvider>`;
+// </SpatialTrackerProvider>
+
+// QA from day one (spatial-tracker docs/QA_STUDIES.md › Adding QA to a new project):
+// 1. A Record control: useSessionRecorder from "@spatial-tracker/sdk/capture" with
+//    { projectId: "my-project", surface: "main", study: "<study id>" } in its metadata
+//    (template: docs/templates/qa/RecordToStudy.example.tsx)
+// 2. qa/main.studies.json (your questions) + "qa:studies": "node ../spatial-tracker/scripts/qa-studies.mjs --file qa/main.studies.json"
+// 3. qa/main.goal.json (checks, tunables, replay settings) pointing at your defaults file
+// Studies then appear here, under this project.`;
 
 function AppleSwitch({
   checked,

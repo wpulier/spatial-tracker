@@ -122,14 +122,9 @@ def load_study(d: Path) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
-def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:
-    """Create a study folder. Refuses to overwrite one that exists."""
-    project = slug(spec.get("projectId"), "projectId")
-    surface = slug(spec.get("surface"), "surface")
+def _normalize_definition(spec: dict[str, Any]) -> dict[str, Any]:
+    """The definition fields of a study spec, validated (shared by create and update)."""
     sid = slug(spec.get("id"), "study id")
-    d = study_dir(vault_root, project, surface, sid)
-    if (d / "study.json").is_file():
-        raise FileExistsError(f"Study {project}/{surface}/{sid} already exists")
     question = str(spec.get("question") or "").strip()
     if not question:
         raise ValueError("A study needs a question (what are we trying to find out?)")
@@ -154,11 +149,7 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
     scorer = str(spec.get("scorer") or "gesture-events")
     if not SLUG_RE.match(scorer):
         raise ValueError(f"scorer must be a scorer id like 'gesture-events' (got {scorer!r})")
-    doc = {
-        "schemaVersion": 1,
-        "projectId": project,
-        "surface": surface,
-        "id": sid,
+    return {
         "title": str(spec.get("title") or sid.replace("-", " ").capitalize()).strip(),
         "question": question,
         "success": str(spec.get("success") or "").strip() or None,
@@ -170,10 +161,29 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
             "kinds": [str(k).strip().lower() for k in (labels.get("kinds") or ["select", "dismiss"]) if str(k).strip()],
             "howTo": str(labels.get("howTo") or "").strip() or None,
         },
+    }
+
+
+def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Create a study folder. Refuses to overwrite one that exists."""
+    project = slug(spec.get("projectId"), "projectId")
+    surface = slug(spec.get("surface"), "surface")
+    sid = slug(spec.get("id"), "study id")
+    d = study_dir(vault_root, project, surface, sid)
+    if (d / "study.json").is_file():
+        raise FileExistsError(f"Study {project}/{surface}/{sid} already exists")
+    doc = {**_normalize_definition(spec), "projectId": project, "surface": surface, "id": sid}
+    doc = {
+        "schemaVersion": 1,
+        "projectId": project,
+        "surface": surface,
+        "id": sid,
+        **{k: doc[k] for k in DEFINITION_FIELDS},
         "requests": [],
         "createdAt": utc_now(),
         "createdBy": by or None,
     }
+    question = doc["question"]
     d.mkdir(parents=True, exist_ok=True)
     (d / "footage").mkdir(exist_ok=True)
     _write_study_doc(d, doc)
@@ -181,6 +191,38 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
     for r in spec.get("requests") or []:
         add_request(d, r if isinstance(r, dict) else {"ask": r}, by=by)
     return load_study(d) or doc
+
+
+DEFINITION_FIELDS = ("title", "question", "success", "scorer", "replay", "labels", "approaches")
+
+
+def update_study_definition(d: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Bring an existing study's definition in line with the app's studies file.
+
+    Updates only what the study *is* (title, question, success, scorer, replay, labels, approaches).
+    Its footage, requests, log and creation stay as they are. Notes not already in the log are
+    appended once. A scorer change leaves old scores in place; they read as superseded until rescored.
+    """
+    doc = load_study(d)
+    if doc is None:
+        raise FileNotFoundError(f"No study at {d}")
+    # Normalize through the same rules as create_study, without writing anything.
+    probe = {**spec, "projectId": doc["projectId"], "surface": doc["surface"], "id": doc["id"], "question": spec.get("question") or doc["question"]}
+    normalized = _normalize_definition(probe)
+    changed = [k for k in DEFINITION_FIELDS if k in normalized and normalized[k] != doc.get(k)]
+    for k in changed:
+        doc[k] = normalized[k]
+    if changed:
+        _write_study_doc(d, doc)
+        append_log(d, "definition_updated", fields=", ".join(changed), by=by or None)
+    existing_notes = {e.get("text") for e in read_log(d / "log.jsonl") if e.get("event") == "note"}
+    added = []
+    for text in spec.get("notes") or []:
+        text = str(text).strip()
+        if text and text not in existing_notes:
+            append_log(d, "note", text=text, by=by or None)
+            added.append(text)
+    return {"changed": changed, "notesAdded": len(added)}
 
 
 def add_request(d: Path, req: dict[str, Any], *, by: str = "") -> dict[str, Any]:
