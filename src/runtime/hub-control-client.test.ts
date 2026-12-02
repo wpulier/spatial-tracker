@@ -62,6 +62,9 @@ describe("HubControlClient (unified :8771 WS + /api/events SSE adapter)", () => 
     expect(parseHubControlEvent({ type: "hub.blackmagic", bootId: "b1" })?.type).toBe("hub.blackmagic");
     expect(parseHubControlEvent({ type: "defaults_updated", updatedAtMs: 123 })?.type).toBe("defaults_updated");
     expect(parseHubControlEvent({ type: "projects_updated", projectId: "telescope" })?.type).toBe("projects_updated");
+    // QA studies / vault clips changed: views watching tracker.qaRevision refetch.
+    expect(parseHubControlEvent({ type: "studies_updated", study: "telescope/motor/a" })?.type).toBe("studies_updated");
+    expect(parseHubControlEvent({ type: "datasets_updated", datasetId: "x" })?.type).toBe("datasets_updated");
     expect(parseHubControlEvent({ type: "models_updated", key: "da2-coreml" })?.type).toBe("models_updated");
     expect(parseHubControlEvent({ type: "router_updated" })?.type).toBe("router_updated");
     expect(parseHubControlEvent({ type: "pong" })).toBeNull();

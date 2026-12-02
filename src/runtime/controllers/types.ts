@@ -185,6 +185,8 @@ export interface TrackerStoreState {
   phoneQr: TrackerPhoneQrSnapshot;
   serviceHealth: TrackerServiceHealth | null;
   serviceConnected: boolean;
+  /** Changes whenever the hub reports QA studies or vault clips changed (docs/QA_STUDIES.md). */
+  qaRevision: number;
   serviceState: ServiceConnectionState;
   sseConnected: boolean;
   controlTransport: HubControlTransportKind;

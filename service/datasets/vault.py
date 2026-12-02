@@ -741,6 +741,11 @@ class DatasetVault:
                 manifest["capture"] = capture
             if study_ref:
                 manifest["study"] = study_ref
+            # What the person performed (e.g. {"select": "pinch-down"}): gesture A/B tests score each
+            # variant only on footage where that gesture was actually performed.
+            performed = meta_doc.get("performed")
+            if isinstance(performed, dict) and performed:
+                manifest["performed"] = {str(k): str(v) for k, v in performed.items()}
             if request_text:
                 manifest["studyRequest"] = request_text
                 if study_ref and request_counts:

@@ -30,3 +30,34 @@ describe("studies-api", () => {
     expect(clipPageUrl("http://hub", "a b")).toBe("http://hub/api/datasets/a%20b/page");
   });
 });
+
+describe("studies-api: projects and footage", () => {
+  it("lists every study of a project, and says when the hub predates studies (null)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, studies: [{ id: "a" }, { id: "b" }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const { fetchProjectStudies } = await import("./studies-api");
+    expect((await fetchProjectStudies("http://hub/", "telescope"))?.map((s) => s.id)).toEqual(["a", "b"]);
+    expect(fetchMock).toHaveBeenCalledWith("http://hub/api/studies?projectId=telescope", { cache: "no-store" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 404 })));
+    expect(await fetchProjectStudies("http://hub", "telescope")).toBeNull();
+  });
+
+  it("uploads out-of-app footage into a study with its mirror and what was performed", async () => {
+    let sent: FormData | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sent = init?.body as FormData;
+        return new Response(JSON.stringify({ ok: true, summary: { id: "two-hands-20261202-120000" } }), { status: 201 });
+      }),
+    );
+    const { addFootageToStudy } = await import("./studies-api");
+    const file = new File(["vid"], "phone take.MOV", { type: "video/quicktime" });
+    const res = await addFootageToStudy("http://hub", { projectId: "telescope", surface: "motor", study: "two-hands", file, mirrorX: false, performed: { aim: "right-hand" } });
+    expect(res).toEqual({ ok: true, datasetId: "two-hands-20261202-120000" });
+    const form = sent as unknown as FormData;
+    expect((form.get("raw") as File).name).toBe("raw.mov");
+    const meta = JSON.parse(await (form.get("meta") as Blob).text());
+    expect(meta).toMatchObject({ origin: "external-import", projectId: "telescope", surface: "motor", study: "two-hands", mirrorX: false, performed: { aim: "right-hand" }, title: "phone take" });
+  });
+});

@@ -27,6 +27,7 @@ import type { CategoryId, ExperienceActionId, GesturePrimitiveId } from "../prot
 import { useLiveGestureState } from "./ActiveGesturePill";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
+import { StudiesSection } from "./StudiesSection";
 
 export interface PoweringViewProps {
   /** Optional initial project ID to focus (e.g., from `?tab=powering&project=<id>`) */
@@ -492,6 +493,9 @@ export function PoweringView({ initialProjectId, onOpenDefaults }: PoweringViewP
                   </div>
                 </div>
               )}
+
+              {/* Grouped Card 3: QA studies (docs/QA_STUDIES.md) */}
+              <StudiesSection projectId={selectedProject.id} />
             </section>
           )}
         </div>

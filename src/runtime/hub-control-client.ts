@@ -58,6 +58,11 @@ export type HubControlEvent =
   | {
       type: "router_updated";
       updatedAtMs?: number;
+    }
+  | {
+      /** QA studies or vault clips changed (docs/QA_STUDIES.md): footage, labels, runs, experiments. */
+      type: "studies_updated" | "datasets_updated";
+      updatedAtMs?: number;
     };
 
 export interface HubControlSocketLike {
@@ -136,6 +141,12 @@ export function parseHubControlEvent(raw: unknown): HubControlEvent | null {
     case "router_updated":
       return {
         type: "router_updated",
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
+    case "studies_updated":
+    case "datasets_updated":
+      return {
+        type: rec.type === "studies_updated" ? "studies_updated" : "datasets_updated",
         updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
       };
     default:
