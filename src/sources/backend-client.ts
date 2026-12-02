@@ -151,6 +151,24 @@ export interface TrackerServiceHealth {
     framesSent?: number;
   };
   vmc?: VmcBridgeStatus;
+  workers?: {
+    mode?: "subprocess" | "inproc" | string;
+    pools?: Record<
+      string,
+      {
+        alive?: boolean;
+        pid?: number | null;
+        starts?: number;
+        crashes?: number;
+        inflight?: number;
+        requests?: number;
+        idleTtlSec?: number;
+        lastUsedAgeSec?: number | null;
+        lastError?: string | null;
+        lastCrashAtMs?: number | null;
+      }
+    >;
+  };
   phone?: TrackerBlackmagicPhoneState;
   nativeCamera?: {
     available?: boolean;

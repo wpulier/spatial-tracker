@@ -27,7 +27,8 @@ from typing import Any
 from router.builtin_plugins import register_builtin_plugins
 from router.hand_geometry import enrich_hands_list
 from router.manifest_loader import MANIFEST_MODALITIES
-from router.plugin_registry import BackendPluginRegistry, InferContext
+from router.ml_supervisor import MlWorkerError, MlWorkerSupervisor
+from router.plugin_registry import BackendPluginRegistry, InferContext, ModelRunnerPlugin
 from router.preprocess import DarkRoomPreprocessor
 from router.scene_graph import MultiSubjectSceneGraph
 from router.sota_runners import SotaRunnerPool
@@ -309,9 +310,15 @@ class PerceptionRouter:
         profiles_path: Path | None = None,
         defaults_path: Path | None = None,
         projects_path: Path | None = None,
+        worker_mode: str | None = None,
         *,
         hydrate_from_manifest: bool = True,
     ) -> None:
+        raw_worker_mode = (worker_mode or os.environ.get("SPATIAL_TRACKER_WORKER_MODE") or "subprocess").strip().lower()
+        self.worker_mode = "inproc" if raw_worker_mode == "inproc" else "subprocess"
+        self._ml_supervisor: MlWorkerSupervisor | None = (
+            MlWorkerSupervisor() if self.worker_mode == "subprocess" else None
+        )
         self._frame_provider = frame_provider
         self._hydrate_from_manifest = bool(hydrate_from_manifest)
         data_dir = resolve_tracker_data_dir()
@@ -978,7 +985,52 @@ class PerceptionRouter:
             caps.append("rvm-hair-matting")
         if (MODELS_DIR / "silero_vad.onnx").is_file():
             caps.append("silero-vad-onnx")
+        if self._ml_supervisor is not None:
+            caps.append("ml-subprocess-supervisor")
         return caps
+
+    def worker_status(self) -> dict[str, Any]:
+        if self._ml_supervisor is not None:
+            return self._ml_supervisor.status()
+        return {"mode": "inproc", "pools": {}}
+
+    def recycle_workers(self, pool_name: str | None = None) -> dict[str, Any]:
+        if self._ml_supervisor is not None:
+            return self._ml_supervisor.recycle(pool_name)
+        self._sota.unload_all()
+        return {"ok": True, "recycled": [], "workers": self.worker_status()}
+
+    def _exec_plugin_in_worker(
+        self,
+        plugin: ModelRunnerPlugin,
+        ctx: InferContext,
+    ) -> tuple[float | None, dict[str, Any]]:
+        assert self._ml_supervisor is not None
+        pool_name = MlWorkerSupervisor.resolve_pool_name(plugin.worker_pool)
+        if not pool_name:
+            sub: dict[str, Any] = {"activeEngines": {}, "timingsMs": {}, "routingStatus": {}, "_auditMeta": {}}
+            dt = plugin.run(ctx, sub) if plugin.run is not None else None
+            return dt, sub
+        resp = self._ml_supervisor.infer_plugin(
+            pool_name=pool_name,
+            engine_id=plugin.id,
+            jpeg_bytes=ctx.infer_jpeg,
+            mirror_x=ctx.mirror_x,
+            edge_threshold=ctx.edge_threshold,
+            dark_room_boost=ctx.dark_room_boost,
+            open_vocab_prompts=ctx.open_vocab_prompts,
+            vlm_prompt=ctx.vlm_prompt,
+            routing_snap=ctx.routing_snap,
+            req_tasks=ctx.req_tasks,
+            model_params=ctx.model_params,
+            requested_signals=ctx.requested_signals,
+        )
+        if not resp.get("ok"):
+            raise MlWorkerError(str(resp.get("error") or f"Worker inference failed for {plugin.id}"))
+        raw_dt = resp.get("dtMs")
+        dt_ms = float(raw_dt) if isinstance(raw_dt, (int, float)) else None
+        sub = resp.get("sub")
+        return dt_ms, (sub if isinstance(sub, dict) else {})
 
     def engine_catalog(self) -> list[dict[str, Any]]:
         return self.registry.list_engines(self.routing, self._latency_stats)
@@ -1483,6 +1535,16 @@ class PerceptionRouter:
         eng = engine_id or str((self.routing.get("semantics") or {}).get("primaryEngineId") or "backend:mlx-smolvlm2")
         if not eng.startswith("backend:mlx-") and eng != "backend:moondream2":
             eng = "backend:mlx-smolvlm2"
+        if self._ml_supervisor is not None:
+            try:
+                return self._ml_supervisor.call_rpc(
+                    "heavy",
+                    "query_vlm",
+                    {"prompt": prompt or self.vlm_prompt, "engineId": eng},
+                    payload=img_bytes,
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc), "engineId": eng}
         return self._sota.vlm_audio.query_vlm(img_bytes, eng, prompt or self.vlm_prompt)
 
     def query_grounding(
@@ -1499,9 +1561,25 @@ class PerceptionRouter:
         eng = engine_id or str((self.routing.get("grounding") or {}).get("primaryEngineId") or "backend:mlx-molmo")
         eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
         t0 = time.perf_counter()
-        res = self._sota.grounding.run_grounding(
-            img_bytes, prompt, engine_id=eng, mirror_x=eff_mirror, click_point=click_point
-        )
+        if self._ml_supervisor is not None:
+            try:
+                res = self._ml_supervisor.call_rpc(
+                    "heavy",
+                    "query_grounding",
+                    {
+                        "prompt": prompt,
+                        "engineId": eng,
+                        "mirrorX": eff_mirror,
+                        "clickPoint": click_point,
+                    },
+                    payload=img_bytes,
+                )
+            except MlWorkerError as exc:
+                res = {"ok": False, "error": str(exc), "engineId": eng}
+        else:
+            res = self._sota.grounding.run_grounding(
+                img_bytes, prompt, engine_id=eng, mirror_x=eff_mirror, click_point=click_point
+            )
         dt_ms = (time.perf_counter() - t0) * 1000.0
         gr = res.get("grounding") or {}
         hits = len(gr.get("points") or []) + len(gr.get("boxes") or [])
@@ -1587,6 +1665,29 @@ class PerceptionRouter:
             if not plugin or not plugin.is_available():
                 return {"ok": False, "error": f"{eng} is not installed yet.", "engineId": eng}
 
+        if self._ml_supervisor is not None:
+            pool_name = "heavy" if eng in ("backend:apple-sharp-splat", "backend:vggt-3d") else "realtime"
+            t0 = time.perf_counter()
+            try:
+                res = self._ml_supervisor.call_rpc(
+                    pool_name,
+                    "capture_scene3d",
+                    {"engineId": eng, "mirrorX": eff_mirror},
+                    payload=img_bytes,
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc), "engineId": eng}
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            cloud = res.get("scene3d") if isinstance(res, dict) else None
+            if isinstance(cloud, dict):
+                self.registry.record_direct_run(
+                    "backend:depth-pointcloud-3d",
+                    dt_ms,
+                    len(cloud.get("points") or []),
+                    applied_params={"mode": cloud.get("mode"), "points": len(cloud.get("points") or [])},
+                )
+            return res
+
         bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
         if bgr is None:
             return {"ok": False, "error": "Failed to decode JPEG for 3D scene capture."}
@@ -1612,6 +1713,16 @@ class PerceptionRouter:
         if not img_bytes:
             return {"ok": False, "error": "No frame available yet for .PLY export."}
         eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+        if self._ml_supervisor is not None:
+            try:
+                return self._ml_supervisor.call_rpc(
+                    "realtime",
+                    "export_scene3d_ply",
+                    {"mirrorX": eff_mirror},
+                    payload=img_bytes,
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc)}
         bgr = self._sota.decode_bgr(img_bytes, eff_mirror)
         if bgr is None:
             return {"ok": False, "error": "Failed to decode JPEG for .PLY export."}
@@ -1628,6 +1739,27 @@ class PerceptionRouter:
         mirror_x: bool | None = None,
     ) -> dict[str, Any]:
         eng = engine_id or str((self.routing.get("objects") or {}).get("primaryEngineId") or "backend:yoloe-26")
+        if self._ml_supervisor is not None:
+            img_bytes = b"" if clear else (jpeg_bytes or self.get_latest_jpeg() or b"")
+            if not clear and not img_bytes:
+                return {"ok": False, "error": "No frame available yet for visual exemplar."}
+            eff_mirror = self.mirror_x if mirror_x is None else bool(mirror_x)
+            pool_name = "heavy" if eng == "backend:yoloe-26m" else "realtime"
+            try:
+                return self._ml_supervisor.call_rpc(
+                    pool_name,
+                    "set_object_exemplar",
+                    {
+                        "bbox": bbox,
+                        "label": label,
+                        "clear": clear,
+                        "engineId": eng,
+                        "mirrorX": eff_mirror,
+                    },
+                    payload=img_bytes,
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc), "engineId": eng}
         if clear:
             return self._sota.objects.set_visual_exemplar(None, None, label, clear=True, engine_id=eng)
         img_bytes = jpeg_bytes or self.get_latest_jpeg()
@@ -1643,6 +1775,28 @@ class PerceptionRouter:
             return {"ok": False, "error": "Missing pcmSamples float array"}
         sr = int(payload.get("sampleRate") or 16000)
         eng = str(payload.get("engineId") or (self.routing.get("acoustic") or {}).get("primaryEngineId") or "backend:yamnet-events")
+        if self._ml_supervisor is not None:
+            pool_name = "realtime" if eng == "backend:yamnet-events" else "heavy"
+            t0 = time.perf_counter()
+            try:
+                res = self._ml_supervisor.call_rpc(
+                    pool_name,
+                    "transcribe_audio",
+                    {"payload": payload},
+                )
+            except MlWorkerError as exc:
+                return {"ok": False, "error": str(exc), "engineId": eng}
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            if res.get("ok"):
+                ac = res.get("acoustic") or {}
+                det = len(ac.get("topClasses") or []) if eng == "backend:yamnet-events" else (1 if ac.get("transcript") else 0)
+                self.registry.record_direct_run(
+                    eng,
+                    dt_ms,
+                    det,
+                    applied_params={"sampleRate": sr, "pcmLen": len(pcm_raw)},
+                )
+            return res
         req_sigs = payload.get("requestedSignals")
         sig_set = {str(s) for s in req_sigs} if isinstance(req_sigs, list) else set()
         custom_raw = payload.get("customClasses")
@@ -2003,7 +2157,13 @@ class PerceptionRouter:
             model_params=eff_model_params,
             requested_signals=eff_requested_signals,
         )
-        self.registry.dispatch_infer(ctx, patch, self._run_apple_vision_batch, self._record_latency)
+        self.registry.dispatch_infer(
+            ctx,
+            patch,
+            self._run_apple_vision_batch,
+            self._record_latency,
+            worker_executor_fn=self._exec_plugin_in_worker if self._ml_supervisor is not None else None,
+        )
         if patch.get("hands"):
             bgr = ctx._bgr_image
             ar = (float(bgr.shape[1]) / max(1.0, float(bgr.shape[0]))) if bgr is not None else (16.0 / 9.0)
@@ -2060,6 +2220,8 @@ class PerceptionRouter:
                 if s.get("enabled")
             }
             self.registry.sweep_idle_runners(now_mono, active_ids)
+            if self._ml_supervisor is not None:
+                self._ml_supervisor.sweep_idle(now_mono)
 
         if broadcast and patch["activeEngines"]:
             self.ingest_external_frame(patch)
@@ -2165,4 +2327,6 @@ class PerceptionRouter:
         self._stop_event.set()
         self._native_cam.stop()
         self._apple_vision.stop()
+        if self._ml_supervisor is not None:
+            self._ml_supervisor.stop()
         self._sota.unload_all()
