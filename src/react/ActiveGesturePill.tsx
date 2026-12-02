@@ -60,13 +60,6 @@ function formatConnectionLabel(conn: SpatialGestureConnection): {
   progress: number | null;
 } {
   if (conn.topology === "span") {
-    if (conn.phase === "approaching") {
-      return {
-        label: "Connecting Zoom…",
-        accentHex: "#a78bfa",
-        progress: conn.metric ? Math.max(0, Math.min(1, conn.metric.normalized)) : 0.4,
-      };
-    }
     const band = conn.metric?.band;
     const accentHex =
       band === "wide"
@@ -166,7 +159,7 @@ function deriveRawPillState(
   const handsCount = frame.hands.length;
   const conn = c.connection ?? null;
 
-  if (conn) {
+  if (conn && !(conn.phase === "approaching" && (conn.topology === "point" || conn.topology === "span"))) {
     const info = formatConnectionLabel(conn);
     return {
       active: true,

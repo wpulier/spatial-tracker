@@ -242,13 +242,23 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
           }
         }
 
-        // 2. Smooth asymmetric percentile range EMA (prevents whole-frame color pumping!)
+        // 2. Body-anchored foreground-headroom percentile range + calm EMA
+        // Keeps sitting torso around ~60-66% so pushing a hand forward surges cleanly into 85-100%.
         const sorted = Array.from(disp).sort((a, b) => a - b);
-        const rawLo = sorted[Math.min(n - 1, Math.floor((nearPct / 100) * (n - 1)))] ?? 0;
-        const rawHi = sorted[Math.min(n - 1, Math.floor((farPct / 100) * (n - 1)))] ?? 1;
+        const loIdx = Math.min(n - 1, Math.floor((nearPct / 100) * (n - 1)));
+        const hiIdx = Math.min(n - 1, Math.floor((farPct / 100) * (n - 1)));
+        const bodyIdx = Math.min(hiIdx, Math.max(loIdx, Math.floor(0.88 * (n - 1))));
+        const peakIdx = Math.min(n - 1, Math.max(hiIdx, Math.floor(0.996 * (n - 1))));
+        const rawLo = sorted[loIdx] ?? 0;
+        const hiVal = sorted[hiIdx] ?? 1;
+        const defaultHeadroom = farPct >= 95;
+        const nearPeak = defaultHeadroom ? Math.max(hiVal, sorted[peakIdx] ?? hiVal) : hiVal;
+        const bodyVal = sorted[bodyIdx] ?? hiVal;
+        const headroomHi = defaultHeadroom ? rawLo + Math.max(1e-4, bodyVal - rawLo) * 1.55 : nearPeak;
+        const rawHi = Math.max(nearPeak, headroomHi);
         if (this.loEma !== null && this.hiEma !== null) {
-          const loA = 0.06;
-          const hiA = rawHi > this.hiEma ? 0.14 : 0.045;
+          const loA = 0.05;
+          const hiA = rawHi > this.hiEma ? 0.05 : 0.03;
           this.loEma = loA * rawLo + (1 - loA) * this.loEma;
           this.hiEma = hiA * rawHi + (1 - hiA) * this.hiEma;
         } else {

@@ -47,6 +47,14 @@ class InferContext:
     _bgr_decoded: bool = field(default=False, repr=False)
     _bgr_image: Any = field(default=None, repr=False)
     _image_dims: tuple[int, int] | None = field(default=None, repr=False)
+    # Stage-0 upstream operator isolation payloads (never leak bystander pixels into Hands/Face/Mocap!)
+    operator_isolated_jpeg: bytes | None = field(default=None, repr=False)
+    operator_isolated_bgr: Any = field(default=None, repr=False)
+    operator_hands_crop_jpeg: bytes | None = field(default=None, repr=False)
+    operator_hands_crop_bgr: Any = field(default=None, repr=False)
+    operator_hands_crop_rect: tuple[float, float, float, float] | None = field(default=None, repr=False)
+    operator_bbox_norm: dict[str, float] | None = field(default=None, repr=False)
+    stage0_ane_done: set[str] = field(default_factory=set, repr=False)
 
     def params_for(self, engine_id: str, category: str = "") -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -55,6 +63,14 @@ class InferContext:
         if engine_id and isinstance(self.model_params.get(engine_id), dict):
             out.update(self.model_params[engine_id])
         return out
+
+    def get_operator_bgr(self) -> Any:
+        return self.operator_isolated_bgr if self.operator_isolated_bgr is not None else self.get_bgr()
+
+    def get_operator_hands_bgr(self) -> Any:
+        if self.operator_hands_crop_bgr is not None:
+            return self.operator_hands_crop_bgr
+        return self.get_operator_bgr()
 
     def get_bgr(self) -> Any:
         """Decodes & mirrors `infer_jpeg` ONCE per request across all parallel stack runners."""
@@ -481,6 +497,8 @@ class BackendPluginRegistry:
                 unavailable_selected.append((p, raw_req))
                 continue
             if p.ane_task:
+                if p.ane_task in ctx.stage0_ane_done:
+                    continue
                 ane_plugins.append(p)
             elif p.run is not None:
                 run_plugins.append(p)

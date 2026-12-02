@@ -501,6 +501,14 @@ export class SpatialTrackerServiceClient {
     return this.getJson<TrackerServiceHealth>("/api/health", 2200, { skipTransportEvent: true });
   }
 
+  warmup(engines?: string[]): Promise<{ ok: boolean; warmed?: unknown[]; skipped?: string[]; totalMs?: number }> {
+    return this.postJson<{ ok: boolean; warmed?: unknown[]; skipped?: string[]; totalMs?: number }>(
+      "/api/warmup",
+      engines && engines.length > 0 ? { engines } : {},
+      { timeoutMs: 12_000, throwOnOkFalse: false, errorLabel: "Tracker warmup" },
+    );
+  }
+
   doctor(quiet = false): Promise<TrackerBlackmagicDoctor> {
     return this.getJson<TrackerBlackmagicDoctor>(`/api/doctor${quiet ? "?quiet=1" : ""}`, 3200);
   }

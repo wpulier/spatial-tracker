@@ -845,10 +845,10 @@ export const BUILTIN_GESTURE_PRIMITIVES: readonly GesturePrimitiveSpec[] = [
     id: "shake-cancel",
     label: "Head Shake (No)",
     shortLabel: "Shake No",
-    cue: "Shake head left-right to dismiss",
+    cue: "Shake head left-right twice to dismiss",
     signalKind: "dismiss",
-    requiredCategories: ["face", "affect"],
-    primaryCategory: "affect",
+    requiredCategories: ["face"],
+    primaryCategory: "face",
   },
   {
     id: "flow-loom-brake",

@@ -12,11 +12,124 @@ Runs with pure Python + optional NumPy/InsightFace/BoxMOT:
 """
 from __future__ import annotations
 
+import base64
 import math
 import time
 from typing import Any
 
 PALETTE = ("#34d399", "#38bdf8", "#c084fc", "#fbbf24", "#fb7185", "#2dd4bf")
+
+
+def _decode_id_map(instance_masks: dict[str, Any] | None) -> tuple[Any | None, int, int]:
+    """Decodes Apple Vision `idMapBase64` into a 2D uint8 NumPy array `(mh, mw)` if available."""
+    if not isinstance(instance_masks, dict):
+        return None, 0, 0
+    b64 = instance_masks.get("idMapBase64")
+    mw = int(instance_masks.get("width") or 0)
+    mh = int(instance_masks.get("height") or 0)
+    if not isinstance(b64, str) or not b64 or mw < 2 or mh < 2:
+        return None, 0, 0
+    try:
+        import numpy as np
+
+        raw = base64.b64decode(b64)
+        if len(raw) < mw * mh:
+            return None, 0, 0
+        return np.frombuffer(raw[: mw * mh], dtype=np.uint8).reshape((mh, mw)), mw, mh
+    except Exception:
+        return None, 0, 0
+
+
+def _sample_depth_grid(depth: dict[str, Any] | None, x: float, y: float) -> float | None:
+    if not isinstance(depth, dict):
+        return None
+    b64 = depth.get("gridBase64")
+    dw = int(depth.get("width") or 0)
+    dh = int(depth.get("height") or 0)
+    if not isinstance(b64, str) or not b64 or dw < 2 or dh < 2:
+        return None
+    try:
+        raw = base64.b64decode(b64)
+        if len(raw) < dw * dh:
+            return None
+        cx = max(0, min(dw - 1, int(round(x * (dw - 1)))))
+        cy = max(0, min(dh - 1, int(round(y * (dh - 1)))))
+        return float(raw[cy * dw + cx]) / 255.0
+    except Exception:
+        return None
+
+
+def _extract_torso_hsv_hist(
+    img_bgr: Any,
+    bbox: dict[str, float],
+    *,
+    id_map: Any | None = None,
+    instance_id: int | None = None,
+) -> list[float] | None:
+    """Extracts a lightweight 16x8 Hue-Saturation torso histogram (<0.4ms) for occlusion Re-ID."""
+    if img_bgr is None:
+        return None
+    try:
+        import cv2
+        import numpy as np
+
+        h, w = img_bgr.shape[:2]
+        if h < 16 or w < 16:
+            return None
+        bx = float(bbox.get("x", 0.0))
+        by = float(bbox.get("y", 0.0))
+        bw = max(0.04, float(bbox.get("w", 0.1)))
+        bh = max(0.06, float(bbox.get("h", 0.1)))
+        # Upper-center torso region (stable clothing color, avoids head/arms/background edges)
+        x1 = max(0, min(w - 2, int(round((bx + bw * 0.22) * w))))
+        x2 = max(x1 + 2, min(w, int(round((bx + bw * 0.78) * w))))
+        y1 = max(0, min(h - 2, int(round((by + bh * 0.18) * h))))
+        y2 = max(y1 + 2, min(h, int(round((by + bh * 0.58) * h))))
+        crop = img_bgr[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        mask: Any = None
+        if id_map is not None and instance_id is not None:
+            mh, mw = id_map.shape[:2]
+            mx1 = max(0, min(mw - 1, int(round((bx + bw * 0.22) * mw))))
+            mx2 = max(mx1 + 1, min(mw, int(round((bx + bw * 0.78) * mw))))
+            my1 = max(0, min(mh - 1, int(round((by + bh * 0.18) * mh))))
+            my2 = max(my1 + 1, min(mh, int(round((by + bh * 0.58) * mh))))
+            sub_id = id_map[my1:my2, mx1:mx2]
+            if sub_id.size > 0:
+                bin_mask = ((sub_id == int(instance_id)).astype(np.uint8)) * 255
+                if int(bin_mask.sum()) >= 255 * 3:
+                    mask = cv2.resize(bin_mask, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
+        hist = cv2.calcHist([hsv], [0, 1], mask, [16, 8], [0, 180, 0, 256])
+        norm = float(np.linalg.norm(hist))
+        if norm <= 1e-6:
+            return None
+        return [float(v) for v in (hist.flatten() / norm)]
+    except Exception:
+        return None
+
+
+def _padded_arm_reach_bbox(bbox: dict[str, float]) -> dict[str, float]:
+    """Expands operator body bbox generously for full 2-hand shoulder/arm spread."""
+    bx = float(bbox.get("x", 0.25))
+    by = float(bbox.get("y", 0.15))
+    bw = max(0.08, float(bbox.get("w", 0.25)))
+    bh = max(0.12, float(bbox.get("h", 0.4)))
+    pad_x = max(0.14, max(bw, bh) * 0.44)
+    pad_top = max(0.08, bh * 0.22)
+    pad_bot = max(0.08, bh * 0.16)
+    x1 = max(0.0, bx - pad_x)
+    y1 = max(0.0, by - pad_top)
+    x2 = min(1.0, bx + bw + pad_x)
+    y2 = min(1.0, by + bh + pad_bot)
+    return {
+        "x": round(x1, 4),
+        "y": round(y1, 4),
+        "w": round(max(0.12, x2 - x1), 4),
+        "h": round(max(0.14, y2 - y1), 4),
+        "score": float(bbox.get("score", 0.9)),
+    }
 
 
 def _bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
@@ -68,7 +181,9 @@ class _TrackState:
         "identity_id",
         "display_name",
         "embedding",
+        "torso_hist",
         "reid_similarity",
+        "instance_mask_id",
     )
 
     def __init__(self, track_id: str, accent: str, bbox: dict[str, float], now: float) -> None:
@@ -82,7 +197,9 @@ class _TrackState:
         self.identity_id: str | None = None
         self.display_name: str | None = None
         self.embedding: list[float] | None = None
+        self.torso_hist: list[float] | None = None
         self.reid_similarity: float | None = None
+        self.instance_mask_id: int | None = None
 
     def predicted_bbox(self, now: float) -> dict[str, float]:
         dt = max(0.0, min(0.35, now - self.last_seen))
@@ -173,10 +290,14 @@ class MultiSubjectSceneGraph:
         audio: dict[str, Any] | None = None,
         objects: list[dict[str, Any]] | None = None,
         mode: str = "botsort",
+        *,
+        img_bgr: Any = None,
+        depth: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = time.monotonic()
-        # Expire stale tracks (> 2.6s unseen — prevents ID churn on brief head turns/occlusions)
-        for tid in [k for k, tr in self._tracks.items() if now - tr.last_seen > 2.6]:
+        id_map, id_mw, id_mh = _decode_id_map(instance_masks)
+        # Expire stale tracks (> 3.2s unseen — survives pass-by occlusions cleanly!)
+        for tid in [k for k, tr in self._tracks.items() if now - tr.last_seen > 3.2]:
             del self._tracks[tid]
 
         clusters: list[dict[str, Any]] = []
@@ -305,51 +426,129 @@ class MultiSubjectSceneGraph:
                     }
                 )
 
-        # 4. Bind hands by wrist proximity -> bbox center
+        # 4. Bind hands by 3-factor anatomical ownership:
+        #    (a) pose wrist proximity + bbox-scaled reach (works close seated AND standing 2.5m away)
+        #    (b) anthropometric palm-scale consistency vs operator face/torso size
+        #    (c) instance-mask ID + depth-plane consistency (blocks overlapping background bystanders!)
         for hand in hands:
             pc = hand.get("palmCenter") or {"x": 0.5, "y": 0.5}
+            hx = float(pc.get("x", 0.5))
+            hy = float(pc.get("y", 0.5))
+            h_scale = float(hand.get("scaleNorm") or 0.0)
+            hand_mask_id: int | None = None
+            if id_map is not None and id_mw > 0 and id_mh > 0:
+                mx = max(0, min(id_mw - 1, int(round(hx * (id_mw - 1)))))
+                my = max(0, min(id_mh - 1, int(round(hy * (id_mh - 1)))))
+                val = int(id_map[my, mx])
+                if val > 0:
+                    hand_mask_id = val
+            hand_depth = _sample_depth_grid(depth, hx, hy) if depth is not None else None
+
             best_idx = -1
-            best_dist = 0.38
+            best_cost = 1e9
             for i, c in enumerate(clusters):
                 if len(c["hands"]) >= 2:
                     continue
-                cx, cy = _bbox_center(c["bbox"])
-                d = math.hypot(pc["x"] - cx, pc["y"] - cy)
+                cb = c["bbox"]
+                bw = max(0.06, float(cb.get("w", 0.18)))
+                bh = max(0.08, float(cb.get("h", 0.28)))
+                cx, cy = _bbox_center(cb)
+                # Horizontal reach allowance scales with body size so wide 2-hand shoulder pulls stay attached
+                reach_cap = max(0.22, min(0.56, max(bw, bh) * 0.98))
+                d = math.hypot((hx - cx) * 0.82, hy - cy)
+                wrist_dist: float | None = None
                 if c["pose"] and c["pose"].get("landmarks"):
                     lms = c["pose"]["landmarks"]
                     rig = c["pose"].get("rigFormat", "")
                     w_idxs = (9, 10) if rig == "rtmw-133" else (6, 7) if rig == "apple-vision-17" else (4, 7) if rig == "apple-vision-19" else (15, 16)
                     for wi in w_idxs:
                         if wi < len(lms):
-                            dw = math.hypot(pc["x"] - lms[wi]["x"], pc["y"] - lms[wi]["y"])
-                            if dw < d:
-                                d = dw
-                if d < best_dist:
-                    best_dist = d
+                            dw = math.hypot(hx - float(lms[wi]["x"]), hy - float(lms[wi]["y"]))
+                            if wrist_dist is None or dw < wrist_dist:
+                                wrist_dist = dw
+                    if wrist_dist is not None and wrist_dist < d:
+                        d = wrist_dist
+
+                # Reject hands clearly outside arm reach (unless directly matching this person's instance mask)
+                mask_match = hand_mask_id is not None and c["instanceMaskId"] is not None and hand_mask_id == c["instanceMaskId"]
+                mask_conflict = hand_mask_id is not None and c["instanceMaskId"] is not None and hand_mask_id != c["instanceMaskId"]
+                if d > reach_cap and not mask_match:
+                    continue
+                if mask_conflict and (wrist_dist is None or wrist_dist > 0.08):
+                    continue
+
+                # Anthropometric hand-scale consistency gate (rejects small distant bystander hands!)
+                if h_scale > 0.015:
+                    exp_palm: float | None = None
+                    if c["face"] and float(c["face"].get("scaleNorm") or 0.0) > 0.04:
+                        exp_palm = float(c["face"]["scaleNorm"]) / 1.9
+                    elif c["pose"] is not None or c["instanceMaskId"] is not None:
+                        exp_palm = max(0.035, min(0.22, bw / 3.8))
+                    if exp_palm is not None and exp_palm > 0.02:
+                        ratio = h_scale / exp_palm
+                        if ratio < 0.40 or ratio > 2.55:
+                            continue
+
+                # Depth-plane consistency gate when dense depth is available
+                depth_pen = 0.0
+                if hand_depth is not None:
+                    cd = _sample_depth_grid(depth, cx, cb["y"] + bh * 0.35)
+                    if cd is not None:
+                        dd = abs(hand_depth - cd)
+                        if dd > 0.26 and not mask_match:
+                            continue
+                        depth_pen = dd * 0.25
+
+                cost = d + depth_pen - (0.14 if mask_match else 0.0)
+                if cost < best_cost:
+                    best_cost = cost
                     best_idx = i
             if best_idx >= 0:
                 clusters[best_idx]["hands"].append(hand)
             elif len(clusters) < self.max_subjects:
-                clusters.append(
-                    {
-                        "bbox": {
-                            "x": max(0.0, pc["x"] - 0.12),
-                            "y": max(0.0, pc["y"] - 0.14),
-                            "w": 0.24,
-                            "h": 0.28,
-                            "score": float(hand.get("score") or 0.9),
-                        },
-                        "pose": None,
-                        "face": None,
-                        "hands": [hand],
-                        "instanceMaskId": None,
-                        "identityId": None,
-                        "displayName": None,
-                        "embedding": None,
-                    }
-                )
+                # Group nearby orphan hands when pose/face/masks are absent (solo hands-only fallback)
+                orphan_idx = -1
+                for i, c in enumerate(clusters):
+                    if c["pose"] is None and c["face"] is None and c["instanceMaskId"] is None and len(c["hands"]) == 1:
+                        oh = c["hands"][0].get("palmCenter") or {"x": 0.5, "y": 0.5}
+                        if math.hypot(hx - float(oh.get("x", 0.5)), hy - float(oh.get("y", 0.5))) < 0.65:
+                            orphan_idx = i
+                            break
+                if orphan_idx >= 0:
+                    clusters[orphan_idx]["hands"].append(hand)
+                else:
+                    clusters.append(
+                        {
+                            "bbox": {
+                                "x": max(0.0, hx - 0.12),
+                                "y": max(0.0, hy - 0.14),
+                                "w": 0.24,
+                                "h": 0.28,
+                                "score": float(hand.get("score") or 0.9),
+                            },
+                            "pose": None,
+                            "face": None,
+                            "hands": [hand],
+                            "instanceMaskId": hand_mask_id,
+                            "identityId": None,
+                            "displayName": None,
+                            "embedding": None,
+                        }
+                    )
 
-        # 5. Match clusters to persistent Kalman tracks (Re-ID -> BoT-SORT predicted IoU + center)
+        # 4b. Lightweight HSV torso appearance histogram per person cluster (occlusion Re-ID!)
+        for c in clusters:
+            if img_bgr is not None and (c["pose"] is not None or c["instanceMaskId"] is not None or c["face"] is not None):
+                c["torsoHist"] = _extract_torso_hsv_hist(
+                    img_bgr,
+                    c["bbox"],
+                    id_map=id_map,
+                    instance_id=c["instanceMaskId"],
+                )
+            else:
+                c["torsoHist"] = None
+
+        # 5. Match clusters to persistent Kalman tracks (Identity -> BoT-SORT predicted IoU + center + HSV torso Re-ID)
         used_tids: set[str] = set()
         subjects: list[dict[str, Any]] = []
         use_vel_pred = mode in ("botsort", "botsort-reid", "boosttrack")
@@ -365,6 +564,7 @@ class MultiSubjectSceneGraph:
             if matched is None:
                 best_score = 0.14
                 ccx, ccy = _bbox_center(c["bbox"])
+                c_hist = c.get("torsoHist")
                 for tr in self._tracks.values():
                     if tr.track_id in used_tids:
                         continue
@@ -375,7 +575,14 @@ class MultiSubjectSceneGraph:
                     reid_bonus = 0.0
                     if use_reid and c["embedding"] and tr.embedding:
                         reid_bonus = max(0.0, _cosine_sim(c["embedding"], tr.embedding)) * 0.45
-                    score = iou * 0.65 + dist_score * 0.35 + reid_bonus
+                    torso_bonus = 0.0
+                    if c_hist and tr.torso_hist:
+                        tsim = max(0.0, _cosine_sim(c_hist, tr.torso_hist))
+                        # Strong clothing-color lock resists pass-by occlusion ID swaps
+                        torso_bonus = tsim * 0.42
+                        if tsim < 0.35 and iou < 0.25:
+                            torso_bonus -= 0.16
+                    score = iou * 0.60 + dist_score * 0.30 + reid_bonus + torso_bonus
                     if score > best_score:
                         best_score = score
                         matched = tr
@@ -402,6 +609,22 @@ class MultiSubjectSceneGraph:
                 matched.embedding = c["embedding"]
             if c.get("reIdSimilarity") is not None:
                 matched.reid_similarity = c["reIdSimilarity"]
+            if c["instanceMaskId"] is not None:
+                matched.instance_mask_id = c["instanceMaskId"]
+            c_hist = c.get("torsoHist")
+            if c_hist:
+                # Only update EMA torso appearance when not heavily overlapped by another cluster
+                occluded = any(
+                    other is not c and _bbox_iou(c["bbox"], other["bbox"]) > 0.32
+                    for other in clusters
+                )
+                if matched.torso_hist is None:
+                    matched.torso_hist = c_hist
+                elif not occluded:
+                    blended = [o * 0.82 + n * 0.18 for o, n in zip(matched.torso_hist, c_hist)]
+                    bnorm = math.sqrt(sum(v * v for v in blended))
+                    if bnorm > 1e-6:
+                        matched.torso_hist = [v / bnorm for v in blended]
             used_tids.add(matched.track_id)
 
             # Tag children with owning subjectTrackId & stage-box zone (anti-bystander projector gate)
@@ -455,15 +678,16 @@ class MultiSubjectSceneGraph:
                 if c["hands"]:
                     op_score += 0.18
             else:
-                # foreground-first (default Main-Person Isolation)
-                op_score += area_scale * 0.55 + center_score * 0.25 + facing_score * 0.22
+                # foreground-first (default Main-Person Isolation): foreground size & center framing
+                # dominate so smaller/off-center bystanders waving hands NEVER hijack operator lock!
+                op_score += area_scale * 0.65 + center_score * 0.32 + facing_score * 0.22
                 if c["hands"]:
-                    op_score += 0.22
+                    op_score += 0.08
 
             if speaking_active:
                 op_score += 0.25
             if matched.track_id == self._primary_id:
-                op_score += 0.28
+                op_score += 0.36
             is_pinned_match = self.operator_lock_mode == "pinned-subject" and (
                 self.pinned_subject_id == matched.track_id
                 or (self._pinned_identity_id is not None and matched.identity_id == self._pinned_identity_id)
@@ -546,10 +770,141 @@ class MultiSubjectSceneGraph:
                 if gazed_by:
                     obj["gazedBySubjectIds"] = gazed_by
 
+        strict_single = self.operator_lock_mode != "multi-user"
+        primary_op_bbox = _padded_arm_reach_bbox(primary["bbox"]) if primary else None
+        primary_inst_id = primary.get("instanceMaskId") if primary else None
         return {
             "subjects": subjects,
             "primarySubjectId": self._primary_id,
-            "primaryPose": primary["pose"] if primary else (poses[0] if poses else None),
-            "primaryFace": primary["face"] if primary else (faces[0] if faces else None),
-            "primaryHands": primary["hands"] if (primary and self.operator_lock_mode != "multi-user") else hands,
+            "primaryPose": primary["pose"] if primary else (None if strict_single and subjects else (poses[0] if poses else None)),
+            "primaryFace": primary["face"] if primary else (None if strict_single and subjects else (faces[0] if faces else None)),
+            "primaryHands": primary["hands"] if (primary and strict_single) else ([] if (strict_single and subjects) else hands),
+            "primaryOperatorBbox": primary_op_bbox,
+            "primaryInstanceId": primary_inst_id,
+        }
+
+    def identify_stage0_operator(
+        self,
+        *,
+        poses: list[dict[str, Any]] | None = None,
+        instance_masks: dict[str, Any] | None = None,
+        img_bgr: Any = None,
+    ) -> dict[str, Any]:
+        """Read-only Stage-0 operator identification from ANE person-instances + body2d.
+
+        Selects the primary operator bbox (padded for arm reach) and instanceMaskId
+        BEFORE hands/face/mocap run, without mutating track timestamps or velocities.
+        """
+        poses = poses or []
+        id_map = _decode_id_map(instance_masks)
+        candidates: list[dict[str, Any]] = []
+
+        for p in poses:
+            lms = p.get("landmarks") or []
+            bbox = p.get("bbox") or _bbox_from_landmarks(lms)
+            candidates.append({
+                "bbox": bbox,
+                "pose": p,
+                "instanceMaskId": None,
+                "torsoHist": None,
+            })
+
+        if instance_masks and isinstance(instance_masks.get("instances"), list):
+            for inst in instance_masks["instances"]:
+                if inst.get("kind") != "person" or not inst.get("bbox"):
+                    continue
+                ib = inst["bbox"]
+                inst_id = int(inst.get("instanceId", 0))
+                matched_c = None
+                best_iou = 0.22
+                for c in candidates:
+                    iou = _bbox_iou(c["bbox"], ib)
+                    if iou > best_iou:
+                        best_iou = iou
+                        matched_c = c
+                if matched_c is not None:
+                    matched_c["instanceMaskId"] = inst_id
+                else:
+                    candidates.append({
+                        "bbox": ib,
+                        "pose": None,
+                        "instanceMaskId": inst_id,
+                        "torsoHist": None,
+                    })
+
+        if not candidates:
+            # Fallback to recently tracked primary bbox during brief single-frame dropout
+            if self._primary_id and self._primary_id in self._tracks:
+                tr = self._tracks[self._primary_id]
+                if (time.monotonic() - tr.last_seen) < 0.75:
+                    return {
+                        "primaryOperatorBbox": _padded_arm_reach_bbox(tr.bbox),
+                        "primaryInstanceId": tr.instance_mask_id,
+                        "candidateCount": 0,
+                    }
+            return {"primaryOperatorBbox": None, "primaryInstanceId": None, "candidateCount": 0}
+
+        if img_bgr is not None:
+            for c in candidates:
+                c["torsoHist"] = _extract_torso_hsv_hist(
+                    img_bgr,
+                    c["bbox"],
+                    id_map=id_map,
+                    instance_id=c["instanceMaskId"],
+                )
+
+        # Match candidates read-only against existing tracks (IoU + HSV torso Re-ID)
+        best_candidate: dict[str, Any] | None = None
+        best_score = -1e9
+        pinned_candidate: dict[str, Any] | None = None
+
+        for c in candidates:
+            matched_tr: _TrackState | None = None
+            best_m = 0.0
+            for tr in self._tracks.values():
+                iou = _bbox_iou(tr.bbox, c["bbox"])
+                cx1, cy1 = _bbox_center(tr.bbox)
+                cx2, cy2 = _bbox_center(c["bbox"])
+                dist = math.hypot(cx1 - cx2, cy1 - cy2)
+                reid_sim = _cosine_sim(tr.torso_hist, c["torsoHist"]) if (tr.torso_hist and c["torsoHist"]) else 0.0
+                if iou >= 0.14 or dist < 0.24 or (reid_sim >= 0.72 and dist < 0.42):
+                    m_score = iou * 0.62 + max(0.0, 0.26 - dist) + reid_sim * 0.45
+                    if m_score > best_m:
+                        best_m = m_score
+                        matched_tr = tr
+
+            if (
+                self.operator_lock_mode == "pinned-subject"
+                and matched_tr is not None
+                and (
+                    matched_tr.track_id == self.pinned_subject_id
+                    or (self._pinned_identity_id and matched_tr.identity_id == self._pinned_identity_id)
+                )
+            ):
+                pinned_candidate = c
+
+            area = c["bbox"]["w"] * c["bbox"]["h"]
+            cx, cy = _bbox_center(c["bbox"])
+            center_bias = max(0.0, 1.0 - math.hypot(cx - 0.5, cy - 0.5) * 1.4)
+            is_curr_primary = bool(matched_tr is not None and matched_tr.track_id == self._primary_id)
+            if self.operator_priority == "center-frame":
+                op_score = center_bias * 0.68 + min(1.0, area * 2.5) * 0.32
+            else:
+                op_score = min(1.0, area * 3.0) * 0.62 + center_bias * 0.38
+            if is_curr_primary:
+                op_score += 0.36
+            if c["pose"] is not None:
+                op_score += 0.05
+            if op_score > best_score:
+                best_score = op_score
+                best_candidate = c
+
+        chosen = pinned_candidate or best_candidate
+        if chosen is None:
+            return {"primaryOperatorBbox": None, "primaryInstanceId": None, "candidateCount": len(candidates)}
+        return {
+            "primaryOperatorBbox": _padded_arm_reach_bbox(chosen["bbox"]),
+            "primaryInstanceId": chosen.get("instanceMaskId"),
+            "rawBbox": chosen["bbox"],
+            "candidateCount": len(candidates),
         }

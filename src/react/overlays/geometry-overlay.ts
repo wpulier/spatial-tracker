@@ -11,7 +11,7 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
         (layers.lines && frame.lines.length > 0) ||
         (layers.horizon3d && frame.calibration3d),
     ),
-  draw({ ctx, offscreen, frame, layers, width, height, compact }) {
+  draw({ ctx, offscreen, frame, layers, width, height, compact, coverRect }) {
     if (layers.edges && frame.edges) {
       drawHeatmapGrid(
         ctx,
@@ -23,6 +23,7 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
         height,
         "edges",
         0.92,
+        coverRect,
       );
     }
 

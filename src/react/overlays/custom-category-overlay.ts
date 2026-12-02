@@ -11,7 +11,7 @@ export const customCategoryOverlayPlugin: OverlayRendererPlugin = {
   categoryId: "custom",
   zOrder: 95,
   isVisible: (_layers, frame) => Boolean(frame.customOutputs && Object.keys(frame.customOutputs).length > 0),
-  draw({ ctx, offscreen, frame, width, height, compact }) {
+  draw({ ctx, offscreen, frame, width, height, compact, coverRect }) {
     const outputs = frame.customOutputs;
     if (!outputs) return;
 
@@ -30,6 +30,7 @@ export const customCategoryOverlayPlugin: OverlayRendererPlugin = {
           height,
           "depth",
           0.45,
+          coverRect,
         );
       }
 

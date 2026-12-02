@@ -9,6 +9,7 @@ import type {
   BrowserFramePatch,
   BrowserPluginContext,
 } from "../../core/plugin-types";
+import { detectStrictHeadShake } from "../face-body-gestures";
 
 const DESCRIPTOR = BROWSER_ENGINE_CATALOG.find((e) => e.id === "browser:arkit-affect-52")!;
 
@@ -102,15 +103,11 @@ export class AffectNodShakeEngine {
         this.lastNodMs = nowMs;
         this.poseHistory = [last];
       } else {
-        // Shake: strong horizontal yaw swing AND reversed back
-        const yawReturned =
-          Math.abs(last.yawDeg - first.yawDeg) < yawSpan * 0.72 &&
-          Math.abs(maxYawIdx - minYawIdx) >= 2;
+        // Strict AND-gated Head Shake: >= 2 yaw reversals within 700ms (rejects casual glances!)
+        const shakeWindow = this.poseHistory.filter((s) => nowMs - s.tMs <= 700);
         if (
-          yawSpan >= 12.0 &&
-          yawSpan > pitchSpan * 1.25 &&
-          yawReturned &&
-          nowMs - this.lastShakeMs > 950
+          detectStrictHeadShake(shakeWindow) &&
+          nowMs - this.lastShakeMs > 900
         ) {
           this.shakeSeq += 1;
           this.lastShakeMs = nowMs;

@@ -1,3 +1,4 @@
+import type { OverlayCoverRect } from "../../core/plugin-types";
 import { decodeUint8Base64, type SpatialInstanceMaskSet } from "../../protocol";
 
 export const INSTANCE_PALETTE: ReadonlyArray<readonly [number, number, number]> = [
@@ -50,6 +51,7 @@ export function drawHeatmapGrid(
   h: number,
   palette: "depth" | "edges" | "seg" | "cutout" | "bodyparts",
   alpha: number,
+  destRect?: OverlayCoverRect,
 ): void {
   const bytes = decodeUint8Base64(b64);
   if (bytes.length < gw * gh) return;
@@ -117,7 +119,11 @@ export function drawHeatmapGrid(
   if (ctx.imageSmoothingEnabled) {
     ctx.imageSmoothingQuality = "high";
   }
-  ctx.drawImage(offscreen, 0, 0, w, h);
+  const dx = destRect ? destRect.x : 0;
+  const dy = destRect ? destRect.y : 0;
+  const dw = destRect ? destRect.width : w;
+  const dh = destRect ? destRect.height : h;
+  ctx.drawImage(offscreen, dx, dy, dw, dh);
   ctx.restore();
 }
 
@@ -128,6 +134,7 @@ export function drawInstanceMaskSet(
   w: number,
   h: number,
   alpha: number,
+  destRect?: OverlayCoverRect,
 ): void {
   const ids = decodeUint8Base64(maskSet.idMapBase64);
   const alphas = maskSet.alphaBase64 ? decodeUint8Base64(maskSet.alphaBase64) : null;
@@ -159,6 +166,10 @@ export function drawInstanceMaskSet(
   octx.putImageData(img, 0, 0);
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(offscreen, 0, 0, w, h);
+  const dx = destRect ? destRect.x : 0;
+  const dy = destRect ? destRect.y : 0;
+  const dw = destRect ? destRect.width : w;
+  const dh = destRect ? destRect.height : h;
+  ctx.drawImage(offscreen, dx, dy, dw, dh);
   ctx.restore();
 }

@@ -135,6 +135,13 @@ export interface BrowserEnginePlugin {
 // 2. Canvas Overlay Renderer Plugin Contract
 // ---------------------------------------------------------------------------
 
+export interface OverlayCoverRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface OverlayDrawContext {
   ctx: CanvasRenderingContext2D;
   offscreen: HTMLCanvasElement;
@@ -144,6 +151,8 @@ export interface OverlayDrawContext {
   height: number;
   compact: boolean;
   splitWipe: { enabled: boolean; x: number };
+  /** Exact CSS `object-cover` draw rect matching the underlying camera `<video>`/`<img>` on wide/tall viewports */
+  coverRect?: OverlayCoverRect;
 }
 
 export interface OverlayRendererPlugin {
@@ -175,6 +184,7 @@ export type GymStageToolId =
   | "capture-3d"
   | "audio-synth"
   | "depth-slice"
+  | "depth-poke"
   | "wireframe-toggle"
   | "copy-export"
   | "exemplar-box"
@@ -216,6 +226,10 @@ export interface GymStepContext {
   audioSynthEnabled?: boolean;
   wireframeEnabled?: boolean;
   depthSliceRange?: readonly [number, number];
+  /** Relative forward Z-push delta (0.06..0.28) required to trigger a depth push-click */
+  depthPokeDelta?: number;
+  /** Incrementing sequence token requesting immediate body-plane recalibration */
+  depthPokeRecalSeq?: number;
   stageClickPt?: Vec2 | null;
   stageClickSeq?: number;
   exportTriggerSeq?: number;

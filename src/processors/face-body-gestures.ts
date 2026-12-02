@@ -53,11 +53,77 @@ export interface FaceBodyEvaluation {
   faceGesture: FaceGestureKind;
   faceSelectTrigger: boolean;
   faceSpeechLocked: boolean;
+  /** Monotonic counter incremented on deliberate >=2-reversal horizontal head shake on the isolated operator face */
+  headShakeSeq: number;
   bodyGesture: BodyGestureKind;
   proxemicRatio: number;
   walkDepthNorm: number;
   walkDepthDelta: number;
   requiredCapabilityWarning: string | null;
+}
+
+/**
+ * Strict AND-gated Head-Shake (No) detector:
+ * Requires >= 2 yaw direction reversals (each leg >= 5.5°), yawSpan >= 13°,
+ * yaw dominance over pitch (yawSpan > pitchSpan * 1.4), and partial return toward start
+ * within a tight 700ms rolling window — eliminates casual glance-and-return false positives.
+ */
+export function detectStrictHeadShake(
+  samples: ReadonlyArray<{ tMs: number; yawDeg: number; pitchDeg: number }>,
+): boolean {
+  if (samples.length < 4) return false;
+  let minYaw = Infinity;
+  let maxYaw = -Infinity;
+  let minPitch = Infinity;
+  let maxPitch = -Infinity;
+  for (const s of samples) {
+    if (s.yawDeg < minYaw) minYaw = s.yawDeg;
+    if (s.yawDeg > maxYaw) maxYaw = s.yawDeg;
+    if (s.pitchDeg < minPitch) minPitch = s.pitchDeg;
+    if (s.pitchDeg > maxPitch) maxPitch = s.pitchDeg;
+  }
+  const yawSpan = maxYaw - minYaw;
+  const pitchSpan = maxPitch - minPitch;
+  if (yawSpan < 13.0) return false;
+  if (yawSpan <= pitchSpan * 1.4) return false;
+
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (Math.abs(last.yawDeg - first.yawDeg) >= yawSpan * 0.68) return false;
+
+  const MIN_LEG_DEG = 5.5;
+  let dir: -1 | 0 | 1 = 0;
+  let extremum = samples[0].yawDeg;
+  let reversals = 0;
+
+  for (let i = 1; i < samples.length; i++) {
+    const y = samples[i].yawDeg;
+    if (dir === 0) {
+      const diff = y - extremum;
+      if (Math.abs(diff) >= MIN_LEG_DEG) {
+        dir = diff > 0 ? 1 : -1;
+        extremum = y;
+      }
+    } else if (dir === 1) {
+      if (y > extremum) {
+        extremum = y;
+      } else if (extremum - y >= MIN_LEG_DEG) {
+        reversals += 1;
+        dir = -1;
+        extremum = y;
+      }
+    } else {
+      if (y < extremum) {
+        extremum = y;
+      } else if (y - extremum >= MIN_LEG_DEG) {
+        reversals += 1;
+        dir = 1;
+        extremum = y;
+      }
+    }
+  }
+
+  return reversals >= 2;
 }
 
 interface CalibrationAccumulator {
@@ -194,6 +260,11 @@ export class FaceBodyGestureEvaluator {
   private walkState: "neutral" | "lean-in" | "lean-out" = "neutral";
   private prevWalkNorm = 0;
 
+  // Strict isolated-operator Head-Shake (No) history (700ms window, >=2 reversals)
+  private headPoseHistory: Array<{ tMs: number; yawDeg: number; pitchDeg: number }> = [];
+  private headShakeSeq = 0;
+  private lastHeadShakeMs = -Infinity;
+
   getBaseline(): NeutralBaseline {
     return {
       ...this.baseline,
@@ -237,6 +308,9 @@ export class FaceBodyGestureEvaluator {
     this.proxemicFilter.reset();
     this.walkState = "neutral";
     this.prevWalkNorm = 0;
+    this.headPoseHistory = [];
+    this.headShakeSeq = 0;
+    this.lastHeadShakeMs = -Infinity;
   }
 
   private sampleForCalibration(
@@ -527,6 +601,22 @@ export class FaceBodyGestureEvaluator {
       }
     }
 
+    // 5b. Isolated-operator Head-Shake (No) detection (works on BOTH Apple Vision ANE & MediaPipe Face!)
+    if (face) {
+      this.headPoseHistory.push({ tMs: now, yawDeg: face.yawDeg, pitchDeg: face.pitchDeg });
+      const cutoff = now - 700;
+      while (this.headPoseHistory.length > 0 && this.headPoseHistory[0].tMs < cutoff) {
+        this.headPoseHistory.shift();
+      }
+      if (now - this.lastHeadShakeMs > 900 && detectStrictHeadShake(this.headPoseHistory)) {
+        this.headShakeSeq += 1;
+        this.lastHeadShakeMs = now;
+        this.headPoseHistory = [this.headPoseHistory[this.headPoseHistory.length - 1]];
+      }
+    } else if (this.headPoseHistory.length > 0 && now - this.headPoseHistory[this.headPoseHistory.length - 1].tMs > 700) {
+      this.headPoseHistory = [];
+    }
+
     // 6. Proxemic Walk-Forward / Step-Back (shoulder span + face scale + 3D body Z + optional depth)
     let rawRatio = 1.0;
     const span = extractShoulderSpan(pose);
@@ -616,6 +706,7 @@ export class FaceBodyGestureEvaluator {
       faceGesture,
       faceSelectTrigger,
       faceSpeechLocked,
+      headShakeSeq: this.headShakeSeq,
       bodyGesture,
       proxemicRatio,
       walkDepthNorm: Number(walkDepthNorm.toFixed(3)),

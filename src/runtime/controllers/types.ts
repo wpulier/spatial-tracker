@@ -323,6 +323,8 @@ export interface TrackerStoreActions {
 
   start: (overrideSource?: TrackerSourceKind) => Promise<void>;
   smartStart: () => Promise<void>;
+  /** Silently pre-warms active browser WASM/WebGPU plugins AND :8770 backend engines before live start */
+  preloadModels: () => Promise<void>;
   stop: () => void;
   setSourceKind: (next: TrackerSourceKind) => Promise<void>;
   selectWebcamDevice: (deviceId: string) => Promise<void>;

@@ -137,7 +137,7 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
     expect(Math.abs((clicked.pointer?.y ?? 0) - aimBeforePinch.y)).toBeLessThan(0.04);
   });
 
-  it("enforces 140ms Bimanual Entry Grace so Hand 1 pinching before Hand 2 enters 2-Hand Zoom with 0 phantom clicks", () => {
+  it("applies conditional silent <=50ms bimanual skew guard ONLY when Hand 2 is closing toward a pinch (zero Connecting Zoom stall)", () => {
     const engine = new SpatialGestureEngine();
     const hLOpen = makeHand({ id: "L", handedness: "Left", cx: 0.36, cy: 0.5, open: true, pinchDist: 0.14 });
     const hROpen = makeHand({ id: "R", handedness: "Right", cx: 0.64, cy: 0.5, open: true, pinchDist: 0.14 });
@@ -147,25 +147,29 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
     expect(idleTwo.gesture).toBe("idle");
     expect(idleTwo.scaleVelocity).toBe(0);
 
-    // Hand 1 pinches 70ms before Hand 2 (normal human bimanual skew) -> held by grace, 0 phantom clicks!
+    // Hand 1 pinches while Hand 2 is actively closing toward a pinch (pinchDist 0.14 -> 0.08 -> 0.01)
+    // -> silent <=50ms skew guard holds Hand 1 with 0 phantom clicks & connection: null (NO "Connecting Zoom…"!)
     const hLPinch = makeHand({ id: "L", handedness: "Left", cx: 0.36, cy: 0.5, open: true, pinchDist: 0.01 });
+    const hRClosing = makeHand({ id: "R", handedness: "Right", cx: 0.64, cy: 0.5, open: true, pinchDist: 0.08 });
     const hRPinch = makeHand({ id: "R", handedness: "Right", cx: 0.64, cy: 0.5, open: true, pinchDist: 0.01 });
 
-    const skew1 = engine.update({ hands: [hLPinch, hROpen], timestampMs: 140 });
-    const skew2 = engine.update({ hands: [hLPinch, hROpen], timestampMs: 190 });
+    const skew1 = engine.update({ hands: [hLPinch, hRClosing], timestampMs: 140 });
+    const skew2 = engine.update({ hands: [hLPinch, hRClosing], timestampMs: 165 });
     expect(skew1.primaryTapSeq).toBe(0);
     expect(skew2.primaryTapSeq).toBe(0);
     expect(skew2.diagnostics?.bimanualGraceActive).toBe(true);
+    expect(skew2.connection).toBeNull();
 
-    // Hand 2 joins pinch & hands spread -> clean 2-Hand Zoom!
-    engine.update({ hands: [hLPinch, hRPinch], timestampMs: 220 });
-    engine.update({ hands: [hLPinch, hRPinch], timestampMs: 320 });
+    // Hand 2 joins pinch -> immediate 0ms 2-Hand Zoom lock & spread!
+    const locked0 = engine.update({ hands: [hLPinch, hRPinch], timestampMs: 190 });
+    expect(locked0.gesture).toBe("two-hand-scale");
+    expect(locked0.connection?.phase).toBe("locked");
     const zoomed = engine.update({
       hands: [
         makeHand({ id: "L", handedness: "Left", cx: 0.24, cy: 0.5, open: true, pinchDist: 0.01 }),
         makeHand({ id: "R", handedness: "Right", cx: 0.76, cy: 0.5, open: true, pinchDist: 0.01 }),
       ],
-      timestampMs: 360,
+      timestampMs: 230,
     });
     expect(zoomed.primaryTapSeq).toBe(0);
     expect(zoomed.gesture).toBe("two-hand-scale");
@@ -601,7 +605,7 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
       rollDeg: 0,
     };
 
-    // Establish two-hand pinch connection
+    // Establish two-hand pinch connection immediately on Frame 0 (0ms, zero "Connecting Zoom…")
     let out = engine.update({
       hands: [
         makeHand({ id: "L", handedness: "Left", cx: 0.38, cy: 0.5, open: true, pinchDist: 0.01 }),
@@ -611,7 +615,8 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
       timestampMs: 100,
     });
     expect(out.connection?.topology).toBe("span");
-    expect(out.connection?.phase).toBe("approaching");
+    expect(out.connection?.phase).toBe("locked");
+    expect(out.gesture).toBe("two-hand-scale");
 
     // Latch connected phase across 120ms
     for (let t = 140; t <= 260; t += 30) {
@@ -824,5 +829,391 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
     expect(locked.primaryTapSeq).toBe(1);
     expect(locked.gesture).toBe("pinch-tap");
     expect(locked.connection?.label).not.toBe("Pinch Approaching");
+  });
+
+  it("releases 1-hand pinch-drag accurately on calm non-snap finger opening (no sticky grace tail)", () => {
+    const engine = new SpatialGestureEngine();
+    const dragProfile: UxProfileConfig = {
+      ...DEFAULT_UX_PROFILE,
+      bindings: { ...DEFAULT_UX_PROFILE.bindings, select: "pinch-release", pan: "pinch-drag" },
+    };
+
+    // Engage pinch & drag smoothly
+    engine.update({
+      hands: [makeHand({ cx: 0.45, cy: 0.5, open: true, pinchDist: 0.012 })],
+      timestampMs: 100,
+      uxProfile: dragProfile,
+    });
+    engine.update({
+      hands: [makeHand({ cx: 0.45, cy: 0.5, open: true, pinchDist: 0.012 })],
+      timestampMs: 132,
+      uxProfile: dragProfile,
+    });
+    const dragging = engine.update({
+      hands: [makeHand({ cx: 0.53, cy: 0.48, open: true, pinchDist: 0.012 })],
+      timestampMs: 164,
+      uxProfile: dragProfile,
+    });
+    expect(dragging.gesture).toBe("grab-pan");
+
+    // Gently open thumb & index to a natural relaxed gap (pinchDist 0.095 -> pinchRatio ~0.64, NOT a wide snap!)
+    engine.update({
+      hands: [makeHand({ cx: 0.54, cy: 0.48, open: true, pinchDist: 0.072 })],
+      timestampMs: 196,
+      uxProfile: dragProfile,
+    });
+    const released = engine.update({
+      hands: [makeHand({ cx: 0.54, cy: 0.48, open: true, pinchDist: 0.098 })],
+      timestampMs: 228,
+      uxProfile: dragProfile,
+    });
+    expect(released.gesture).toBe("idle");
+    expect(released.connection).toBeNull();
+  });
+
+  it("grabs 2-hand zoom on the 2nd 30fps frame and releases cleanly on calm non-snap finger opening", () => {
+    const engine = new SpatialGestureEngine();
+    const faceRef: SpatialFace = {
+      center: { x: 0.5, y: 0.45 },
+      scaleNorm: 0.2,
+      yawDeg: 0,
+      pitchDeg: 0,
+      rollDeg: 0,
+    };
+
+    // Frame 0 (t=100): both hands pinch -> 0ms immediate locked!
+    const arm = engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.4, cy: 0.5, open: true, pinchDist: 0.012 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.6, cy: 0.5, open: true, pinchDist: 0.012 }),
+      ],
+      face: faceRef,
+      timestampMs: 100,
+    });
+    expect(arm.gesture).toBe("two-hand-scale");
+    expect(arm.connection?.phase).toBe("locked");
+
+    // Frame 1 (t=132, 32ms later at ~31fps) with hands pulling apart -> zooms immediately!
+    const locked = engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.36, cy: 0.5, open: true, pinchDist: 0.012 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.64, cy: 0.5, open: true, pinchDist: 0.012 }),
+      ],
+      face: faceRef,
+      timestampMs: 132,
+    });
+    expect(locked.gesture).toBe("two-hand-scale");
+    expect(locked.connection?.phase).toBe("locked");
+    expect(locked.scaleDeltaLog ?? 0).toBeGreaterThan(0);
+
+    // Pull further out, then calmly open fingers (pinchDist 0.098 -> ratio ~0.64) while relaxing hands
+    engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.3, cy: 0.5, open: true, pinchDist: 0.015 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.7, cy: 0.5, open: true, pinchDist: 0.015 }),
+      ],
+      face: faceRef,
+      timestampMs: 164,
+    });
+    engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.3, cy: 0.5, open: true, pinchDist: 0.075 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.7, cy: 0.5, open: true, pinchDist: 0.075 }),
+      ],
+      face: faceRef,
+      timestampMs: 196,
+    });
+    const released = engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.31, cy: 0.5, open: true, pinchDist: 0.1 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.69, cy: 0.5, open: true, pinchDist: 0.1 }),
+      ],
+      face: faceRef,
+      timestampMs: 228,
+    });
+    expect(released.gesture).toBe("idle");
+    expect(released.scaleDeltaLog ?? 0).toBe(0);
+    expect(released.connection).toBeNull();
+  });
+
+  it("enforces 0.012 clutch deadzone on 1H pinch-drag with depth-poke, promotes mid-drag to 2H zoom in 0ms, and blocks lateral waves", () => {
+    const engine = new SpatialGestureEngine();
+    const skyProfile: UxProfileConfig = {
+      ...DEFAULT_UX_PROFILE,
+      bimanualGraceMs: 48,
+      bindings: {
+        ...DEFAULT_UX_PROFILE.bindings,
+        aim: "palm-center",
+        select: "depth-poke",
+        pan: "pinch-drag",
+        zoom: "two-hand-pinch",
+        close: "shake-cancel",
+      },
+      enabledChannels: {
+        ...DEFAULT_UX_PROFILE.enabledChannels,
+        aim: true,
+        select: true,
+        pan: true,
+        zoom: true,
+        grabThrow: false,
+        close: true,
+      },
+    };
+    const hROpen = makeHand({ id: "R", handedness: "Right", cx: 0.75, cy: 0.5, open: true, pinchDist: 0.14 });
+
+    // 1. Hand 2 resting open -> Hand 1 pinches in place -> ZERO bimanual stall & ZERO panDelta inside 0.012 clutch!
+    engine.update({
+      hands: [makeHand({ id: "L", handedness: "Left", cx: 0.35, cy: 0.5, open: true, pinchDist: 0.14 }), hROpen],
+      timestampMs: 100,
+      uxProfile: skyProfile,
+    });
+    const p1 = engine.update({
+      hands: [makeHand({ id: "L", handedness: "Left", cx: 0.35, cy: 0.5, open: true, pinchDist: 0.01 }), hROpen],
+      timestampMs: 132,
+      uxProfile: skyProfile,
+    });
+    expect(p1.diagnostics?.bimanualGraceActive).toBe(false);
+    expect(p1.connection).toBeNull();
+
+    const pMicro = engine.update({
+      hands: [makeHand({ id: "L", handedness: "Left", cx: 0.352, cy: 0.5, open: true, pinchDist: 0.01 }), hROpen],
+      timestampMs: 164,
+      uxProfile: skyProfile,
+    });
+    expect(Math.abs(pMicro.panDelta?.x ?? 0)).toBe(0);
+
+    // 2. Deliberate drag past 0.012 clutch -> smooth 1H pan, then Hand 2 pinches mid-drag -> 0ms promotion to 2H zoom!
+    const dragging = engine.update({
+      hands: [makeHand({ id: "L", handedness: "Left", cx: 0.41, cy: 0.5, open: true, pinchDist: 0.01 }), hROpen],
+      timestampMs: 196,
+      uxProfile: skyProfile,
+    });
+    expect(dragging.gesture).toBe("grab-pan");
+
+    const promoted = engine.update({
+      hands: [
+        makeHand({ id: "L", handedness: "Left", cx: 0.41, cy: 0.5, open: true, pinchDist: 0.01 }),
+        makeHand({ id: "R", handedness: "Right", cx: 0.75, cy: 0.5, open: true, pinchDist: 0.01 }),
+      ],
+      timestampMs: 228,
+      uxProfile: skyProfile,
+    });
+    expect(promoted.gesture).toBe("two-hand-scale");
+    expect(promoted.connection?.phase).toBe("locked");
+
+    // 3. Fast lateral open-hand wave -> ZERO pan, ZERO clicks, ZERO zoom!
+    engine.reset();
+    let waveTap = 0;
+    let maxWavePan = 0;
+    for (let i = 0; i < 6; i++) {
+      const out = engine.update({
+        hands: [
+          makeHand({
+            id: "L",
+            handedness: "Left",
+            cx: 0.25 + i * 0.09,
+            cy: 0.5,
+            open: true,
+            pinchDist: 0.14,
+          }),
+        ],
+        timestampMs: 500 + i * 33,
+        uxProfile: skyProfile,
+      });
+      waveTap = out.primaryTapSeq;
+      maxWavePan = Math.max(maxWavePan, Math.abs(out.panDelta?.x ?? 0));
+    }
+    expect(waveTap).toBe(0);
+    expect(maxWavePan).toBe(0);
+  });
+
+  it("uses body-relative Depth Push (rejects whole-body lean-in, fires on arm thrust) and strict AND Head-Shake without affect", () => {
+    const engine = new SpatialGestureEngine();
+    const skyProfile: UxProfileConfig = {
+      ...DEFAULT_UX_PROFILE,
+      bindings: {
+        ...DEFAULT_UX_PROFILE.bindings,
+        aim: "palm-center",
+        select: "depth-poke",
+        pan: "pinch-drag",
+        zoom: "two-hand-pinch",
+        close: "shake-cancel",
+      },
+      enabledChannels: {
+        ...DEFAULT_UX_PROFILE.enabledChannels,
+        aim: true,
+        select: true,
+        pan: true,
+        zoom: true,
+        grabThrow: false,
+        close: true,
+      },
+    };
+
+    const makeDepthGrid = (torsoVal: number, palmVal: number) => {
+      const w = 16;
+      const h = 16;
+      const grid = new Uint8Array(w * h);
+      grid.fill(Math.round(torsoVal * 255));
+      // Palm sits around (0.65, 0.5) -> cols 9..12, rows 6..10
+      for (let y = 6; y <= 10; y++) {
+        for (let x = 9; x <= 12; x++) {
+          grid[y * w + x] = Math.round(palmVal * 255);
+        }
+      }
+      return {
+        width: w,
+        height: h,
+        gridBase64: Buffer.from(grid).toString("base64"),
+        mode: "relative" as const,
+        subjectDepthNorm: torsoVal,
+        subjectDepthM: null,
+      };
+    };
+
+    // 1. Whole-body lean-in (both torso & palm move closer together from 0.42 -> 0.68, hand/face ratio constant) -> 0 false selects!
+    let tapAfterLean = 0;
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5;
+      const depthVal = 0.42 + f * 0.26;
+      const faceScale = 0.2 + f * 0.08;
+      const handScale = 0.14 * (faceScale / 0.2);
+      const out = engine.update({
+        hands: [{ ...makeHand({ cx: 0.65, cy: 0.5, open: true, pinchDist: 0.14 }), scaleNorm: handScale }],
+        face: { center: { x: 0.35, y: 0.35 }, scaleNorm: faceScale, yawDeg: 0, pitchDeg: 0, rollDeg: 0 },
+        depth: makeDepthGrid(depthVal, depthVal + 0.03),
+        timestampMs: 100 + i * 33,
+        uxProfile: skyProfile,
+      });
+      tapAfterLean = out.primaryTapSeq;
+    }
+    expect(tapAfterLean).toBe(0);
+
+    // 2. Deliberate arm thrust forward (torso steady at 0.48, palm pushes forward 0.51 -> 0.72, velocity freezes baseline!) -> fires!
+    let tapAfterThrust = 0;
+    for (let i = 0; i < 7; i++) {
+      const f = i / 6;
+      const palmVal = 0.51 + f * 0.22;
+      const out = engine.update({
+        hands: [{ ...makeHand({ cx: 0.65, cy: 0.5, open: true, pinchDist: 0.14 }), scaleNorm: 0.14 + f * 0.05 }],
+        face: { center: { x: 0.35, y: 0.35 }, scaleNorm: 0.2, yawDeg: 0, pitchDeg: 0, rollDeg: 0 },
+        depth: makeDepthGrid(0.48, palmVal),
+        timestampMs: 400 + i * 33,
+        uxProfile: skyProfile,
+      });
+      tapAfterThrust = out.primaryTapSeq;
+    }
+    expect(tapAfterThrust).toBe(1);
+
+    // 3. Casual glance left & back (only 1 reversal, NO affect plugin) -> 0 dismissals!
+    const glanceYaws = [0, -10, -18, -11, -3, 0];
+    let dismissCount = 0;
+    for (let i = 0; i < glanceYaws.length; i++) {
+      const out = engine.update({
+        hands: [],
+        face: { center: { x: 0.5, y: 0.4 }, scaleNorm: 0.22, yawDeg: glanceYaws[i], pitchDeg: 0, rollDeg: 0 },
+        affect: null,
+        timestampMs: 1200 + i * 80,
+        uxProfile: skyProfile,
+      });
+      dismissCount = out.dismissSeq;
+    }
+    expect(dismissCount).toBe(0);
+
+    // 4. Deliberate 2-reversal head shake (0 -> -16 -> +14 -> 0 within 450ms, affect: null!) -> fires dismissSeq = 1!
+    const shakeYaws = [0, -9, -16, 4, 14, 1];
+    for (let i = 0; i < shakeYaws.length; i++) {
+      const out = engine.update({
+        hands: [],
+        face: { center: { x: 0.5, y: 0.4 }, scaleNorm: 0.22, yawDeg: shakeYaws[i], pitchDeg: 0, rollDeg: 0 },
+        affect: null,
+        timestampMs: 2400 + i * 80,
+        uxProfile: skyProfile,
+      });
+      dismissCount = out.dismissSeq;
+    }
+    expect(dismissCount).toBe(1);
+  });
+
+  it("absorbs da2-coreml hand-entry temporal ramp during 180ms settle window (0 false depth-poke clicks on entry)", () => {
+    const engine = new SpatialGestureEngine();
+    const depthProfile: UxProfileConfig = {
+      ...DEFAULT_UX_PROFILE,
+      bindings: {
+        ...DEFAULT_UX_PROFILE.bindings,
+        aim: "palm-center",
+        select: "depth-poke",
+        pan: "pinch-drag",
+        zoom: "two-hand-pinch",
+      },
+      enabledChannels: {
+        ...DEFAULT_UX_PROFILE.enabledChannels,
+        aim: true,
+        select: true,
+      },
+    };
+
+    const makeDepthGrid = (torsoVal: number, palmVal: number) => {
+      const w = 16;
+      const h = 16;
+      const grid = new Uint8Array(w * h);
+      grid.fill(Math.round(torsoVal * 255));
+      for (let y = 6; y <= 10; y++) {
+        for (let x = 9; x <= 12; x++) {
+          grid[y * w + x] = Math.round(palmVal * 255);
+        }
+      }
+      return {
+        width: w,
+        height: h,
+        gridBase64: Buffer.from(grid).toString("base64"),
+        mode: "relative" as const,
+        subjectDepthNorm: torsoVal,
+        subjectDepthM: null,
+      };
+    };
+
+    // 1. Hand enters frame calmly while da2-coreml temporal filter ramps palm depth 0.427 -> 0.56 over 150ms
+    const entryRamp = [0.427, 0.47, 0.51, 0.54, 0.56];
+    let tapOnEntry = 0;
+    for (let i = 0; i < entryRamp.length; i++) {
+      const out = engine.update({
+        hands: [{ ...makeHand({ cx: 0.65, cy: 0.5, open: true, pinchDist: 0.14 }), scaleNorm: 0.14 }],
+        face: { center: { x: 0.35, y: 0.35 }, scaleNorm: 0.2, yawDeg: 0, pitchDeg: 0, rollDeg: 0 },
+        depth: makeDepthGrid(0.48, entryRamp[i]),
+        timestampMs: 100 + i * 35,
+        uxProfile: depthProfile,
+      });
+      tapOnEntry = out.primaryTapSeq;
+    }
+    // Zero false triggers during the 180ms entry settle window!
+    expect(tapOnEntry).toBe(0);
+
+    // 2. Hold steady past 180ms settle (t = 300..360) -> still 0 clicks
+    for (let t = 300; t <= 360; t += 30) {
+      const out = engine.update({
+        hands: [{ ...makeHand({ cx: 0.65, cy: 0.5, open: true, pinchDist: 0.14 }), scaleNorm: 0.14 }],
+        face: { center: { x: 0.35, y: 0.35 }, scaleNorm: 0.2, yawDeg: 0, pitchDeg: 0, rollDeg: 0 },
+        depth: makeDepthGrid(0.48, 0.56),
+        timestampMs: t,
+        uxProfile: depthProfile,
+      });
+      expect(out.primaryTapSeq).toBe(0);
+    }
+
+    // 3. Deliberate forward thrust from settled hover (0.56 -> 0.78) -> triggers cleanly!
+    let tapAfterPush = 0;
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5;
+      const out = engine.update({
+        hands: [{ ...makeHand({ cx: 0.65, cy: 0.5, open: true, pinchDist: 0.14 }), scaleNorm: 0.14 + f * 0.05 }],
+        face: { center: { x: 0.35, y: 0.35 }, scaleNorm: 0.2, yawDeg: 0, pitchDeg: 0, rollDeg: 0 },
+        depth: makeDepthGrid(0.48, 0.56 + f * 0.22),
+        timestampMs: 400 + i * 33,
+        uxProfile: depthProfile,
+      });
+      tapAfterPush = out.primaryTapSeq;
+    }
+    expect(tapAfterPush).toBe(1);
   });
 });

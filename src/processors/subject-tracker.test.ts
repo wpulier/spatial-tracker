@@ -100,5 +100,24 @@ describe("MultiSubjectTracker & Anti-Hijack Operator Lock", () => {
     expect(res.primarySubjectId).toBe("S1");
     expect(res.subjects.find((s) => s.trackId === "S1")?.isPrimaryOperator).toBe(true);
     expect(res.subjects.find((s) => s.trackId === "S2")?.isPrimaryOperator).toBe(false);
+    // Strict zero-leak: bystander waving behind must NEVER leak into primaryHands or primaryFace!
+    expect(res.primaryHands).toEqual([]);
+    expect(res.primaryFace?.center.x).toBeCloseTo(0.5, 2);
+
+    // Distant tiny bystander hand directly behind operator's shoulder (scaleNorm 0.05 vs operator face 0.22)
+    // is rejected by the 3-factor anthropometric scale gate and NEVER attaches to the operator!
+    const tinyBehindHand = {
+      ...makeSimpleHand("tiny-bg-hand", 0.52, 0.35),
+      scaleNorm: 0.05,
+    };
+    const res2 = tracker.update({
+      poses: [mainPose],
+      faces: [mainFace],
+      hands: [tinyBehindHand],
+      timestampMs: 560,
+      calibration: DEFAULT_CALIBRATION,
+    });
+    expect(res2.primarySubjectId).toBe("S1");
+    expect(res2.primaryHands).toEqual([]);
   });
 });

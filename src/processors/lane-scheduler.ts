@@ -106,6 +106,14 @@ export function extractNativeAneCameraTasks(cfg: SpatialTrackerConfig): {
     }
     void mod;
   }
+  // Keep Stage-0 single-operator isolation alive when `subjects` is enabled on native-ane
+  if (cfg.router.subjects?.enabled) {
+    for (const isoTask of ["person-instances", "body2d"] as const) {
+      if (!tasks.includes(isoTask)) {
+        tasks.push(isoTask);
+      }
+    }
+  }
   const sorted = [...tasks].sort();
   return { tasks: sorted, signature: sorted.join(",") };
 }

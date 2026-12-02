@@ -6,6 +6,7 @@ single-IPC ANE batching metadata, and `.unload()` hooks for idle memory reclamat
 from __future__ import annotations
 
 import importlib.util
+import math
 from pathlib import Path
 import time
 from typing import Any
@@ -66,26 +67,69 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         status_detail=lambda ok: "macOS ANE multi-person hand worker LIVE (up to 6 hands)" if ok else "Run make setup-apple (~2s swiftc)",
     ))
 
+    def _remap_hands_from_crop(
+        hands: list[dict[str, Any]],
+        crop_rect: tuple[float, float, float, float],
+    ) -> list[dict[str, Any]]:
+        x0, y0, cw, ch = crop_rect
+        out: list[dict[str, Any]] = []
+        for h in hands:
+            hc = dict(h)
+            lms = h.get("landmarks") or []
+            if len(lms) >= 21:
+                remapped = [
+                    {
+                        **lm,
+                        "x": round(max(0.0, min(1.0, x0 + float(lm.get("x", 0.5)) * cw)), 4),
+                        "y": round(max(0.0, min(1.0, y0 + float(lm.get("y", 0.5)) * ch)), 4),
+                    }
+                    for lm in lms
+                ]
+                hc["landmarks"] = remapped
+                w0, t4, i5, i8, m9, r13, p17 = (
+                    remapped[0], remapped[4], remapped[5], remapped[8], remapped[9], remapped[13], remapped[17]
+                )
+                hc["palmCenter"] = {
+                    "x": round((w0["x"] + i5["x"] + m9["x"] + r13["x"] + p17["x"]) / 5.0, 4),
+                    "y": round((w0["y"] + i5["y"] + m9["y"] + r13["y"] + p17["y"]) / 5.0, 4),
+                }
+                hc["indexTip"] = {"x": i8["x"], "y": i8["y"]}
+                hc["pinchDistance"] = round(math.hypot(t4["x"] - i8["x"], t4["y"] - i8["y"]), 4)
+                hc["scaleNorm"] = round(max(0.03, math.hypot(w0["x"] - m9["x"], w0["y"] - m9["y"])), 4)
+            out.append(hc)
+        return out
+
     def _run_py_mp_hands(ctx: InferContext, patch: dict[str, Any]) -> float | None:
         p = ctx.params_for("backend:mediapipe-hands", "hands")
         max_h = int(p.get("maxHands", 2))
-        min_c = float(p.get("minConfidence", 0.5))
+        min_c = float(p.get("minConfidence", 0.55))
         t0 = time.perf_counter()
         mp_hands = router._sota.run_mediapipe_hands(
-            ctx.infer_jpeg,
+            ctx.operator_hands_crop_jpeg or ctx.operator_isolated_jpeg or ctx.infer_jpeg,
             ctx.mirror_x,
-            img_bgr=ctx.get_bgr(),
+            img_bgr=ctx.get_operator_hands_bgr(),
             max_hands=max_h,
             min_conf=min_c,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if mp_hands is None:
             return None
+        crop_rect = ctx.operator_hands_crop_rect or p.get("_operatorCropRect")
+        if isinstance(crop_rect, (list, tuple)) and len(crop_rect) == 4:
+            mp_hands = _remap_hands_from_crop(
+                mp_hands,
+                (float(crop_rect[0]), float(crop_rect[1]), float(crop_rect[2]), float(crop_rect[3])),
+            )
         patch["hands"] = mp_hands
         patch["activeEngines"]["hands"] = "backend:mediapipe-hands"
         patch["timingsMs"]["backend:mediapipe-hands"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["hands"] = {
-            "appliedParams": {"mode": "VIDEO", "maxHands": max_h, "minConfidence": min_c},
+            "appliedParams": {
+                "mode": "VIDEO",
+                "maxHands": max_h,
+                "minConfidence": min_c,
+                "operatorIsolated": bool(ctx.operator_isolated_jpeg or crop_rect),
+            },
             "ignoredParams": [],
         }
         return dt
@@ -433,13 +477,15 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         p = ctx.params_for("backend:rtmw3d", "pose")
         rtm_mode = str(p.get("rtmMode") or "balanced")
         dev = str(p.get("device") or "auto")
+        op_bbox = ctx.operator_bbox_norm if isinstance(ctx.operator_bbox_norm, dict) else p.get("_operatorBboxNorm")
         t0 = time.perf_counter()
         res = router._sota.run_rtmw3d(
-            ctx.infer_jpeg,
+            ctx.operator_isolated_jpeg or ctx.infer_jpeg,
             ctx.mirror_x,
-            img_bgr=ctx.get_bgr(),
+            img_bgr=ctx.get_operator_bgr(),
             mode=rtm_mode,
             device=dev,
+            operator_bbox_norm=op_bbox if isinstance(op_bbox, dict) else None,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if res is None:

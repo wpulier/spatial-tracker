@@ -107,7 +107,7 @@ export const ZOOM_CURVE_PRESETS: Record<
   "sky-telescope": {
     presetId: "sky-telescope",
     referenceMode: "body-head",
-    deadzoneUnits: 0.06,
+    deadzoneUnits: 0.038,
     smallPullMult: 10,
     headWidthMult: 30,
     shoulderWidthMult: 100,

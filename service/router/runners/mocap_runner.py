@@ -243,28 +243,46 @@ class MocapRunner:
         mode: str = "balanced",
         device: str = "auto",
         mirror_x: bool = False,
+        operator_bbox_norm: dict[str, float] | None = None,
     ) -> dict[str, Any] | None:
-        """Multi-person 133-pt Whole-Body 3D (body + 6 feet + 68 face + 42 hands)."""
+        """Multi-person (or strict single-operator ROI) 133-pt Whole-Body 3D (body + 6 feet + 68 face + 42 hands)."""
         model = self._ensure_rtmw(mode=mode, device=device)
         if model is None:
             return None
         h, w = img_bgr.shape[:2]
         # Keypoint-guided tracking between periodic YOLOX refreshes:
         # `pose_model` (RTMW3D-x) runs in ~48ms on CoreML, whereas `yolox_m` CPU detection takes ~550ms.
-        # Refresh full detection on first frame, resolution change, empty tracking, or every ~1.2s / 18 frames.
+        # When Stage-0 Single-Operator Isolation supplies `operator_bbox_norm`, pass it directly to
+        # `pose_sub` so mocap runs STRICTLY on the locked operator and ignores all bystanders!
         now_mono = time.monotonic()
         pose_sub = getattr(model, "pose_model", None)
         det_sub = getattr(model, "det_model", None)
+        explicit_op_bbox: list[list[float]] | None = None
+        if isinstance(operator_bbox_norm, dict) and pose_sub is not None:
+            ox = max(0.0, min(0.95, float(operator_bbox_norm.get("x", 0.0))))
+            oy = max(0.0, min(0.95, float(operator_bbox_norm.get("y", 0.0))))
+            ow = max(0.08, min(1.0 - ox, float(operator_bbox_norm.get("w", 0.5))))
+            oh = max(0.10, min(1.0 - oy, float(operator_bbox_norm.get("h", 0.6))))
+            explicit_op_bbox = [[ox * w, oy * h, (ox + ow) * w, (oy + oh) * h]]
+
         need_det = (
-            pose_sub is None
-            or det_sub is None
-            or not self._rtmw_tracked_bboxes
-            or self._rtmw_last_shape != (h, w)
-            or self._rtmw_det_frame_idx >= 24
-            or (now_mono - self._rtmw_last_det_mono) >= 2.5
+            explicit_op_bbox is None
+            and (
+                pose_sub is None
+                or det_sub is None
+                or not self._rtmw_tracked_bboxes
+                or self._rtmw_last_shape != (h, w)
+                or self._rtmw_det_frame_idx >= 24
+                or (now_mono - self._rtmw_last_det_mono) >= 2.5
+            )
         )
         used_tracked_bbox = False
-        if not need_det and pose_sub is not None:
+        if explicit_op_bbox is not None and pose_sub is not None:
+            res = pose_sub(img_bgr, bboxes=explicit_op_bbox)
+            self._rtmw_tracked_bboxes = explicit_op_bbox
+            self._rtmw_last_shape = (h, w)
+            used_tracked_bbox = True
+        elif not need_det and pose_sub is not None:
             res = pose_sub(img_bgr, bboxes=self._rtmw_tracked_bboxes)
             self._rtmw_det_frame_idx += 1
             used_tracked_bbox = True

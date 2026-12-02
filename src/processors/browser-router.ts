@@ -289,6 +289,41 @@ export class BrowserPerceptionRouter {
   }
 
   /**
+   * Pre-warms active browser WASM/WebGPU plugins (and browser fallbacks when backend is offline)
+   * silently ahead of live camera start so Hands/Face are ready on Frame 0.
+   */
+  preloadActiveModels(
+    router: RouterConfigMap,
+    calibration?: SpatialCalibrationConfig,
+  ): void {
+    const targets = new Set<string>();
+    for (const [rawCat, slot] of Object.entries(router)) {
+      if (!slot) continue;
+      const forcePreprocess = rawCat === "preprocess" && Boolean(calibration?.darkRoomBoost);
+      if (!slot.enabled && !forcePreprocess) continue;
+      if (slot.primaryEngineId.startsWith("browser:") && this.plugins.has(slot.primaryEngineId)) {
+        targets.add(slot.primaryEngineId);
+      } else if (slot.fallbackEngineId?.startsWith("browser:") && this.plugins.has(slot.fallbackEngineId)) {
+        targets.add(slot.fallbackEngineId);
+      }
+    }
+    // Always pre-warm MediaPipe Hands when hands are enabled (even as instant fallback)
+    if (router.hands?.enabled && this.plugins.has("browser:mediapipe-hands")) {
+      targets.add("browser:mediapipe-hands");
+    }
+    for (const pluginId of targets) {
+      const plugin = this.plugins.get(pluginId);
+      if (plugin && !plugin.isLoaded() && !plugin.isWarming()) {
+        try {
+          plugin.warmup?.(this.pluginCtx);
+        } catch {
+          // best-effort silent preload
+        }
+      }
+    }
+  }
+
+  /**
    * Executes whichever categories are routed to browser plugins for this frame.
    */
   processFrame(params: {
@@ -470,13 +505,30 @@ export class BrowserPerceptionRouter {
         : this.sampleDownscaledRgba(source, 160, 90)
       : null;
 
+    const isolateSingleOperator =
+      Boolean(router.subjects?.enabled) && calibration.operatorLockMode !== "multi-user";
+
     for (const { plugin, categories } of executionOrder) {
       this.lastUsedAtMs.set(plugin.descriptor.id, timestampMs);
-      const modelParams = resolveEffectiveModelParams(
+      const rawModelParams = resolveEffectiveModelParams(
         plugin.categoryId,
         plugin.descriptor.id,
         calibration.modelParams,
       );
+      // When isolating a single operator in browser fallback mode, ensure MediaPipe Hands/Face
+      // inspect up to 4 slots so background bystanders never steal the top-2 slots before MultiSubjectTracker filters.
+      const modelParams =
+        isolateSingleOperator && plugin.descriptor.id === "browser:mediapipe-hands"
+          ? {
+              ...rawModelParams,
+              maxHands: Math.max(4, Number(rawModelParams?.maxHands ?? 2)),
+            }
+          : isolateSingleOperator && plugin.descriptor.id === "browser:mediapipe-face"
+            ? {
+                ...rawModelParams,
+                maxFaces: Math.max(4, Number(rawModelParams?.maxFaces ?? 2)),
+              }
+            : rawModelParams;
       let patch: BrowserFramePatch | null = null;
       try {
         patch = plugin.runFrame(

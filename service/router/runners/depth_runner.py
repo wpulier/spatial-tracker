@@ -218,17 +218,26 @@ class DepthRunner:
                 z_small = z_a * z_small + (1.0 - z_a) * st.prev_metric_z
             st.prev_metric_z = z_small.copy() if temporal_smooth else None
         else:
-            # Relative disparity models: smooth lo/hi percentile bounds asymmetrically BEFORE scaling
+            # Relative disparity models: body-anchored foreground headroom + calm EMA
+            # Reserving headroom above the sitting body (p88) keeps torso ~60-66% so pushing
+            # a hand forward surges cleanly into 85-100% without ceiling compression or scene pumping!
             lo_pct = max(0.0, min(45.0, float(near_percentile)))
             hi_pct = max(lo_pct + 10.0, min(100.0, float(far_percentile)))
             raw_lo = float(np.percentile(disp_small, lo_pct))
-            raw_hi = float(np.percentile(disp_small, hi_pct))
+            hi_val = float(np.percentile(disp_small, hi_pct))
+            default_headroom = hi_pct >= 95.0
+            if default_headroom:
+                body_val = float(np.percentile(disp_small, 88.0))
+                peak_val = float(np.percentile(disp_small, 99.6))
+                near_peak = max(hi_val, peak_val)
+                headroom_hi = raw_lo + max(1e-4, body_val - raw_lo) * 1.55
+                raw_hi = max(near_peak, headroom_hi)
+            else:
+                raw_hi = hi_val
 
             if temporal_smooth and st.lo_ema is not None and st.hi_ema is not None:
-                # Slow symmetric tracking on far floor; faster expansion + slow release on near ceiling
-                # so raising a hand smoothly brightens the hand without pumping the torso/room!
-                lo_a = 0.06
-                hi_a = 0.14 if raw_hi > st.hi_ema else 0.045
+                lo_a = 0.05
+                hi_a = 0.05 if raw_hi > st.hi_ema else 0.03
                 st.lo_ema = lo_a * raw_lo + (1.0 - lo_a) * st.lo_ema
                 st.hi_ema = hi_a * raw_hi + (1.0 - hi_a) * st.hi_ema
             else:

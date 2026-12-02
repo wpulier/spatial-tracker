@@ -257,20 +257,37 @@ func stabilizeCoremlDepthGrid(
         globalVisionState.coremlDepthStates[engineId] = st
     }
 
-    // 1. Percentile bounds with smooth asymmetric EMA (eliminates whole-frame color pumping!)
+    // 1. Body-anchored foreground-headroom percentile bounds + calm EMA
+    // Reserving headroom above the sitting body (p88) prevents a person's torso from saturating at
+    // 90-100%, keeping 30-40% clean dynamic range so pushing a hand forward surges unmistakably!
     let sorted = rawDisparity.sorted()
     let loPct = max(0.0, min(45.0, nearPercentile))
     let hiPct = max(loPct + 10.0, min(100.0, farPercentile))
     let loIdx = min(n - 1, max(0, Int((loPct / 100.0) * Double(n - 1))))
     let hiIdx = min(n - 1, max(0, Int((hiPct / 100.0) * Double(n - 1))))
-    let rawLo = sorted[loIdx]
-    let rawHi = sorted[hiIdx]
+    let bodyIdx = min(hiIdx, max(loIdx, Int(0.88 * Double(n - 1))))
+    let peakIdx = min(n - 1, max(hiIdx, Int(0.996 * Double(n - 1))))
+    let rawLo: Double
+    let rawHi: Double
+    if isMetric {
+        let obsFar = sorted[loIdx]
+        let obsNear = max(sorted[hiIdx], sorted[peakIdx])
+        rawLo = 0.65 * min(obsFar, 0.36) + 0.35 * obsFar
+        rawHi = max(rawLo + 0.45, 0.55 * max(obsNear, 1.85) + 0.45 * obsNear)
+    } else {
+        rawLo = sorted[loIdx]
+        let defaultHeadroom = hiPct >= 95.0
+        let nearPeak = defaultHeadroom ? max(sorted[hiIdx], sorted[peakIdx]) : sorted[hiIdx]
+        let bodySpan = max(1e-4, sorted[bodyIdx] - rawLo)
+        let headroomHi = defaultHeadroom ? (rawLo + bodySpan * 1.55) : nearPeak
+        rawHi = max(nearPeak, headroomHi)
+    }
 
     let loVal: Double
     let hiVal: Double
     if let prevLo = st.loEma, let prevHi = st.hiEma {
-        let loA = 0.06
-        let hiA = rawHi > prevHi ? 0.14 : 0.045
+        let loA = isMetric ? 0.04 : 0.05
+        let hiA = rawHi > prevHi ? 0.05 : 0.03
         loVal = loA * rawLo + (1.0 - loA) * prevLo
         hiVal = hiA * rawHi + (1.0 - hiA) * prevHi
     } else {
