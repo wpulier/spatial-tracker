@@ -74,3 +74,16 @@ test("promoting a winner edits only the changed settings in the defaults, and bu
   assert.equal(hubPatch.calibrationOverrides.pinchThreshold, 0.065);
   assert.equal(hubPatch.zoomCurvePreset, undefined, "the hub project has no zoomCurvePreset field");
 });
+
+test("a better gesture variant is only promotable with enough evidence", async () => {
+  const { gestureVariantPromotable } = await import("./experiment-matrix.mjs");
+  const good = { expected: 12, missRate: 0.05, phantomsPerMin: 0 };
+  const base = { expected: 14, missRate: 0.2, phantomsPerMin: 1 };
+  assert.equal(gestureVariantPromotable({ verdict: "BETTER", candRates: good, baseRates: base, reproducibility: "CLEAN_COMMIT" }).promotable, true);
+  const oneClip = gestureVariantPromotable({ verdict: "BETTER", candRates: { ...good, expected: 1 }, baseRates: base, reproducibility: "CLEAN_COMMIT" });
+  assert.equal(oneClip.promotable, false);
+  assert.match(oneClip.reasons.join(), /only 1 deliberate actions of the new gesture/);
+  assert.equal(gestureVariantPromotable({ verdict: "BETTER", candRates: good, baseRates: base, reproducibility: "UNREPRODUCIBLE_DIRTY" }).promotable, false);
+  const noNegatives = gestureVariantPromotable({ verdict: "BETTER", candRates: { ...good, phantomsPerMin: null }, baseRates: base, reproducibility: "CLEAN_COMMIT" });
+  assert.match(noNegatives.reasons.join(), /phantoms are unknown/);
+});

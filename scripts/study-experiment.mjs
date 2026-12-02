@@ -29,6 +29,7 @@ import {
   clipsForConfig,
   compareGestureRates,
   expandExperiment,
+  gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
@@ -218,8 +219,14 @@ async function runExperiment(o) {
         return { action: a, candRates, baseRates, ...compareGestureRates(candRates, baseRates) };
       });
       row.verdict = verdicts.every((v) => v.verdict === "BETTER") ? "BETTER" : verdicts.some((v) => v.verdict === "NO_DATA") ? "NO_DATA" : verdicts.map((v) => v.verdict).join("/");
-      row.summary = verdicts.map((v) => `${v.action}: ${v.reason}`).join("; ");
+      const minExpected = Number(spec.minGestureActions ?? 10);
+      const gates = verdicts.map((v) => gestureVariantPromotable({ verdict: v.verdict, candRates: v.candRates, baseRates: v.baseRates, reproducibility, minExpected }));
       row.eligible = row.verdict === "BETTER";
+      row.promotable = gates.every((g) => g.promotable);
+      const blockers = [...new Set(gates.flatMap((g) => g.reasons).filter((r) => !r.startsWith("verdict ")))];
+      row.summary = [verdicts.map((v) => `${v.action}: ${v.reason}`).join("; "), row.eligible && !row.promotable ? `not promotable: ${blockers.join("; ")}` : null]
+        .filter(Boolean)
+        .join(" · ");
       row.gestureRates = verdicts;
     } else if (goal && spec.hypothesis) {
       const candPooled = poolScenarioMetrics(clips.map((c) => scores[config.id][c.id]?.eval).filter(Boolean));
@@ -266,7 +273,7 @@ async function runExperiment(o) {
         candidate: { desc: r.config.label, changes: r.config.changes.map(({ path: p, value }) => ({ path: p, value })), runId: r.runId },
         experimentId: spec.id,
         verdict: r.verdict,
-        promotable: Boolean(r.promotable) || r.verdict === "BETTER",
+        promotable: Boolean(r.promotable),
         summary: [r.summary, ...(r.notes || [])].filter(Boolean).join(" · ") || null,
         hypothesis: spec.hypothesis || null,
         goal: o.goalPath || null,
