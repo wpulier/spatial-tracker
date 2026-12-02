@@ -121,8 +121,14 @@ function toScreen2DPoints(
 
 /**
  * Computes scale-invariant distal-pad pinch ratio between thumb (`[3]->[4]`) and any finger
- * (`[dip]->[tip]`), fusing monocular 3D `worldLandmarks` with aspect-corrected 2D screen
- * contact when the palm faces the camera and the tips are not foreshortened apart in Z.
+ * (`[dip]->[tip]`) using palm-plane-consistent 2D/3D fusion:
+ * - Palm/back facing camera (`|palmFacing| >= 0.30`) without straight-at-camera foreshortening:
+ *   thumb and finger are coplanar in the image plane, so crisp aspect-corrected 2D distal-pad
+ *   contact (`ratio2D`) is authoritative — immune to both MediaPipe's monocular Z hallucination
+ *   on touching fingers (`dz ~ 0.45–0.65`) AND downward 3D bias on relaxed open palms.
+ * - Straight-at-camera foreshortening (`dzNorm > 0.72` or `fingerProjectZ > 0.45 && dzNorm > 0.55`)
+ *   or edge-on hands (`|palmFacing| < 0.30`): engages full 3D depth separation (`ratio3D`) so
+ *   pointing straight at the lens never triggers a false pinch.
  */
 function computeFingerPinchRatio(params: {
   hand: SpatialHand;
@@ -137,42 +143,70 @@ function computeFingerPinchRatio(params: {
 }): number {
   const { hand, pts, is3D, handScale, palmFacing, aspectRatio, fingerDipIdx, fingerTipIdx } = params;
   const invScale = 1 / Math.max(0.03, handScale);
-  const dzNorm = is3D ? Math.abs(pts[4].z - pts[fingerTipIdx].z) * invScale : 0;
-  const zWeight = monocularPinchZWeight(palmFacing, is3D, dzNorm);
 
   const lms = hand.landmarks;
   const thumbDipOk = isJointVisible(lms[3]) && isJointVisible(lms[4]);
   const fingerDipOk = isJointVisible(lms[fingerDipIdx]) && isJointVisible(lms[fingerTipIdx]);
 
-  // Distal 35% of terminal phalanx (0.65..1.0) rejects mid-finger accidental crossings during waves
+  // Crisp aspect-corrected 2D distal-pad contact (distal 35% of terminal phalanx: 0.65..1.0)
+  const s2d = params.screen2D ?? toScreen2DPoints(hand, aspectRatio);
+  const p2 = s2d.pts2D;
+  const sa0 = thumbDipOk ? lerp3(p2[3], p2[4], 0.65) : p2[4];
+  const sa1 = p2[4];
+  const sb0 = fingerDipOk ? lerp3(p2[fingerDipIdx], p2[fingerTipIdx], 0.65) : p2[fingerTipIdx];
+  const sb1 = p2[fingerTipIdx];
+  const ratio2D = segmentToSegmentDistWeighted(sa0, sa1, sb0, sb1, 0) / s2d.scale2D;
+
+  if (!is3D) {
+    return ratio2D;
+  }
+
+  const dzNorm = Math.abs(pts[4].z - pts[fingerTipIdx].z) * invScale;
+  const fingerMcpIdx = Math.max(0, fingerDipIdx - 2);
+  // MediaPipe worldLandmarks uses -Z toward camera; positive fingerProjectZ = finger projecting at lens.
+  // A curled pinch arch (fingerStraightness ~ 1.15..1.40) cannot physically be pointing straight at the lens,
+  // whereas foreshortened straight-at-camera pointing has both extended finger (>1.55) and large Z projection.
+  const fingerProjectZ = (pts[fingerMcpIdx].z - pts[fingerTipIdx].z) * invScale;
+  const fingerStraightness =
+    dist3(pts[0], pts[fingerTipIdx]) / Math.max(0.02, dist3(pts[0], pts[fingerMcpIdx]));
+  const isForeshortenedPoint =
+    dzNorm > 0.82 || (fingerStraightness > 1.55 && fingerProjectZ > 0.45 && dzNorm > 0.52);
+
+  // Palm or back squarely facing camera with no straight-at-camera foreshortening -> 2D is coplanar truth!
+  if (
+    !isForeshortenedPoint &&
+    Math.abs(palmFacing) >= 0.3 &&
+    isJointVisible(lms[4]) &&
+    isJointVisible(lms[fingerTipIdx])
+  ) {
+    return ratio2D;
+  }
+
+  const zWeight = monocularPinchZWeight(palmFacing, true, dzNorm);
   const a0 = thumbDipOk ? lerp3(pts[3], pts[4], 0.65) : pts[4];
   const a1 = pts[4];
   const b0 = fingerDipOk ? lerp3(pts[fingerDipIdx], pts[fingerTipIdx], 0.65) : pts[fingerTipIdx];
   const b1 = pts[fingerTipIdx];
+  const ratio3D = segmentToSegmentDistWeighted(a0, a1, b0, b1, zWeight) * invScale;
 
-  const ratioPrimary = segmentToSegmentDistWeighted(a0, a1, b0, b1, zWeight) * invScale;
-
-  // Cross-verify with crisp 2D image-plane pad contact on monocular 3D rigs down to oblique angles
-  // (|palmFacing| >= 0.12), strictly gated to genuine 2D fingertip contact (ratio2D < 0.30)
-  // AND small 3D Z separation (dzNorm < 0.38) so waves & camera-pointing stay rejected while
-  // oblique real pinches never get trapped by phantom monocular Z error.
-  if (is3D && Math.abs(palmFacing) >= 0.12 && isJointVisible(lms[4]) && isJointVisible(lms[fingerTipIdx])) {
-    if (dzNorm < 0.38) {
-      const s2d = params.screen2D ?? toScreen2DPoints(hand, aspectRatio);
-      const p2 = s2d.pts2D;
-      const sa0 = thumbDipOk ? lerp3(p2[3], p2[4], 0.65) : p2[4];
-      const sa1 = p2[4];
-      const sb0 = fingerDipOk ? lerp3(p2[fingerDipIdx], p2[fingerTipIdx], 0.65) : p2[fingerTipIdx];
-      const sb1 = p2[fingerTipIdx];
-      const ratio2D = segmentToSegmentDistWeighted(sa0, sa1, sb0, sb1, 0) / s2d.scale2D;
-      if (ratio2D < 0.3) {
-        const fused2D = ratio2D * 1.08 + Math.max(0, dzNorm - 0.16) * 0.24;
-        return Math.min(ratioPrimary, fused2D);
-      }
-    }
+  if (isForeshortenedPoint) {
+    return Math.max(ratio3D, ratio2D);
   }
 
-  return ratioPrimary;
+  // Oblique hand (0.12 <= |palmFacing| < 0.30): fuse 2D contact ONLY for genuine touching fingers
+  // with bounded Z separation so oblique pinches catch cleanly without pulling open hands downward.
+  if (
+    Math.abs(palmFacing) >= 0.12 &&
+    dzNorm < 0.38 &&
+    ratio2D < 0.3 &&
+    isJointVisible(lms[4]) &&
+    isJointVisible(lms[fingerTipIdx])
+  ) {
+    const fused2D = ratio2D * 1.08 + Math.max(0, dzNorm - 0.16) * 0.24;
+    return Math.min(ratio3D, fused2D);
+  }
+
+  return Math.max(ratio3D, ratio2D * 0.92);
 }
 
 /** Returns bend angle in degrees (0° = completely straight continuation, 180° = folded back on itself) */
@@ -536,7 +570,7 @@ export function isIndexPointAnatomy(anatomy: HandAnatomy, wasPoint = false): boo
   const c = anatomy.fingerCurls;
   const idxMax = wasPoint ? 0.5 : 0.38;
   const backMin = wasPoint ? 0.36 : 0.5;
-  const minPinchRatio = wasPoint ? 0.38 : 0.46;
+  const minPinchRatio = wasPoint ? 0.30 : 0.36;
   return (
     c.index <= idxMax &&
     c.ring >= backMin &&
@@ -562,7 +596,7 @@ export function isOpenPalmAnatomy(
 ): boolean {
   const c = anatomy.fingerCurls;
   const curlMax = strictHold ? (wasOpenPalm ? 0.35 : 0.25) : wasOpenPalm ? 0.42 : 0.32;
-  const pinchMin = strictHold ? (wasOpenPalm ? 0.54 : 0.62) : wasOpenPalm ? 0.52 : 0.6;
+  const pinchMin = strictHold ? (wasOpenPalm ? 0.42 : 0.48) : wasOpenPalm ? 0.40 : 0.46;
   const allStraight =
     c.index <= curlMax && c.middle <= curlMax && c.ring <= curlMax && c.pinky <= curlMax;
   if (!allStraight || anatomy.pinchRatio < pinchMin) return false;
@@ -580,7 +614,7 @@ export function isOpenPalmAnatomy(
  */
 export function isSwipeWaveAnatomy(anatomy: HandAnatomy): boolean {
   if (isTrueFourFingerFist(anatomy, false)) return false;
-  if (anatomy.pinchRatio < 0.46) return false;
+  if (anatomy.pinchRatio < 0.36) return false;
   const c = anatomy.fingerCurls;
   const openCount =
     (c.index <= 0.52 ? 1 : 0) +
@@ -597,11 +631,11 @@ export function isRelaxedPinchAnatomy(
   wasPinching: boolean,
   velocityExitRatio?: number,
 ): boolean {
-  // Velocity-assisted release: when fingers deliberately open (+1.05/s, even calmly —
-  // not requiring a violent snap), exit crisply (~0.47) while steady holds stay sticky to `exitRatio`!
+  // Velocity-assisted release: when fingers deliberately open (+0.75/s, even calmly —
+  // not requiring a violent snap), exit crisply (~enter+0.015) while steady holds stay sticky to `exitRatio`!
   const thresh = wasPinching
-    ? anatomy.pinchClosingVel > 1.05
-      ? Math.min(exitRatio, velocityExitRatio ?? 0.47)
+    ? anatomy.pinchClosingVel > 0.75
+      ? Math.min(exitRatio, velocityExitRatio ?? enterRatio + 0.015)
       : exitRatio
     : enterRatio;
   if (anatomy.pinchRatio > thresh) return false;

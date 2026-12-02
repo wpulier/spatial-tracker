@@ -2113,35 +2113,37 @@ if args.contains("--camera") {
 let decoder = JSONDecoder()
 
 while let line = readLine() {
-    guard let lineData = line.data(using: .utf8),
-          let req = try? decoder.decode(WorkerRequest.self, from: lineData),
-          let imgData = Data(base64Encoded: req.jpegBase64),
-          let ciImage = CIImage(data: imgData) else {
-        emitJson(["ok": false])
-        continue
-    }
+    autoreleasepool {
+        guard let lineData = line.data(using: .utf8),
+              let req = try? decoder.decode(WorkerRequest.self, from: lineData),
+              let imgData = Data(base64Encoded: req.jpegBase64),
+              let ciImage = CIImage(data: imgData) else {
+            emitJson(["ok": false])
+            return
+        }
 
-    let mirrorX = req.mirrorX ?? true
-    let taskSet = Set(req.tasks)
-    let reqSigSet = Set(req.requestedSignals ?? [])
-    let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
-    let needsCI = taskSet.contains("flow") || taskSet.contains("aesthetics") || taskSet.contains("track-object") || taskSet.contains("document") || taskSet.contains("trajectories") || reqSigSet.contains("homography") || reqSigSet.contains("trajectories")
-    let out = runVisionRequests(
-        handler: handler,
-        currentCIImage: needsCI ? ciImage : nil,
-        taskSet: taskSet,
-        mirrorX: mirrorX,
-        modelsDir: req.modelsDir ?? cliModelsDir,
-        maxHands: req.maxHands ?? 2,
-        ocrLevel: req.ocrLevel ?? "accurate",
-        ocrLangCorrection: req.ocrLangCorrection ?? true,
-        segQuality: req.segQuality ?? "balanced",
-        trackSeed: req.trackSeed,
-        trackClear: req.trackClear ?? false,
-        requestedSignals: reqSigSet,
-        depthTemporalAlpha: req.depthTemporalAlpha ?? 0.36,
-        depthNearPercentile: req.depthNearPercentile ?? 2.0,
-        depthFarPercentile: req.depthFarPercentile ?? 98.0
-    )
-    emitJson(out)
+        let mirrorX = req.mirrorX ?? true
+        let taskSet = Set(req.tasks)
+        let reqSigSet = Set(req.requestedSignals ?? [])
+        let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
+        let needsCI = taskSet.contains("flow") || taskSet.contains("aesthetics") || taskSet.contains("track-object") || taskSet.contains("document") || taskSet.contains("trajectories") || reqSigSet.contains("homography") || reqSigSet.contains("trajectories")
+        let out = runVisionRequests(
+            handler: handler,
+            currentCIImage: needsCI ? ciImage : nil,
+            taskSet: taskSet,
+            mirrorX: mirrorX,
+            modelsDir: req.modelsDir ?? cliModelsDir,
+            maxHands: req.maxHands ?? 2,
+            ocrLevel: req.ocrLevel ?? "accurate",
+            ocrLangCorrection: req.ocrLangCorrection ?? true,
+            segQuality: req.segQuality ?? "balanced",
+            trackSeed: req.trackSeed,
+            trackClear: req.trackClear ?? false,
+            requestedSignals: reqSigSet,
+            depthTemporalAlpha: req.depthTemporalAlpha ?? 0.36,
+            depthNearPercentile: req.depthNearPercentile ?? 2.0,
+            depthFarPercentile: req.depthFarPercentile ?? 98.0
+        )
+        emitJson(out)
+    }
 }

@@ -239,6 +239,7 @@ export class TrackerStore {
       playbackDurationSec: 12,
       playbackSpeed: 1,
       playbackLoop: true,
+      videoEnded: false,
       recordedPhaseLabel: null,
       uploadedVideoName: null,
       capturedClipReady: false,
@@ -458,6 +459,7 @@ export class TrackerStore {
       playbackDurationSec: cam.playbackDurationSec,
       playbackSpeed: cam.playbackSpeed,
       playbackLoop: cam.playbackLoop,
+      videoEnded: cam.videoEnded,
       recordedPhaseLabel: cam.recordedPhaseLabel,
       uploadedVideoName: cam.uploadedVideoName,
       capturedClipReady: cam.capturedClipReady,
@@ -714,6 +716,7 @@ export class TrackerStore {
       setPlaybackSpeed: (speed) => cam.setPlaybackSpeed(speed),
       setPlaybackLoop: (loop) => cam.setPlaybackLoop(loop),
       loadUploadedVideoFile: (file) => cam.loadUploadedVideoFile(file),
+      loadVideoUrl: (url, name, opts) => cam.loadVideoUrl(url, name, opts),
       captureWebcamVideoClip: (durationMs) => cam.captureWebcamVideoClip(durationMs),
 
       // Lazy Lab / A/B/C Comparison

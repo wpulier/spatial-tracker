@@ -336,10 +336,11 @@ class FaceGazeHandsRunner:
             cat = handedness_list[idx][0] if idx < len(handedness_list) and handedness_list[idx] else None
             raw_label = str(getattr(cat, "category_name", "Right") or "Right")
             is_left = raw_label.lower().startswith("l")
-            # MediaPipe assumes selfie-mirrored input: when `img_bgr` was ALREADY flipped
-            # (`mirrored=True`), its label is anatomical; when unflipped (`mirrored=False`),
-            # invert Left<->Right so `backend:mediapipe-hands` ALWAYS emits true anatomical handedness.
-            anatomical_handed = ("Left" if is_left else "Right") if mirrored else ("Right" if is_left else "Left")
+            # MediaPipe HandLandmarker returns true anatomical chirality on unmirrored camera frames
+            # (`mirrored=False`: physical Right on screen-left -> "Right") and inverted labels on
+            # selfie-mirrored frames (`mirrored=True`: flipped horizontally -> invert Left<->Right)
+            # so `backend:mediapipe-hands` ALWAYS emits true anatomical handedness matching Apple Vision ANE.
+            anatomical_handed = ("Right" if is_left else "Left") if mirrored else ("Left" if is_left else "Right")
             score = float(getattr(cat, "score", 0.9) or 0.9)
             world_lms = (
                 [

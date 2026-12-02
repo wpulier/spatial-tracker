@@ -216,16 +216,23 @@ export class SpatialGestureEngine {
   private fixationGazeFilter = new FixationSaccadeFilter2D();
   private spanFilter = new OneEuroFilter(3.8, 7.5);
   private depthPokeFilter = new OneEuroFilter(2.4, 0.18);
-  private primaryPinchFilter = new OneEuroFilter(9.0, 4.5, 10.0);
-  private secondaryPinchFilter = new OneEuroFilter(9.0, 4.5, 10.0);
+  private primaryPinchFilter = new OneEuroFilter(14.0, 8.0, 14.0);
+  private secondaryPinchFilter = new OneEuroFilter(14.0, 8.0, 14.0);
   private faceBody = new FaceBodyGestureEvaluator();
   private lifecycle = new ConnectionLifecycle();
   private slotTracker = new HandSlotTracker();
+  private activeSingleHandSlot: 0 | 1 | null = null;
 
   private lastTimestampMs = -Infinity;
   private lastSeenHandMs = -Infinity;
   private prevPrimaryPinchRatio: number | null = null;
   private prevSecondaryPinchRatio: number | null = null;
+  private prevPrimaryRawSig: string | null = null;
+  private prevSecondaryRawSig: string | null = null;
+  private prevPrimaryUniqueAtMs = -Infinity;
+  private prevSecondaryUniqueAtMs = -Infinity;
+  private prevPrimaryPinchVel = 0;
+  private prevSecondaryPinchVel = 0;
   private wasPrimaryInRest = false;
   private wasSecondaryInRest = false;
   private lastConnection: SpatialGestureConnection | null = null;
@@ -294,9 +301,13 @@ export class SpatialGestureEngine {
   private heisenbergUnfreezeAtMs = 0;
   private lastGazeCalAtMs = 0;
   private depthPokeBaseline: number | null = null;
-  private depthPokeEnteredAtMs = 0;
+  private depthPokeEnteredAtMs = -Infinity;
+  private depthPokeSettleUntilMs = -Infinity;
+  private depthPokeUsedDense: boolean | null = null;
   private depthPokePrevZ: number | null = null;
   private depthPokePrevAtMs = 0;
+  private depthPokePeakVel = 0;
+  private depthPokePeakVelAtMs = 0;
   private depthPokeLatched = false;
   private depthPokePeak = 0;
   private depthPokeFrozenPtr: Vec2 | null = null;
@@ -359,6 +370,7 @@ export class SpatialGestureEngine {
       this.secondaryPinchFilter.reset();
       this.lifecycle.reset();
       this.slotTracker.reset();
+      this.activeSingleHandSlot = null;
       this.lastConnection = null;
       this.prevPrimaryPinchRatio = null;
       this.prevSecondaryPinchRatio = null;
@@ -398,9 +410,13 @@ export class SpatialGestureEngine {
     } else if (categoryId === "depth") {
       this.depthPokeFilter.reset();
       this.depthPokeBaseline = null;
-      this.depthPokeEnteredAtMs = 0;
+      this.depthPokeEnteredAtMs = -Infinity;
+      this.depthPokeSettleUntilMs = -Infinity;
+      this.depthPokeUsedDense = null;
       this.depthPokePrevZ = null;
       this.depthPokePrevAtMs = 0;
+      this.depthPokePeakVel = 0;
+      this.depthPokePeakVelAtMs = 0;
       this.depthPokeLatched = false;
       this.depthPokePeak = 0;
       this.depthPokeFrozenPtr = null;
@@ -420,11 +436,16 @@ export class SpatialGestureEngine {
     this.lastFaceBodyShakeSeq = 0;
     this.lifecycle.reset();
     this.slotTracker.reset();
+    this.activeSingleHandSlot = null;
     this.lastConnection = null;
     this.depthPokeBaseline = null;
-    this.depthPokeEnteredAtMs = 0;
+    this.depthPokeEnteredAtMs = -Infinity;
+    this.depthPokeSettleUntilMs = -Infinity;
+    this.depthPokeUsedDense = null;
     this.depthPokePrevZ = null;
     this.depthPokePrevAtMs = 0;
+    this.depthPokePeakVel = 0;
+    this.depthPokePeakVelAtMs = 0;
     this.depthPokeLatched = false;
     this.depthPokePeak = 0;
     this.depthPokeFrozenPtr = null;
@@ -433,6 +454,12 @@ export class SpatialGestureEngine {
     this.lastSeenHandMs = -Infinity;
     this.prevPrimaryPinchRatio = null;
     this.prevSecondaryPinchRatio = null;
+    this.prevPrimaryRawSig = null;
+    this.prevSecondaryRawSig = null;
+    this.prevPrimaryUniqueAtMs = -Infinity;
+    this.prevSecondaryUniqueAtMs = -Infinity;
+    this.prevPrimaryPinchVel = 0;
+    this.prevSecondaryPinchVel = 0;
     this.wasPrimaryInRest = false;
     this.wasSecondaryInRest = false;
     this.fsmState = "idle";
@@ -696,12 +723,18 @@ export class SpatialGestureEngine {
       cal.betaSpeed,
     );
 
-    // Unified scale-invariant pinch thresholds (3D & 2D rigs now share palm-aware fused distal-pad geometry):
-    //   Default cal.pinchThreshold = 0.055 -> enter = 0.41 / exit = 0.54 (crisp release without splay!)
-    //   Always strictly below `isIndexPointAnatomy`'s 0.46 minPinchRatio!
-    const pinchEnterRatio = clamp(0.31 + (cal.pinchThreshold - 0.03) * 4.0, 0.28, 0.44);
-    const pinchExitRatio = clamp(pinchEnterRatio * 1.32, pinchEnterRatio + 0.1, 0.56);
-    const getPinchThresholds = () => ({ enter: pinchEnterRatio, exit: pinchExitRatio });
+    // Empirically calibrated physical skin-to-skin pinch thresholds (validated across 1,704f real video):
+    //   True pinches live at 0.05–0.17 (Vision/MP palm-plane 2D); soft relaxed palms sit at 0.30–0.48.
+    //   Default cal.pinchThreshold = 0.055 -> enter = 0.23 / exit = 0.29 (zero soft-palm false triggers,
+    //   crisp 0–1 frame unpinch release without requiring wide finger splay!).
+    const pinchEnterRatio = clamp(0.14 + (cal.pinchThreshold - 0.03) * 3.6, 0.14, 0.30);
+    const pinchExitRatio = clamp(pinchEnterRatio * 1.26, pinchEnterRatio + 0.05, 0.36);
+    const pinchVelExitRatio = clamp(pinchEnterRatio + 0.015, 0.155, 0.315);
+    const getPinchThresholds = () => ({
+      enter: pinchEnterRatio,
+      exit: pinchExitRatio,
+      velExit: pinchVelExitRatio,
+    });
 
     // 1. Evaluate calibrated Face, Head, Eye-Gaze & Body Proxemics
     const wantsFaceBlendshapes =
@@ -793,17 +826,42 @@ export class SpatialGestureEngine {
       });
       // Fast adaptive One-Euro smoothing on pinchRatio kills single-frame landmark chatter
       // around the enter/exit threshold while keeping <4ms lag on brisk deliberate pinches!
+      // Preserve pinchClosingVel across duplicate cached backend frames so fastDeliberateRelease
+      // never collapses to 0.0 velocity when rAF outpaces backend inference!
       const pinchFilter = slot === 0 ? this.primaryPinchFilter : this.secondaryPinchFilter;
-      const smoothedPinchRatio = Number(clamp(pinchFilter.filter(anatomy.pinchRatio, now), 0, 4).toFixed(3));
-      anatomy.pinchRatio = smoothedPinchRatio;
-      if (prevRatio != null && dtSec > 0.002 && dtSec < 0.25) {
-        anatomy.pinchClosingVel = Number(((smoothedPinchRatio - prevRatio) / dtSec).toFixed(2));
+      const prevRawSig = slot === 0 ? this.prevPrimaryRawSig : this.prevSecondaryRawSig;
+      const prevUniqueAt = slot === 0 ? this.prevPrimaryUniqueAtMs : this.prevSecondaryUniqueAtMs;
+      const prevVel = slot === 0 ? this.prevPrimaryPinchVel : this.prevSecondaryPinchVel;
+      const rawSig = `${anatomy.pinchRatio.toFixed(4)}:${hand.palmCenter.x.toFixed(4)}:${hand.palmCenter.y.toFixed(4)}`;
+      const isCachedRepeat = prevRawSig !== null && rawSig === prevRawSig && prevRatio !== null && now - prevUniqueAt < 120;
+
+      let smoothedPinchRatio: number;
+      if (isCachedRepeat && prevRatio !== null) {
+        smoothedPinchRatio = prevRatio;
+        anatomy.pinchRatio = smoothedPinchRatio;
+        anatomy.pinchClosingVel = Number((prevVel * 0.88).toFixed(2));
+      } else {
+        smoothedPinchRatio = Number(clamp(pinchFilter.filter(anatomy.pinchRatio, now), 0, 4).toFixed(3));
+        anatomy.pinchRatio = smoothedPinchRatio;
+        const dtUnique = Number.isFinite(prevUniqueAt) ? (now - prevUniqueAt) / 1000 : dtSec;
+        if (prevRatio != null && dtUnique > 0.002 && dtUnique < 0.35) {
+          anatomy.pinchClosingVel = Number(((smoothedPinchRatio - prevRatio) / dtUnique).toFixed(2));
+        }
+        if (slot === 0) {
+          this.prevPrimaryRawSig = rawSig;
+          this.prevPrimaryUniqueAtMs = now;
+        } else {
+          this.prevSecondaryRawSig = rawSig;
+          this.prevSecondaryUniqueAtMs = now;
+        }
       }
       if (slot === 0) {
         this.prevPrimaryPinchRatio = smoothedPinchRatio;
+        this.prevPrimaryPinchVel = anatomy.pinchClosingVel;
         this.wasPrimaryInRest = anatomy.inRestZone;
       } else {
         this.prevSecondaryPinchRatio = smoothedPinchRatio;
+        this.prevSecondaryPinchVel = anatomy.pinchClosingVel;
         this.wasSecondaryInRest = anatomy.inRestZone;
       }
       return { hand, anatomy, slot };
@@ -811,10 +869,16 @@ export class SpatialGestureEngine {
     if (!seenSlots.has(0)) {
       this.primaryPinchFilter.reset();
       this.prevPrimaryPinchRatio = null;
+      this.prevPrimaryRawSig = null;
+      this.prevPrimaryUniqueAtMs = -Infinity;
+      this.prevPrimaryPinchVel = 0;
     }
     if (!seenSlots.has(1)) {
       this.secondaryPinchFilter.reset();
       this.prevSecondaryPinchRatio = null;
+      this.prevSecondaryRawSig = null;
+      this.prevSecondaryUniqueAtMs = -Infinity;
+      this.prevSecondaryPinchVel = 0;
     }
 
     const primaryAnatomy: HandAnatomy | null = analyzed[0]?.anatomy ?? null;
@@ -1097,6 +1161,7 @@ export class SpatialGestureEngine {
       this.twoHandLastPtA = null;
       this.twoHandLastPtB = null;
       this.bimanualGraceSinceMs = null;
+      this.activeSingleHandSlot = null;
       this.pinchLatched = false;
       this.pinchStartedMs = null;
       this.pinchStartPtr = null;
@@ -1107,7 +1172,7 @@ export class SpatialGestureEngine {
       this.openPalmSinceMs = null;
       this.openPalmFired = false;
       this.depthPokeBaseline = null;
-      this.depthPokeEnteredAtMs = 0;
+      this.depthPokeEnteredAtMs = -Infinity;
       this.depthPokePrevZ = null;
       this.depthPokePrevAtMs = 0;
       this.depthPokeLatched = false;
@@ -1248,8 +1313,13 @@ export class SpatialGestureEngine {
       this.smoothScaleVel = 0;
       this.activeGesture = "idle";
       this.activeChannel = null;
+      this.activeSingleHandSlot = null;
       this.lastConnection = null;
       this.lifecycle.forceRelease();
+      this.depthPokeBaseline = null;
+      this.depthPokeEnteredAtMs = -Infinity;
+      this.depthPokePeakVel = 0;
+      this.depthPokeSettleUntilMs = Math.max(this.depthPokeSettleUntilMs, now + 380);
       if (enterShield) {
         this.enterCooldown(now, 130, "2-Hand Zoom release shield");
       }
@@ -1270,15 +1340,17 @@ export class SpatialGestureEngine {
       if (a && b) {
         const thA = getPinchThresholds();
         const thB = getPinchThresholds();
-        // Subtle bimanual grab assist (+0.03, capped at 0.44 < 0.46 index-point) catches angled 2-hand
-        // pinches 1–2 frames faster, while active zoom exit stays disciplined (<= 0.62 vs old 0.76)
-        // so relaxed unpinching releases cleanly without needing a wide snap!
-        const enterA = this.twoHandActive ? thA.enter : clamp(thA.enter + 0.03, 0.3, 0.44);
-        const enterB = this.twoHandActive ? thB.enter : clamp(thB.enter + 0.03, 0.3, 0.44);
-        const exitA = this.twoHandActive ? clamp(thA.exit * 1.12, thA.exit + 0.04, 0.62) : thA.exit;
-        const exitB = this.twoHandActive ? clamp(thB.exit * 1.12, thB.exit + 0.04, 0.62) : thB.exit;
-        const aPinching = isRelaxedPinchAnatomy(a.anatomy, enterA, exitA, this.twoHandActive, 0.47);
-        const bPinching = isRelaxedPinchAnatomy(b.anatomy, enterB, exitB, this.twoHandActive, 0.47);
+        // Tight bimanual grab assist (+0.015, capped at 0.31) catches flat-pad & angled 2-hand
+        // pinches without ever false-triggering on soft relaxed open palms (0.30–0.48),
+        // while active zoom exit stays crisp (<= 0.38) so relaxed unpinching releases in 0–1 frames!
+        const enterA = this.twoHandActive ? thA.enter : clamp(thA.enter + 0.015, 0.15, 0.31);
+        const enterB = this.twoHandActive ? thB.enter : clamp(thB.enter + 0.015, 0.15, 0.31);
+        const exitA = this.twoHandActive ? clamp(thA.exit + 0.025, thA.exit + 0.02, 0.38) : thA.exit;
+        const exitB = this.twoHandActive ? clamp(thB.exit + 0.025, thB.exit + 0.02, 0.38) : thB.exit;
+        const velExitA = thA.velExit;
+        const velExitB = thB.velExit;
+        const aPinching = isRelaxedPinchAnatomy(a.anatomy, enterA, exitA, this.twoHandActive, velExitA);
+        const bPinching = isRelaxedPinchAnatomy(b.anatomy, enterB, exitB, this.twoHandActive, velExitB);
         const aPalm = isOpenPalmAnatomy(a.anatomy, false, this.twoHandActive);
         const bPalm = isOpenPalmAnatomy(b.anatomy, false, this.twoHandActive);
 
@@ -1289,25 +1361,30 @@ export class SpatialGestureEngine {
         if (exactlyOnePinching) {
           const other = aPinching ? b : a;
           const otherEnter = aPinching ? enterB : enterA;
-          // Only trigger silent bimanual skew guard when Hand 2 is genuinely closing toward a pinch!
+          // Only trigger silent bimanual skew guard when Hand 2 is genuinely closing toward a pinch
+          // (never when a static soft open palm 0.33+ or wide-open 0.80+ palm sits still)!
           otherHandClosing =
-            other.anatomy.pinchClosingVel < -0.35 ||
-            other.anatomy.pinchRatio < otherEnter + 0.14;
+            (other.anatomy.pinchClosingVel < -0.55 && other.anatomy.pinchRatio < 0.55) ||
+            other.anatomy.pinchRatio < otherEnter + 0.05;
         }
 
-        // Accurate deliberate release: calm opening velocity (>1.05/s past 0.47), natural non-snap open
-        // past exit + 0.03 (~0.635), or either hand unmistakably open (>0.74) bypasses 160ms grace in 0ms
-        // so releasing zoom never lags or zooms back out as hands relax!
+        // Accurate zero-lag release: calm opening velocity (>0.75/s past velExit), natural non-snap open
+        // past exit + 0.02 (~0.335), or either hand unmistakably open (>0.44) bypasses 160ms grace in 0ms
+        // AND activates the 130ms pan shield so staggered 1–2f release skew never jerks the sky!
         if (this.twoHandActive && bindings.zoom === "two-hand-pinch") {
-          const aFastOpen = a.anatomy.pinchClosingVel > 1.05 && a.anatomy.pinchRatio > 0.47;
-          const bFastOpen = b.anatomy.pinchClosingVel > 1.05 && b.anatomy.pinchRatio > 0.47;
-          const clearOpenA = a.anatomy.pinchRatio > exitA + 0.03;
-          const clearOpenB = b.anatomy.pinchRatio > exitB + 0.03;
-          const eitherWideOpen = a.anatomy.pinchRatio > 0.74 || b.anatomy.pinchRatio > 0.74;
+          const aFastOpen = a.anatomy.pinchClosingVel > 0.75 && a.anatomy.pinchRatio > velExitA;
+          const bFastOpen = b.anatomy.pinchClosingVel > 0.75 && b.anatomy.pinchRatio > velExitB;
+          const clearOpenA = a.anatomy.pinchRatio > exitA + 0.02;
+          const clearOpenB = b.anatomy.pinchRatio > exitB + 0.02;
+          const eitherClearlyOpen =
+            a.anatomy.pinchRatio > 0.44 ||
+            b.anatomy.pinchRatio > 0.44 ||
+            (aFastOpen && a.anatomy.pinchRatio > exitA) ||
+            (bFastOpen && b.anatomy.pinchRatio > exitB);
           if (
             (aFastOpen && bFastOpen) ||
             (clearOpenA && clearOpenB) ||
-            eitherWideOpen ||
+            eitherClearlyOpen ||
             (aFastOpen && !bPinching) ||
             (bFastOpen && !aPinching) ||
             (clearOpenA && !bPinching) ||
@@ -1321,10 +1398,10 @@ export class SpatialGestureEngine {
         ptB = bindings.zoom === "two-hand-pinch" ? getHandPinchPoint(b.hand) : b.hand.palmCenter;
       }
 
-      // Conditional silent bimanual skew guard (<=50ms): ONLY holds Hand 1 when Hand 2 is actually
-      // closing toward a pinch (otherwise 0ms 1-Hand Pan with seamless mid-drag promotion to 2H Zoom!).
+      // Conditional silent bimanual skew guard (<=75ms ~2.2f @ 30fps): ONLY holds Hand 1 when Hand 2 is
+      // actively closing toward a pinch (otherwise 0ms 1-Hand Pan with seamless mid-drag promotion to 2H Zoom!).
       // Emits connection: null so "Connecting Zoom…" NEVER stalls or flashes!
-      const skewGuardMs = Math.min(profile.bimanualGraceMs, 50);
+      const skewGuardMs = Math.min(profile.bimanualGraceMs, 75);
       if (
         hasTwo &&
         !this.twoHandActive &&
@@ -1682,10 +1759,50 @@ export class SpatialGestureEngine {
     }
 
     // ------------------------------------------------------------------
-    // CASE 3: 1-Hand Interaction (Strict Disjoint Anatomy + Temporal FSM)
+    // CASE 3: 1-Hand Interaction (Dynamic Active-Hand Routing + Strict Disjoint Anatomy)
     // ------------------------------------------------------------------
     this.smoothScaleVel = walkZoomVel;
-    const { hand, anatomy } = activeHands[0];
+    let chosenEntry = activeHands[0];
+    if (activeHands.length >= 2) {
+      const lockedEntry =
+        (this.pinchLatched || this.fistLatched) && this.activeSingleHandSlot !== null
+          ? activeHands.find((it) => it.slot === this.activeSingleHandSlot)
+          : undefined;
+      if (lockedEntry) {
+        chosenEntry = lockedEntry;
+      } else {
+        const thPick = getPinchThresholds();
+        const h0Pinch = isRelaxedPinchAnatomy(activeHands[0].anatomy, thPick.enter, thPick.exit, false, thPick.velExit);
+        const h1Pinch = isRelaxedPinchAnatomy(activeHands[1].anatomy, thPick.enter, thPick.exit, false, thPick.velExit);
+        const h0Fist = isTrueFourFingerFist(activeHands[0].anatomy, false);
+        const h1Fist = isTrueFourFingerFist(activeHands[1].anatomy, false);
+        if ((!h0Pinch && h1Pinch) || (!h0Pinch && !h0Fist && h1Fist)) {
+          chosenEntry = activeHands[1];
+        } else if (
+          this.activeSingleHandSlot !== null &&
+          !h0Pinch &&
+          !h1Pinch &&
+          !h0Fist &&
+          !h1Fist
+        ) {
+          const prevEntry = activeHands.find((it) => it.slot === this.activeSingleHandSlot);
+          if (prevEntry) chosenEntry = prevEntry;
+        }
+      }
+    }
+    if (this.activeSingleHandSlot !== null && this.activeSingleHandSlot !== chosenEntry.slot) {
+      // Clean handoff between left/right hand slots with zero pointer jump or stale arming state
+      this.pointerFilter.reset();
+      this.armingCandidate = null;
+      this.armingSinceMs = null;
+      this.motionHistory = [];
+      this.aimHistory = [];
+      this.prevDragPos = null;
+      this.pinchStartPtr = null;
+      this.grabAnchor = null;
+    }
+    this.activeSingleHandSlot = chosenEntry.slot;
+    const { hand, anatomy } = chosenEntry;
 
     // Ensure extended hand signals (4-finger chords, wrist roll, PIP/DIP flexion) are populated on ANY rig (Vision ANE, MediaPipe, RTMW3D!)
     const extHand =
@@ -1777,7 +1894,7 @@ export class SpatialGestureEngine {
       primaryPinchTh.enter,
       primaryPinchTh.exit,
       this.pinchLatched,
-      0.47,
+      primaryPinchTh.velExit,
     );
     const rawIsFist = isTrueFourFingerFist(anatomy, this.fistLatched);
     const rawIsOpenPalm = isOpenPalmAnatomy(
@@ -2145,8 +2262,8 @@ export class SpatialGestureEngine {
         anatomy.pinchRatio > primaryPinchTh.enter * 1.18;
       const fastDeliberatePinchOpen =
         this.pinchLatched &&
-        ((anatomy.pinchClosingVel > 1.05 && anatomy.pinchRatio > 0.47) ||
-          anatomy.pinchRatio > primaryPinchTh.exit + 0.08);
+        ((anatomy.pinchClosingVel > 0.75 && anatomy.pinchRatio > primaryPinchTh.velExit) ||
+          anatomy.pinchRatio > primaryPinchTh.exit + 0.02);
       // Only apply dropout grace to sustained drags/grabs (quick pinch taps release crisply!)
       const pinchNeedsGrace = this.pinchLatched && (this.pinchConvertedToDrag || this.pinchGrabbingObject);
       const pinchChan: ActionChannelId = this.pinchGrabbingObject ? "grabThrow" : "pan";
@@ -2171,12 +2288,13 @@ export class SpatialGestureEngine {
 
       if (((rawIsPinch && !lateralOpenWave && !anticipatoryPinchRelease) || pinchLife?.alive)) {
         if (!this.pinchLatched) {
-          // 24ms (2-frame) micro-debounce kills single-frame noise silently (zero "Pinch…" pill flash!)
+          // 28ms (exact 2-frame @ 30fps) silent micro-debounce rejects 1-frame motion-blur false dips
+          // (NC-07 / NC-10) without flashing any arming pill or delaying 2nd-frame deliberate pan!
           if (this.armingCandidate !== "pinch-tap") {
             this.armingCandidate = "pinch-tap";
             this.armingSinceMs = now;
           }
-          const pinchDwellMs = 24;
+          const pinchDwellMs = 28;
           const elapsed = now - (this.armingSinceMs ?? now);
           if (elapsed < pinchDwellMs) {
             this.fsmState = "arming";
@@ -2396,6 +2514,49 @@ export class SpatialGestureEngine {
           };
         }
 
+        if (!pinchWantedForSelect && pinchWantedForPan) {
+          // Dedicated Pinch-Drag pan mode (e.g. Select = Depth Push): stay cleanly in pan clutch
+          // inside the 0.012 displacement deadzone — never emit misleading "Select · Pinch Lock"!
+          this.activeGesture = "grab-pan";
+          this.activeChannel = "pan";
+          this.lastPointer = livePtr;
+          const anchorPt = this.panAnchorViewport ?? { x: livePtr.x, y: livePtr.y };
+          const clutchConn: SpatialGestureConnection = {
+            channel: "pan",
+            primitiveId: "pinch-drag",
+            topology: "tether",
+            phase: "locked",
+            coordSpace: "viewport",
+            pointA: anchorPt,
+            pointB: { x: livePtr.x, y: livePtr.y },
+            liveSpanNorm: 0,
+            metric: { value: 0, unit: "%", normalized: 0 },
+            label: "Pinch Drag · Ready",
+          };
+          this.lastConnection = clutchConn;
+          return {
+            active: true,
+            pointer: this.lastPointer,
+            panVelocity: { x: 0, y: 0 },
+            panDelta: { x: 0, y: 0 },
+            scaleVelocity: walkZoomVel,
+            headParallax: fb.headParallax,
+            gesture: "grab-pan",
+            pinchStrength: 1,
+            primaryTapSeq: this.primaryTapSeq,
+            dismissSeq: this.dismissSeq,
+            resetViewSeq: this.resetViewSeq,
+            grabActive: false,
+            throwEvent: this.latestThrowEvent,
+            walkDepthNorm,
+            walkDepthDelta,
+            faceGesture: fb.faceGesture,
+            bodyGesture: fb.bodyGesture,
+            connection: clutchConn,
+            diagnostics: buildDiagnostics("grab-pan", null, 1),
+          };
+        }
+
         this.activeGesture = "pinch-tap";
         this.activeChannel = "select";
         this.lastPointer = effectivePtr;
@@ -2478,6 +2639,10 @@ export class SpatialGestureEngine {
         this.activeChannel = releaseTapFired ? "select" : null;
         this.lastConnection = null;
         this.lifecycle.forceRelease();
+        this.depthPokeBaseline = null;
+        this.depthPokeEnteredAtMs = -Infinity;
+        this.depthPokePeakVel = 0;
+        this.depthPokeSettleUntilMs = Math.max(this.depthPokeSettleUntilMs, now + 380);
         this.enterCooldown(
           now,
           wasDrag || wasGrab ? 130 : 95,
@@ -2715,11 +2880,13 @@ export class SpatialGestureEngine {
     // Completely orthogonal to 1-Hand Pinch Drag & 2-Hand Pinch Zoom!
     // ------------------------------------------------------------------
     let outPtr = effectivePtr;
+    let depthPushProgress = 0;
     const handOpenForDepthPush =
       !rawIsPinch &&
       !rawIsFist &&
-      anatomy.fingerCurls.index < 0.48 &&
-      anatomy.fingerCurls.middle < 0.48;
+      anatomy.fingerCurls.index < 0.45 &&
+      anatomy.fingerCurls.middle < 0.45 &&
+      anatomy.fingerCurls.ring < 0.62;
     if (
       !inCooldown &&
       enabled.select &&
@@ -2749,7 +2916,7 @@ export class SpatialGestureEngine {
       const relDenseDepth =
         denseDepth !== null
           ? torsoDepth !== null
-            ? clamp(0.5 + (denseDepth - torsoDepth) * 1.85, 0, 1)
+            ? clamp(0.5 + (denseDepth - torsoDepth) * 1.45, 0, 1)
             : denseDepth
           : null;
 
@@ -2764,7 +2931,21 @@ export class SpatialGestureEngine {
           ? clamp((hand.scaleNorm / Math.max(0.06, bodyRef.headWidthNorm) - 0.55) / 1.15, 0, 1)
           : clamp((hand.scaleNorm - 0.07) / 0.24, 0, 1);
 
-      const rawZ = relDenseDepth !== null ? relDenseDepth * 0.72 + scaleDepth * 0.28 : scaleDepth;
+      const usesDense = relDenseDepth !== null;
+      const rawZ = usesDense ? relDenseDepth! * 0.72 + scaleDepth * 0.28 : scaleDepth;
+      // If depth source toggles between CoreML dense depth and scale-only fallback (e.g., transient
+      // lane miss), re-anchor cleanly so the step discontinuity NEVER fires a phantom Depth Push!
+      const depthSourceChanged =
+        this.depthPokeUsedDense !== null && this.depthPokeUsedDense !== usesDense;
+      this.depthPokeUsedDense = usesDense;
+      if (depthSourceChanged) {
+        this.depthPokeFilter.reset();
+        this.depthPokePrevZ = null;
+        this.depthPokePrevAtMs = 0;
+        this.depthPokePeakVel = 0;
+        this.depthPokeSettleUntilMs = Math.max(this.depthPokeSettleUntilMs, now + 260);
+      }
+
       const z = this.depthPokeFilter.filter(rawZ, now);
       const dtZ = this.depthPokePrevAtMs > 0 ? (now - this.depthPokePrevAtMs) / 1000 : 0;
       const zVel =
@@ -2773,13 +2954,24 @@ export class SpatialGestureEngine {
           : 0;
       this.depthPokePrevZ = z;
       this.depthPokePrevAtMs = now;
-      const lateralCalm = this.getRecentHandSpeed(now) < 0.42;
-      const DEPTH_POKE_ENTRY_SETTLE_MS = 180;
-      if (this.depthPokeEnteredAtMs === 0) {
+      if (zVel > this.depthPokePeakVel) {
+        this.depthPokePeakVel = zVel;
+        this.depthPokePeakVelAtMs = now;
+      } else if (now - this.depthPokePeakVelAtMs > 340 || zVel < -0.06) {
+        this.depthPokePeakVel = Math.max(0, zVel);
+        this.depthPokePeakVelAtMs = now;
+      }
+
+      const lateralCalm = this.getRecentHandSpeed(now) < 0.36;
+      const DEPTH_POKE_ENTRY_SETTLE_MS = 200;
+      if (!Number.isFinite(this.depthPokeEnteredAtMs)) {
         this.depthPokeEnteredAtMs = now;
         this.depthPokeBaseline = z;
+        this.depthPokePeakVel = 0;
       }
-      const inEntrySettle = now - this.depthPokeEnteredAtMs < DEPTH_POKE_ENTRY_SETTLE_MS;
+      const inEntrySettle =
+        now - this.depthPokeEnteredAtMs < DEPTH_POKE_ENTRY_SETTLE_MS ||
+        now < this.depthPokeSettleUntilMs;
 
       if (bindings.select === "depth-glass-poke") {
         // Absolute Z-Plane Glass Breakthrough (crosses 0.72 glass threshold -> click; unlatches below 0.62)
@@ -2788,20 +2980,25 @@ export class SpatialGestureEngine {
           if (z <= glassThresh - 0.1) this.depthPokeLatched = false;
         } else if (!inEntrySettle && lateralCalm) {
           const prog = clamp((z - 0.45) / (glassThresh - 0.45), 0, 1);
-          if (prog > 0.15) armingProgress = prog;
-          if (z >= glassThresh && now - this.lastTapMs >= 340) {
+          if (prog > 0.25) {
+            armingProgress = prog;
+            depthPushProgress = prog;
+          }
+          if (z >= glassThresh && now - this.lastTapMs >= 400) {
             this.primaryTapSeq += 1;
             this.lastTapMs = now;
             this.depthPokeLatched = true;
             gesture = "pinch-tap";
             this.activeChannel = "select";
             armingProgress = 1;
+            depthPushProgress = 1;
           }
         }
       } else if (inEntrySettle) {
-        // Absorb da2-coreml / depth-filter temporal ramp (~2-4 frames) on hand entry so
-        // raising a hand into frame never false-triggers depthPokeTrigger.
+        // Absorb da2-coreml / depth-filter temporal ramp & post-pinch/zoom hand uncurl bounce
+        // so raising a hand or releasing a pinch/zoom never false-triggers depthPokeTrigger.
         this.depthPokeBaseline = z;
+        this.depthPokePeakVel = 0;
         this.depthPokeFrozenPtr = null;
         this.depthPokeFrozenAtMs = 0;
         if (gesture === "point") {
@@ -2812,36 +3009,43 @@ export class SpatialGestureEngine {
           this.depthPokeBaseline = z;
         } else if (!this.depthPokeLatched) {
           const deltaFromBase = z - this.depthPokeBaseline;
-          // Freeze baseline on positive forward thrust velocity (zVel > 0.06) so deliberate
-          // arm pushes never drag the baseline upward with them!
+          // Freeze baseline ONLY during a genuine forward arm thrust (zVel > 0.16 or active peakVel >= 0.22).
+          // Slow posture drift smoothly adapts baseline so resting closer to the camera NEVER accumulates a phantom click!
           if (deltaFromBase < 0) {
-            this.depthPokeBaseline += deltaFromBase * 0.18;
-          } else if (Math.abs(zVel) <= 0.06 && deltaFromBase < 0.025) {
-            this.depthPokeBaseline += deltaFromBase * 0.06;
+            this.depthPokeBaseline += deltaFromBase * 0.22;
+          } else if (zVel <= 0.16 && this.depthPokePeakVel < 0.22) {
+            this.depthPokeBaseline += deltaFromBase * 0.12;
           }
         }
 
         const pushDelta = z - this.depthPokeBaseline;
-        const PUSH_TRIGGER = clamp(shapers.depthPokeTrigger, 0.03, 0.22);
+        const PUSH_TRIGGER = clamp(shapers.depthPokeTrigger, 0.04, 0.24);
+        // Always require genuine forward arm thrust velocity (never let slow posture drift or
+        // depth-model warmup ramp bypass velocity just because pushDelta grew slowly).
+        const hasForwardThrust = this.depthPokePeakVel >= 0.28;
 
         if (this.depthPokeLatched) {
           this.depthPokePeak = Math.max(this.depthPokePeak, z);
-          if (z <= this.depthPokePeak - 0.03 || pushDelta <= 0.025) {
+          if (z <= this.depthPokePeak - 0.035 || pushDelta <= 0.03) {
             this.depthPokeLatched = false;
             this.depthPokeBaseline = z;
+            this.depthPokePeakVel = 0;
             this.depthPokeFrozenPtr = null;
             this.depthPokeFrozenAtMs = 0;
           }
           armingProgress = 0;
         } else {
           const pushProg = lateralCalm ? clamp(pushDelta / PUSH_TRIGGER, 0, 1) : 0;
-          if (pushProg >= 0.28 && this.depthPokeFrozenPtr === null) {
+          const activeThrustProgress =
+            this.depthPokePeakVel >= 0.22 || pushDelta >= PUSH_TRIGGER * 1.35;
+          if (pushProg >= 0.38 && activeThrustProgress && this.depthPokeFrozenPtr === null) {
             // Freeze aim pointer from 80ms before forward thrust began (Heisenberg Depth Aim Freeze!)
             const prePokeAim = this.lookupAimBefore(now, 80) ?? { x: effectivePtr.x, y: effectivePtr.y };
             this.depthPokeFrozenPtr = { x: prePokeAim.x, y: prePokeAim.y };
             this.depthPokeFrozenAtMs = now;
           } else if (
-            pushProg < 0.2 ||
+            pushProg < 0.25 ||
+            !activeThrustProgress ||
             (this.depthPokeFrozenPtr !== null && now - this.depthPokeFrozenAtMs > 280)
           ) {
             this.depthPokeFrozenPtr = null;
@@ -2850,20 +3054,23 @@ export class SpatialGestureEngine {
           if (this.depthPokeFrozenPtr) {
             outPtr = { x: this.depthPokeFrozenPtr.x, y: this.depthPokeFrozenPtr.y, confidence: effectivePtr.confidence };
           }
-          if (pushProg > 0.14) {
+          if (pushProg >= 0.38 && activeThrustProgress) {
             armingProgress = pushProg;
+            depthPushProgress = pushProg;
           } else if (gesture === "point") {
             armingProgress = 0;
           }
 
-          if (lateralCalm && pushDelta >= PUSH_TRIGGER && now - this.lastTapMs >= 360) {
+          if (lateralCalm && pushDelta >= PUSH_TRIGGER && hasForwardThrust && now - this.lastTapMs >= 420) {
             this.primaryTapSeq += 1;
             this.lastTapMs = now;
             this.depthPokeLatched = true;
             this.depthPokePeak = z;
+            this.depthPokePeakVel = 0;
             gesture = "pinch-tap";
             this.activeChannel = "select";
             armingProgress = 1;
+            depthPushProgress = 1;
           }
         }
       }
@@ -2874,17 +3081,12 @@ export class SpatialGestureEngine {
     ) {
       this.depthPokeFrozenPtr = null;
       this.depthPokeFrozenAtMs = 0;
-      if (
-        (bindings.select !== "depth-poke" && bindings.select !== "depth-glass-poke") ||
-        rawIsPinch ||
-        rawIsFist
-      ) {
-        this.depthPokeBaseline = null;
-        this.depthPokeEnteredAtMs = 0;
-        this.depthPokePrevZ = null;
-        this.depthPokePrevAtMs = 0;
-        this.depthPokeLatched = false;
-      }
+      this.depthPokeBaseline = null;
+      this.depthPokeEnteredAtMs = -Infinity;
+      this.depthPokePrevZ = null;
+      this.depthPokePrevAtMs = 0;
+      this.depthPokePeakVel = 0;
+      this.depthPokeLatched = false;
     }
 
     // Dwell-to-select while aiming
@@ -2923,7 +3125,7 @@ export class SpatialGestureEngine {
       if (
         enabled.select &&
         (bindings.select === "depth-poke" || bindings.select === "depth-glass-poke") &&
-        armingProgress > 0.16 &&
+        depthPushProgress > 0.16 &&
         handOpenForDepthPush
       ) {
         finalConnection = {
@@ -2934,11 +3136,11 @@ export class SpatialGestureEngine {
           coordSpace: "camera",
           pointA: { x: hand.palmCenter.x, y: hand.palmCenter.y },
           metric: {
-            value: Math.round(armingProgress * 100),
+            value: Math.round(depthPushProgress * 100),
             unit: "%",
-            normalized: armingProgress,
+            normalized: depthPushProgress,
           },
-          label: gesture === "pinch-tap" ? "Depth Push · Select" : `Depth Push ${Math.round(armingProgress * 100)}%`,
+          label: gesture === "pinch-tap" ? "Depth Push · Select" : `Depth Push ${Math.round(depthPushProgress * 100)}%`,
         };
       } else if (
         enabled.select &&

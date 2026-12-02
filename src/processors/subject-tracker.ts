@@ -292,14 +292,15 @@ export class MultiSubjectTracker {
         const handDepth = sampleDepthAtPoint(params.depth, hand.palmCenter);
         let bestIdx = -1;
         let bestScore = Infinity;
+        const soloPerson = clusters.length === 1;
         for (let i = 0; i < clusters.length; i++) {
           const c = clusters[i];
           if (c.hands.length >= 2) continue;
           const bw = Math.max(0.08, c.bbox.w);
           const bh = Math.max(0.12, c.bbox.h);
-          const padX = Math.max(0.14, Math.max(bw, bh) * 0.44);
-          const padTop = Math.max(0.08, bh * 0.22);
-          const padBot = Math.max(0.08, bh * 0.16);
+          const padX = Math.max(soloPerson ? 0.26 : 0.16, Math.max(bw, bh) * (soloPerson ? 0.65 : 0.46));
+          const padTop = Math.max(0.1, bh * 0.26);
+          const padBot = Math.max(0.1, bh * 0.2);
           const insideReach =
             hand.palmCenter.x >= c.bbox.x - padX &&
             hand.palmCenter.x <= c.bbox.x + bw + padX &&
@@ -317,25 +318,27 @@ export class MultiSubjectTracker {
           const maxWristReach = Math.max(0.18, Math.max(bw, bh) * 0.42);
           if (!insideReach && minWristDist > maxWristReach) continue;
 
-          // Anthropometric scale ratio gate: reject tiny distant bystander hands attached to foreground operator
+          // Anthropometric scale ratio gate: reject tiny distant bystander hands (<0.36x)
+          // while NEVER rejecting large close-up foreground hands held near a laptop camera!
           const refScale =
             c.face && c.face.scaleNorm > 0.04
               ? c.face.scaleNorm * 0.95
               : bw * 0.42;
           if (refScale > 0.04 && hand.scaleNorm > 0.015) {
             const ratio = hand.scaleNorm / refScale;
-            if (ratio < 0.40 || ratio > 2.55) continue;
+            if (ratio < 0.36 || ratio > 5.5) continue;
           }
 
-          // Optional depth-plane consistency check
+          // Asymmetric depth-plane consistency check: hands raised in front of torso (handDepth > torsoDepth)
+          // are foreground operator hands; only reject hands significantly BEHIND torso (bystanders).
           let depthPenalty = 0;
           if (handDepth !== null) {
             const torsoPt: Vec2 = { x: c.bbox.x + bw * 0.5, y: c.bbox.y + bh * 0.36 };
             const torsoDepth = sampleDepthAtPoint(params.depth, torsoPt);
             if (torsoDepth !== null) {
-              const dDiff = Math.abs(handDepth - torsoDepth);
-              if (dDiff > 0.34 && minWristDist > 0.14) continue;
-              depthPenalty = dDiff * 0.35;
+              const behindDelta = torsoDepth - handDepth;
+              if (behindDelta > 0.30 && minWristDist > 0.14 && !soloPerson) continue;
+              depthPenalty = Math.max(0, behindDelta) * 0.35 + Math.max(0, handDepth - torsoDepth) * 0.04;
             }
           }
 
@@ -344,7 +347,7 @@ export class MultiSubjectTracker {
             hand.palmCenter.y - bboxCenter(c.bbox).y,
           );
           const spatialD = Number.isFinite(minWristDist) ? Math.min(minWristDist * 0.85, centerD) : centerD;
-          const maxAllowed = Math.max(0.36, Math.max(bw, bh) * 0.95);
+          const maxAllowed = Math.max(soloPerson ? 0.58 : 0.38, Math.max(bw, bh) * (soloPerson ? 1.25 : 0.98));
           const totalScore = spatialD + depthPenalty;
           if (spatialD <= maxAllowed && totalScore < bestScore) {
             bestScore = totalScore;

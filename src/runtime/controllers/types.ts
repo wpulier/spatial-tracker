@@ -217,6 +217,7 @@ export interface TrackerStoreState {
   playbackDurationSec: number;
   playbackSpeed: 0.5 | 1 | 1.5;
   playbackLoop: boolean;
+  videoEnded: boolean;
   recordedPhaseLabel: string | null;
   uploadedVideoName: string | null;
   capturedClipReady: boolean;
@@ -359,6 +360,11 @@ export interface TrackerStoreActions {
   setPlaybackSpeed: (speed: 0.5 | 1 | 1.5) => void;
   setPlaybackLoop: (loop: boolean) => void;
   loadUploadedVideoFile: (file: File) => Promise<void>;
+  loadVideoUrl: (
+    url: string,
+    name?: string,
+    opts?: { loop?: boolean; playbackRate?: 0.5 | 1 | 1.5; autoPlay?: boolean },
+  ) => Promise<void>;
   captureWebcamVideoClip: (durationMs?: number) => Promise<void>;
 
   selectAbcSuite: (suiteId: AbcSuiteId, autoLoadScenario?: boolean) => void;

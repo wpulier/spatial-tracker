@@ -277,6 +277,11 @@ export class SpatialRuntimePipeline {
   public playbackDurationSec = 12;
   public playbackSpeed: 0.5 | 1 | 1.5 = 1;
   public playbackLoop = true;
+  /** Forces one re-evaluation of the current recorded-video frame after an explicit seek while paused */
+  public forceNextRecordedFrame = false;
+  /** Monotonic decoded-frame counter driven by HTMLVideoElement.requestVideoFrameCallback when supported */
+  public recordedVideoFrameSeq = 0;
+  private lastRecordedVideoFrameSeq = -1;
   public arenaHitContext: ArenaHitContext = {};
 
   public recordingClip = false;
@@ -1530,7 +1535,6 @@ export class SpatialRuntimePipeline {
     } else if (cfg.sourceKind === "recorded-video") {
       const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - this.lastPlaybackTickMs) / 1000));
       this.lastPlaybackTickMs = nowMs;
-      this.bumpFps(nowMs, 700);
       const isFileClip = this.recordedScenario === "uploaded" || this.recordedScenario === "captured";
 
       if (isFileClip) {
@@ -1538,27 +1542,43 @@ export class SpatialRuntimePipeline {
         if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
           this.playbackTimeSec = vid.currentTime;
           if (Number.isFinite(vid.duration) && vid.duration > 0) this.playbackDurationSec = vid.duration;
-          const res = this.processPixelSource({
-            sourceEl: vid,
-            width: vid.videoWidth,
-            height: vid.videoHeight,
-            sourceKind: "recorded-video",
-            cfg,
-            uxProfile,
-            allowFallback,
-            serviceOnline,
-            backendAvailableSet,
-            allEngines,
-            activeMethodId,
-            methods,
-            ghostCompare,
-            nowMs,
-            tickT0,
-          });
-          frame = res.frame;
-          frameProcMs = res.procMs;
+          // 100% live-webcam real-time parity: prefer requestVideoFrameCallback's exact decoded frame
+          // counter (strictly 30Hz on 30fps footage even on 120Hz ProMotion screens!), falling back to
+          // currentTime in headless/test environments without RVFC.
+          const hasRvfcCounter = this.recordedVideoFrameSeq > 0;
+          const isNewRecordedFrame = this.forceNextRecordedFrame
+            ? true
+            : hasRvfcCounter
+              ? this.recordedVideoFrameSeq !== this.lastRecordedVideoFrameSeq
+              : vid.currentTime !== this.lastVideoTime;
+          if (isNewRecordedFrame) {
+            this.lastVideoTime = vid.currentTime;
+            if (hasRvfcCounter) this.lastRecordedVideoFrameSeq = this.recordedVideoFrameSeq;
+            this.forceNextRecordedFrame = false;
+            this.bumpFps(nowMs, 700);
+            const res = this.processPixelSource({
+              sourceEl: vid,
+              width: vid.videoWidth,
+              height: vid.videoHeight,
+              sourceKind: "recorded-video",
+              cfg,
+              uxProfile,
+              allowFallback,
+              serviceOnline,
+              backendAvailableSet,
+              allEngines,
+              activeMethodId,
+              methods,
+              ghostCompare,
+              nowMs,
+              tickT0,
+            });
+            frame = res.frame;
+            frameProcMs = res.procMs;
+          }
         }
       } else {
+        this.bumpFps(nowMs, 700);
         // Built-in procedural demo clip: honestly marks synthetic skeleton/face/pose as `simulated`,
         // while keeping genuine pixel-processed outputs (Sobel/Hough, ELSED, Depth ONNX, AprilTag) `live`!
         const meta = BUILTIN_RECORDED_SCENARIOS.find((s) => s.id === this.recordedScenario) ?? BUILTIN_RECORDED_SCENARIOS[0];

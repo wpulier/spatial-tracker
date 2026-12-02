@@ -322,4 +322,46 @@ describe("hand-anatomy 3D/2D biomechanics & chirality contract", () => {
     const anat = extractHandAnatomy(obliquePinch, { aspectRatio: 16 / 9, mirrored: true });
     expect(anat.pinchRatio).toBeLessThan(0.38);
   });
+
+  it("anchors palm-forward pinches to crisp 2D pad contact despite large MediaPipe 3D Z hallucination (IMG_7850 F1583/F1660) without shrinking open soft palms (F1498)", () => {
+    // 1. Curled palm-forward pinch with large phantom monocular dz = 0.65 (MediaPipe hallucination on touching pads)
+    const curledPinch = buildArticulatedHand({
+      engineId: "backend:mediapipe-hands",
+      indexStraight: false,
+      middleStraight: true,
+      ringStraight: true,
+      pinkyStraight: true,
+      pinchFactor: 0.06,
+    });
+    // Curl index tip closer to wrist in 3D (fingerStraightness ~ 1.25) while injecting huge +6.2cm phantom Z gap
+    curledPinch.worldLandmarks![8] = {
+      ...curledPinch.worldLandmarks![8],
+      y: curledPinch.worldLandmarks![5].y - 0.03,
+      z: -0.055,
+    };
+    curledPinch.worldLandmarks![4] = {
+      ...curledPinch.worldLandmarks![4],
+      z: 0.008,
+    };
+    const pinchAnat = extractHandAnatomy(curledPinch, { aspectRatio: 16 / 9, mirrored: true });
+    expect(pinchAnat.pinchRatio).toBeLessThan(0.22);
+
+    // 2. Relaxed open soft palm (2D ratio ~0.44): noisy smaller 3D world distance MUST NOT shrink it toward false pinch!
+    const softPalm = buildArticulatedHand({
+      engineId: "backend:mediapipe-hands",
+      indexStraight: true,
+      middleStraight: true,
+      ringStraight: true,
+      pinkyStraight: true,
+      pinchFactor: 0.44,
+    });
+    // Artificially shrink 3D thumb-index distance to 0.025m while 2D image plane clearly shows open palm
+    softPalm.worldLandmarks![4] = {
+      x: softPalm.worldLandmarks![8].x + 0.02,
+      y: softPalm.worldLandmarks![8].y + 0.01,
+      z: softPalm.worldLandmarks![8].z,
+    };
+    const softAnat = extractHandAnatomy(softPalm, { aspectRatio: 16 / 9, mirrored: true });
+    expect(softAnat.pinchRatio).toBeGreaterThan(0.32);
+  });
 });
