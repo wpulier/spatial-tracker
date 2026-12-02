@@ -30,6 +30,7 @@ stop:
 		if [ -n "$$pids" ]; then kill -TERM $$pids 2>/dev/null || true; fi; \
 	done
 	@pkill -TERM -f "spatial-tracker/service/server.py" 2>/dev/null || true
+	@pkill -TERM -f "spatial-tracker/service/ml_worker.py" 2>/dev/null || true
 	@pkill -TERM -f "apple-vision-worker" 2>/dev/null || true
 	@pkill -TERM -f "srt://0.0.0.0:9720" 2>/dev/null || true
 	@sleep 0.3

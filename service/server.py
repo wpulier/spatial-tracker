@@ -254,6 +254,7 @@ def build_health_payload(
         "nativeCamera": router.native_camera_status(),
         "vmc": vmc.status() if vmc else {"listening": False},
         "ws": ws.status() if ws else {"active": False},
+        "workers": router.worker_status(),
         "settingsUrl": ingest.settings_url(),
         "settingsFilename": ingest.settings_filename(),
         "studioUrl": f"http://127.0.0.1:{port}/studio",
@@ -973,6 +974,11 @@ def make_handler(
                 self._send_json(router.run_quick_benchmark())
                 return
 
+            if path == "/api/workers/recycle":
+                pool_name = str(body.get("pool") or "all").strip() or "all"
+                self._send_json(router.recycle_workers(pool_name))
+                return
+
             if path == "/api/phone-host":
                 host = str(body.get("host") or "").strip()
                 phone = ingest.set_phone_host(host or None)
@@ -1141,6 +1147,7 @@ def create_server(
     enable_srt: bool = True,
     enable_ws: bool = True,
     enable_vmc: bool = True,
+    worker_mode: str | None = None,
 ):
     ingest = TrackerBlackmagicIngest(
         srt_port=srt_port,
@@ -1150,7 +1157,12 @@ def create_server(
         allow_usb=allow_usb,
         excluded_hosts=excluded_hosts,
     )
-    router = PerceptionRouter(frame_provider=ingest, profiles_path=profiles_path, projects_path=projects_path)
+    router = PerceptionRouter(
+        frame_provider=ingest,
+        profiles_path=profiles_path,
+        projects_path=projects_path,
+        worker_mode=worker_mode,
+    )
 
     vmc: VmcOscBridge | None = None
     if enable_vmc:
@@ -1284,6 +1296,12 @@ def main() -> None:
     parser.add_argument("--pid-file", default=str(DEFAULT_PID_FILE))
     parser.add_argument("--phone-state-file", default=str(DEFAULT_PHONE_STATE_FILE))
     parser.add_argument("--replace", action="store_true", help="Replace existing tracker service on --port")
+    parser.add_argument(
+        "--worker-mode",
+        choices=("subprocess", "inproc"),
+        default=None,
+        help="ML inference isolation mode (default: subprocess split realtime/heavy pools)",
+    )
     args = parser.parse_args()
 
     pid_file = Path(args.pid_file)
@@ -1314,6 +1332,7 @@ def main() -> None:
         enable_srt=True,
         enable_ws=not bool(args.no_ws),
         enable_vmc=not bool(args.no_vmc),
+        worker_mode=args.worker_mode,
     )
 
     try:

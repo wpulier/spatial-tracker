@@ -447,6 +447,7 @@ class BackendPluginRegistry:
         patch: dict[str, Any],
         apple_vision_batch_fn: Callable[[list[str], InferContext, dict[str, Any]], float | None],
         record_latency_fn: Callable[[str, float], None],
+        worker_executor_fn: Callable[[ModelRunnerPlugin, InferContext], tuple[float | None, dict[str, Any]]] | None = None,
     ) -> None:
         now_mono = time.monotonic()
         routing_status: dict[str, dict[str, Any]] = patch.setdefault("routingStatus", {})
@@ -593,7 +594,12 @@ class BackendPluginRegistry:
             self._last_used[p.id] = now_mono
             raw_req = str((ctx.routing_snap.get(p.category) or {}).get("primaryEngineId") or p.id)
             try:
-                dt_ms = p.run(ctx, sub)
+                if worker_executor_fn is not None and p.worker_pool in ("worker-onnx", "worker-heavy"):
+                    dt_ms, remote_sub = worker_executor_fn(p, ctx)
+                    if isinstance(remote_sub, dict):
+                        _merge_subpatch(sub, remote_sub)
+                else:
+                    dt_ms = p.run(ctx, sub)
             except Exception as exc:
                 err_msg = f"{type(exc).__name__}: {exc}"
                 self.record_direct_run(p.id, None, 0, error=err_msg)
@@ -677,8 +683,12 @@ class BackendPluginRegistry:
             for p in run_plugins:
                 _merge_subpatch(patch, _exec_plugin(p))
         else:
-            # Warm the single shared BGR decode once before fanning out non-ANE threads
-            if run_plugins:
+            # Warm the single shared BGR decode ONLY when at least one in-process plugin needs it
+            needs_local_bgr = any(
+                worker_executor_fn is None or p.worker_pool not in ("worker-onnx", "worker-heavy")
+                for p in run_plugins
+            )
+            if needs_local_bgr:
                 ctx.get_bgr()
             futures = []
             if run_ane:
@@ -687,7 +697,7 @@ class BackendPluginRegistry:
                 futures.append(self._executor.submit(_exec_plugin, p))
             for fut in futures:
                 try:
-                    sub = fut.result(timeout=12.0)
+                    sub = fut.result(timeout=45.0)
                     _merge_subpatch(patch, sub)
                 except Exception:
                     pass
