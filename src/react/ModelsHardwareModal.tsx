@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Check,
   Copy,
@@ -9,12 +9,29 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  ScrollText,
   Server,
   X,
 } from "lucide-react";
 import { getCategories } from "../core/registry";
+import {
+  getBrowserDiagnosticEvents,
+  type BrowserDiagnosticEvent,
+} from "../processors/browser-plugins/mediapipe-runtime-guard";
 import type { CategoryId, ModalityGroupId } from "../protocol";
 import { useSpatialTracker } from "./provider";
+
+interface HubLogEntry {
+  seq: number;
+  tsMs: number;
+  iso: string;
+  level: "info" | "warn" | "error";
+  source: string;
+  event: string;
+  message: string;
+  detail?: string;
+  repeatCount?: number;
+}
 
 export interface ModelsHardwareModalProps {
   open: boolean;
@@ -43,6 +60,89 @@ export function ModelsHardwareModal({
   const [registering, setRegistering] = useState(false);
   const [registeredId, setRegisteredId] = useState<string | null>(null);
   const [copiedCurl, setCopiedCurl] = useState(false);
+
+  // Compact Hub + Browser Logs state (loaded only when Router :8770 tab is open)
+  const [hubLogs, setHubLogs] = useState<HubLogEntry[]>([]);
+  const [hubLogPath, setHubLogPath] = useState<string | null>(null);
+  const [browserLogs, setBrowserLogs] = useState<readonly BrowserDiagnosticEvent[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsFilter, setLogsFilter] = useState<"all" | "issues">("all");
+  const [copiedDiag, setCopiedDiag] = useState(false);
+
+  const loadDiagnosticLogs = useCallback(async () => {
+    setBrowserLogs(getBrowserDiagnosticEvents(40));
+    if (!tracker.serviceConnected) {
+      setHubLogs([]);
+      return;
+    }
+    setLogsLoading(true);
+    try {
+      const res = await fetch(`${tracker.serviceUrl}/api/logs?limit=60`);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          logPath?: string;
+          entries?: HubLogEntry[];
+        };
+        if (Array.isArray(data.entries)) setHubLogs(data.entries);
+        if (typeof data.logPath === "string") setHubLogPath(data.logPath);
+      }
+    } catch {
+      // keep existing logs cleanly on transient offline
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [tracker.serviceConnected, tracker.serviceUrl]);
+
+  useEffect(() => {
+    if (!open || tab !== "hardware") return;
+    void loadDiagnosticLogs();
+  }, [open, tab, loadDiagnosticLogs]);
+
+  const handleCopyDiagnosticBundle = async () => {
+    const clientEvents = getBrowserDiagnosticEvents(50);
+    let health: unknown = null;
+    let auditErrors: unknown = null;
+    let serverLogs: unknown = hubLogs.slice(-50);
+    if (tracker.serviceConnected) {
+      try {
+        const [hRes, aRes, lRes] = await Promise.all([
+          fetch(`${tracker.serviceUrl}/api/health`),
+          fetch(`${tracker.serviceUrl}/api/audit`),
+          fetch(`${tracker.serviceUrl}/api/logs?limit=50`),
+        ]);
+        if (hRes.ok) health = await hRes.json();
+        if (aRes.ok) {
+          const audit = (await aRes.json()) as {
+            models?: Array<{ id: string; errors?: number; lastError?: string | null; p95Ms?: number | null }>;
+          };
+          auditErrors = (audit.models ?? []).filter((m) => (m.errors ?? 0) > 0 || m.lastError);
+        }
+        if (lRes.ok) {
+          const logs = (await lRes.json()) as { entries?: HubLogEntry[] };
+          if (Array.isArray(logs.entries)) serverLogs = logs.entries;
+        }
+      } catch {
+        // fallback to client snapshot
+      }
+    }
+    const bundle = {
+      capturedAt: new Date().toISOString(),
+      serviceUrl: tracker.serviceUrl,
+      serviceConnected: tracker.serviceConnected,
+      health,
+      auditErrors,
+      hubLogs: serverLogs,
+      browserEvents: clientEvents,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+      setCopiedDiag(true);
+      window.setTimeout(() => setCopiedDiag(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   if (!open) return null;
 
@@ -489,6 +589,120 @@ export function ModelsHardwareModal({
                   )}
                 </div>
               )}
+
+              {/* Compact Unified Hub + Browser Event Logs + 1-Click Diagnostic Copy */}
+              <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ScrollText size={13} className="text-white/65" />
+                    <span className="text-[11.5px] font-semibold text-white">
+                      Hub &amp; Browser Logs
+                    </span>
+                    {hubLogPath && (
+                      <span
+                        title={hubLogPath}
+                        className="hidden max-w-[200px] truncate font-mono text-[9.5px] text-white/40 sm:inline"
+                      >
+                        {hubLogPath.replace(/^\/Users\/[^/]+/, "~")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center rounded-lg border border-white/10 bg-[#07090F] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setLogsFilter("all")}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          logsFilter === "all" ? "bg-white text-[#07090F]" : "text-white/60 hover:text-white"
+                        }`}
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLogsFilter("issues")}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          logsFilter === "issues" ? "bg-white text-[#07090F]" : "text-white/60 hover:text-white"
+                        }`}
+                      >
+                        Warn &amp; Err
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadDiagnosticLogs()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 px-2 py-1 text-[10.5px] text-white/75 hover:bg-white/10 hover:text-white"
+                    >
+                      <RefreshCw size={10} className={logsLoading ? "animate-spin" : ""} />
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDiagnosticBundle()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-medium text-white transition hover:bg-white/12"
+                    >
+                      {copiedDiag ? <Check size={10} className="text-emerald-300" /> : <Copy size={10} />}
+                      {copiedDiag ? "Copied Bundle" : "Copy Diagnostic Bundle"}
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const combined = [
+                    ...hubLogs.map((e) => ({ ...e, origin: "hub" as const })),
+                    ...browserLogs.map((e) => ({ ...e, origin: "browser" as const })),
+                  ]
+                    .filter((e) => (logsFilter === "issues" ? e.level !== "info" : true))
+                    .sort((a, b) => b.tsMs - a.tsMs)
+                    .slice(0, 40);
+
+                  if (combined.length === 0) {
+                    return (
+                      <div className="rounded-xl border border-white/[0.06] bg-black/30 px-3 py-3 text-center text-[11px] text-white/45">
+                        {logsFilter === "issues"
+                          ? "Clean slate — zero warnings or errors recorded."
+                          : tracker.serviceConnected
+                            ? "No Hub or browser events recorded yet."
+                            : "Router :8770 offline — browser runtime events will appear here."}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-white/[0.06] bg-black/35 p-2 font-mono text-[10px]">
+                      {combined.map((entry) => {
+                        const timeStr = entry.iso.slice(11, 19);
+                        const levelCls =
+                          entry.level === "error"
+                            ? "text-rose-300"
+                            : entry.level === "warn"
+                              ? "text-amber-300"
+                              : "text-white/45";
+                        return (
+                          <div
+                            key={`${entry.origin}-${entry.seq}-${entry.tsMs}`}
+                            className="flex items-start gap-2 rounded-md px-1.5 py-0.5 hover:bg-white/[0.03]"
+                          >
+                            <span className="shrink-0 text-white/35">{timeStr}</span>
+                            <span className={`w-9 shrink-0 font-semibold uppercase ${levelCls}`}>
+                              {entry.level}
+                            </span>
+                            <span className="shrink-0 text-sky-300/80">[{entry.source}]</span>
+                            <span className="min-w-0 flex-1 break-words text-white/80">
+                              {entry.message}
+                              {entry.repeatCount && entry.repeatCount > 1 ? (
+                                <span className="ml-1.5 rounded bg-white/10 px-1 text-[9px] text-white/60">
+                                  ×{entry.repeatCount}
+                                </span>
+                              ) : null}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           )}
         </div>

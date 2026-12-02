@@ -37,6 +37,10 @@ import {
   resolveEffectiveModelParams,
 } from "../core/serving-controls";
 import { createDefaultBrowserPlugins } from "./browser-plugins";
+import {
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./browser-plugins/mediapipe-runtime-guard";
 
 export type BrowserRouterAssetOptions = BrowserPluginAssetOptions;
 export type { BrowserEngineRuntimeInfo };
@@ -473,28 +477,55 @@ export class BrowserPerceptionRouter {
         plugin.descriptor.id,
         calibration.modelParams,
       );
-      const patch = plugin.runFrame(
-        {
-          source,
-          timestampMs,
-          calibration,
-          aspectRatio,
-          rgba160,
-          skipMediaPipe,
-          handsSoFar:
-            out.hands && out.hands.length > 0
-              ? out.hands
-              : out.helperHands && out.helperHands.length > 0
-                ? out.helperHands
-                : externalHands,
-          faceSoFar: out.face ?? out.helperFaces?.[0] ?? externalFace ?? null,
-          facesSoFar: out.faces ?? out.helperFaces ?? (externalFace ? [externalFace] : undefined),
-          modelParams,
-          requestedCategories: new Set(categories),
-          requestedSignals,
-        },
-        this.pluginCtx,
-      );
+      let patch: BrowserFramePatch | null = null;
+      try {
+        patch = plugin.runFrame(
+          {
+            source,
+            timestampMs,
+            calibration,
+            aspectRatio,
+            rgba160,
+            skipMediaPipe,
+            handsSoFar:
+              out.hands && out.hands.length > 0
+                ? out.hands
+                : out.helperHands && out.helperHands.length > 0
+                  ? out.helperHands
+                  : externalHands,
+            faceSoFar: out.face ?? out.helperFaces?.[0] ?? externalFace ?? null,
+            facesSoFar: out.faces ?? out.helperFaces ?? (externalFace ? [externalFace] : undefined),
+            modelParams,
+            requestedCategories: new Set(categories),
+            requestedSignals,
+          },
+          this.pluginCtx,
+        );
+      } catch (err) {
+        const reason = summarizeMediaPipeError(err);
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: plugin.descriptor.id,
+          event: "plugin_exception",
+          message: `Uncaught plugin error in ${plugin.descriptor.id}: ${reason}`,
+        });
+        this.pluginCtx.setStatus(plugin.descriptor.id, "error", reason);
+        const routingStatus: Record<string, CategoryRoutingStatus> = {};
+        for (const cat of categories) {
+          routingStatus[cat] = {
+            requestedModelId: plugin.descriptor.id,
+            actualModelId: null,
+            runtimeTag: plugin.descriptor.runtimeTag ?? "Browser",
+            state: "unavailable",
+            epoch: 0,
+            latencyMs: null,
+            reason,
+            framesFromModel: 0,
+            signature: plugin.descriptor.signature,
+          };
+        }
+        patch = { routingStatus };
+      }
       if (!patch) continue;
       this.mergePatchForCategories(out, patch, categories, requestedByCategory, helperOnlyCats);
     }

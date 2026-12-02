@@ -17,6 +17,8 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 COCO_80 = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
     "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
@@ -289,8 +291,9 @@ class ObjectsHoiRunner:
                 sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
                 self._ort_sessions[filename] = sess
                 return sess
-            except Exception:
+            except Exception as exc:
                 self._ort_failed.add(filename)
+                record_runner_load_error("ObjectsHoiRunner", filename, exc)
                 return None
 
     def _ensure_ultralytics(self, key: str, weight_path: Path) -> Any:
@@ -308,8 +311,9 @@ class ObjectsHoiRunner:
                     model = ultralytics.YOLO(str(weight_path))
                 self._yolo_models[key] = model
                 return model
-            except Exception:
+            except Exception as exc:
                 self._yolo_failed.add(key)
+                record_runner_load_error("ObjectsHoiRunner", key, exc)
                 return None
 
     def set_visual_exemplar(

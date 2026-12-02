@@ -13,6 +13,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 SAPIENS_28_LABELS = [
     "background", "apparel", "face-neck", "hair", "left-foot", "left-hand",
     "left-lower-arm", "left-lower-leg", "left-shoe", "left-sock", "left-upper-arm",
@@ -52,8 +54,9 @@ class SegmentationRunner:
                 sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
                 self._sessions[filename] = sess
                 return sess
-            except Exception:
+            except Exception as exc:
                 self._failed.add(filename)
+                record_runner_load_error("SegmentationRunner", filename, exc)
                 return None
 
     def run_rvm(

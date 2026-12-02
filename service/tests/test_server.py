@@ -95,6 +95,7 @@ class TrackerRouterServerTests(unittest.TestCase):
     def test_options_preflight_on_all_routes(self) -> None:
         routes = (
             "/api/health",
+            "/api/logs",
             "/api/router",
             "/api/profiles",
             "/api/profiles/apply",
@@ -1975,6 +1976,134 @@ class TrackerRouterServerTests(unittest.TestCase):
         # Restored state passes --check (exit 0)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(export_manifest.main(["--check"]), 0)
+
+    def test_hub_log_ring_dedup_rotation_and_query(self) -> None:
+        from router.hub_logs import HubLogRing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = Path(tmp) / "logs"
+            ring = HubLogRing(log_dir, max_entries=20, max_file_bytes=4096, dedup_window_s=5.0)
+            e1 = ring.record("warn", "ane", "ane_stderr", "CoreML fallback notice")
+            e2 = ring.record("warn", "ane", "ane_stderr", "CoreML fallback notice")
+            self.assertEqual(e1["seq"], e2["seq"])
+            self.assertEqual(e2.get("repeatCount"), 2)
+
+            e3 = ring.record("error", "worker", "worker_crash", "Worker exited", detail="Traceback line 1")
+            self.assertEqual(e3["seq"], e1["seq"] + 1)
+
+            # Level & source filters
+            self.assertEqual(len(ring.query(level="error")), 1)
+            self.assertEqual(len(ring.query(level="issues")), 2)
+            self.assertEqual(len(ring.query(source="ane")), 1)
+            self.assertEqual(len(ring.query(since_seq=e1["seq"])), 1)
+
+            # Rotation test: write enough distinct entries to exceed 4096 bytes
+            for idx in range(60):
+                ring.record("info", "server", f"ev_{idx}", f"payload {'x' * 90} {idx}")
+            log_path = log_dir / "hub.jsonl"
+            rotated_path = log_dir / "hub.jsonl.1"
+            self.assertTrue(log_path.is_file())
+            self.assertTrue(rotated_path.is_file())
+            self.assertEqual(len(ring.query(limit=50)), 20)
+
+    def test_api_logs_endpoint_health_summary_and_error_capture(self) -> None:
+        # 1. /api/health exposes logSummary isolated inside tmpdir (never polluting ~/.spatial-tracker)
+        st_h, _hdrs_h, raw_h = self._req("GET", "/api/health")
+        self.assertEqual(st_h, 200)
+        health = json.loads(raw_h.decode("utf-8"))
+        summary = health.get("logSummary")
+        self.assertIsInstance(summary, dict)
+        self.assertGreaterEqual(summary["total"], 1)
+        self.assertTrue(str(summary.get("logPath", "")).startswith(self.tmpdir.name))
+
+        # 2. Trigger a 404 warn + control-plane info + 500 internal error capture
+        st_404, _h404, _d404 = self._req("GET", "/api/does-not-exist-obs")
+        self.assertEqual(st_404, 404)
+
+        st_rec, _hrec, _drec = self._req("POST", "/api/workers/recycle", {"pool": "realtime"})
+        self.assertEqual(st_rec, 200)
+
+        orig_audit = self.router.get_audit_report
+        try:
+            def _boom():
+                raise RuntimeError("simulated observability crash")
+
+            self.router.get_audit_report = _boom  # type: ignore[assignment]
+            st_500, _h500, d500 = self._req("GET", "/api/audit")
+            self.assertEqual(st_500, 500)
+            self.assertIn("simulated observability crash", json.loads(d500.decode("utf-8")).get("error", ""))
+        finally:
+            self.router.get_audit_report = orig_audit  # type: ignore[assignment]
+
+        # 3. Query /api/logs with CORS/PNA + filters
+        st_l, hdrs_l, raw_l = self._req("GET", "/api/logs?limit=50")
+        self.assertEqual(st_l, 200)
+        self.assertEqual(hdrs_l.get("Access-Control-Allow-Private-Network"), "true")
+        payload = json.loads(raw_l.decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        events = [e["event"] for e in payload["entries"]]
+        self.assertIn("boot", events)
+        self.assertIn("http_404", events)
+        self.assertIn("workers_recycle", events)
+        self.assertIn("internal_error", events)
+
+        # Verify traceback detail captured on 500
+        st_err, _he, raw_err = self._req("GET", "/api/logs?level=error&source=http")
+        self.assertEqual(st_err, 200)
+        err_entries = json.loads(raw_err.decode("utf-8"))["entries"]
+        self.assertTrue(any("simulated observability crash" in e.get("message", "") for e in err_entries))
+        self.assertTrue(any("Traceback" in (e.get("detail") or "") for e in err_entries))
+
+        # Verify JSONL persisted on disk in tmpdir
+        log_file = Path(payload["logPath"])
+        self.assertTrue(log_file.is_file())
+        lines = log_file.read_text(encoding="utf-8").splitlines()
+        self.assertGreaterEqual(len(lines), 4)
+
+    def test_runner_load_error_and_plugin_exception_logged_to_hub_logs(self) -> None:
+        from router.hub_logs import record_runner_load_error
+        from router.plugin_registry import ModelRunnerPlugin
+
+        # 1. One-shot runner load error helper writes cleanly into HubLogRing
+        record_runner_load_error("DepthRunner", "depth_anything_v2.onnx", ValueError("corrupt onnx header"))
+
+        # 2. Plugin runtime exception during infer_jpeg logs to HubLogRing without killing the router
+        def _exploding_run(_ctx, _sub):
+            raise RuntimeError("boom in custom plugin")
+
+        bad_plugin = ModelRunnerPlugin(
+            id="backend:test-exploding-plugin",
+            category="optics",
+            label="Exploding Test Plugin",
+            short_label="Exploding",
+            runtime="backend",
+            runtime_tag="Test",
+            lane="fast",
+            tier="standard",
+            notes="Test plugin for error logging",
+            backend_task="optics",
+            signature="test-exploding",
+            worker_pool="inproc-fast",
+            is_available=lambda: True,
+            status_detail=lambda _ok: "ok",
+            run=_exploding_run,
+        )
+        self.router.registry.register_runner(bad_plugin)
+        try:
+            res = self.router.infer_jpeg(
+                b"\xff\xd8\xff\xe0TEST\xff\xd9",
+                tasks=["optics"],
+                engines={"optics": "backend:test-exploding-plugin"},
+            )
+            self.assertEqual(res["routingStatus"]["optics"]["state"], "unavailable")
+        finally:
+            self.router.registry._plugins.pop("backend:test-exploding-plugin", None)
+
+        st, _hdrs, raw = self._req("GET", "/api/logs?level=error&limit=50")
+        self.assertEqual(st, 200)
+        entries = json.loads(raw.decode("utf-8"))["entries"]
+        self.assertTrue(any(e["event"] == "model_load_failed" and "corrupt onnx header" in e["message"] for e in entries))
+        self.assertTrue(any(e["event"] == "plugin_error" and "boom in custom plugin" in e["message"] for e in entries))
 
 
 if __name__ == "__main__":

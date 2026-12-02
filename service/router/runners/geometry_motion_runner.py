@@ -12,6 +12,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 def _manhattan_axis(angle_deg: float) -> str:
     if 72.0 <= angle_deg <= 108.0:
@@ -108,8 +110,9 @@ class GeometryMotionRunner:
                     str(path), sess_options=so, providers=["CPUExecutionProvider"]
                 )
                 return self._neuflow_sess
-            except Exception:
+            except Exception as exc:
                 self._neuflow_failed = True
+                record_runner_load_error("GeometryMotionRunner", "neuflow_v2.onnx", exc)
                 return None
 
     def run_canny_hough(

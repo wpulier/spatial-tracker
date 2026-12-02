@@ -30,6 +30,7 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import RUNNER_LOAD_ERR_PREFIX, get_hub_logs
 from router.ml_ipc import read_frame, write_frame
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent
@@ -157,6 +158,13 @@ class _ManagedWorkerPool:
                 line = raw_line.decode("utf-8", "replace").rstrip()
                 if line:
                     child.stderr_tail.append(line)
+                    if line.startswith(RUNNER_LOAD_ERR_PREFIX):
+                        get_hub_logs().record(
+                            "error",
+                            "runner",
+                            "model_load_failed",
+                            line[len(RUNNER_LOAD_ERR_PREFIX) :],
+                        )
         except Exception:
             pass
 
@@ -222,6 +230,8 @@ class _ManagedWorkerPool:
 
             # Strictly fail ONLY this child's pending calls — NEVER touch a replacement child!
             if crash_msg is not None:
+                stderr_detail = "\n".join(list(child.stderr_tail)[-5:]) or None
+                get_hub_logs().record("error", "worker", "worker_crash", crash_msg, detail=stderr_detail)
                 child.fail_pending(MlWorkerCrashedError(crash_msg))
             else:
                 child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
@@ -238,13 +248,17 @@ class _ManagedWorkerPool:
                 now = time.monotonic()
                 recent_crashes = [t for t in self._crash_monos if (now - t) < 10.0]
                 if len(recent_crashes) >= 5:
-                    raise MlWorkerCrashedError(
-                        f"ML worker pool '{self.pool_name}' crash-loop backoff active ({len(recent_crashes)} crashes in 10s)"
+                    msg = (
+                        f"ML worker pool '{self.pool_name}' crash-loop backoff active "
+                        f"({len(recent_crashes)} crashes in 10s)"
                     )
+                    get_hub_logs().record("error", "worker", "worker_backoff", msg)
+                    raise MlWorkerCrashedError(msg)
 
                 env = dict(os.environ)
                 env["PYTHONUNBUFFERED"] = "1"
                 env["SPATIAL_TRACKER_WORKER_MODE"] = "inproc"
+                env["SPATIAL_TRACKER_WORKER_SUBPROCESS"] = "1"
 
                 proc = subprocess.Popen(
                     [
@@ -265,6 +279,12 @@ class _ManagedWorkerPool:
                 self.starts += 1
                 self.last_used_mono = time.monotonic()
                 spawned = True
+                get_hub_logs().record(
+                    "info",
+                    "worker",
+                    "worker_spawn",
+                    f"Spawned ML worker pool '{self.pool_name}' (pid={child.pid}, maxWorkers={self.max_workers})",
+                )
 
                 threading.Thread(
                     target=self._stderr_loop,
@@ -281,10 +301,10 @@ class _ManagedWorkerPool:
                 ).start()
 
         if not child.ready_event.wait(timeout=ready_timeout):
+            msg = f"ML worker pool '{self.pool_name}' startup timed out after {ready_timeout:.1f}s"
+            get_hub_logs().record("error", "worker", "worker_timeout", msg)
             self.recycle(reason="Startup handshake timed out", expected_child=child)
-            raise MlWorkerTimeoutError(
-                f"ML worker pool '{self.pool_name}' startup timed out after {ready_timeout:.1f}s"
-            )
+            raise MlWorkerTimeoutError(msg)
 
         with self._lifecycle_lock:
             if spawned and (self._child is not child or child.proc.poll() is not None):
@@ -341,6 +361,12 @@ class _ManagedWorkerPool:
         if not pending.event.wait(timeout=eff_timeout):
             child.pop_pending(req_id)
             self.last_error = f"Op '{op}' timed out after {eff_timeout:.1f}s"
+            get_hub_logs().record(
+                "error",
+                "worker",
+                "worker_timeout",
+                f"ML worker pool '{self.pool_name}' op '{op}' timed out after {eff_timeout:.1f}s",
+            )
             # Recycle ONLY the wedged child so any newer replacement is untouched
             self.recycle(reason=self.last_error, expected_child=child)
             raise MlWorkerTimeoutError(
@@ -379,6 +405,12 @@ class _ManagedWorkerPool:
             self._child = None
 
         self._terminate_proc(child.proc)
+        get_hub_logs().record(
+            "info",
+            "worker",
+            "worker_idle_reclaim",
+            f"Reclaimed idle ML worker pool '{self.pool_name}' (pid={child.pid}) after {self.idle_ttl_sec:.0f}s",
+        )
         child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' idle reclaimed"))
         return True
 
@@ -401,6 +433,13 @@ class _ManagedWorkerPool:
             self._child = None
 
         self._terminate_proc(child.proc)
+        get_hub_logs().record(
+            "info",
+            "worker",
+            "worker_recycle",
+            f"Recycled ML worker pool '{self.pool_name}' (pid={child.pid})"
+            + (f": {reason}" if reason else ""),
+        )
         child.fail_pending(MlWorkerError(reason or f"ML worker pool '{self.pool_name}' recycled"))
         return True
 

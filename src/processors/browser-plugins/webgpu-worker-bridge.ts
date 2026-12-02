@@ -10,6 +10,10 @@ import type {
   BrowserFramePatch,
   BrowserPluginContext,
 } from "../../core/plugin-types";
+import {
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 interface WorkerResponse {
   id: number;
@@ -48,7 +52,20 @@ class TransformersWebGpuBridge {
         }
       };
       this.worker.onerror = (err) => {
-        const e = new Error(err.message || "WebGPU Worker error");
+        const msg = summarizeMediaPipeError(err.message || "WebGPU Worker crashed");
+        const e = new Error(msg);
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: "browser:webgpu-worker",
+          event: "worker_error",
+          message: `Transformers WebGPU worker terminated: ${msg}`,
+        });
+        try {
+          this.worker?.terminate();
+        } catch {
+          // ignore
+        }
+        this.worker = null;
         for (const p of this.pending.values()) p.reject(e);
         this.pending.clear();
       };
@@ -206,13 +223,25 @@ export class RmbgWebGpuPlugin implements BrowserEnginePlugin {
               this.lastLatencyMs ?? undefined,
             );
           } else {
-            this.lastError = res.error ?? "RMBG worker failed";
+            this.lastError = summarizeMediaPipeError(res.error ?? "RMBG worker failed");
+            recordBrowserDiagnosticEvent({
+              level: "error",
+              source: this.descriptor.id,
+              event: "worker_failed",
+              message: `RMBG WebGPU worker failed: ${this.lastError}`,
+            });
             ctx.setStatus(this.descriptor.id, "error", this.lastError);
           }
         })
         .catch((err) => {
           if (epochAtLaunch !== this.runEpoch) return;
-          this.lastError = err instanceof Error ? err.message : "RMBG worker error";
+          this.lastError = summarizeMediaPipeError(err);
+          recordBrowserDiagnosticEvent({
+            level: "error",
+            source: this.descriptor.id,
+            event: "worker_failed",
+            message: `RMBG WebGPU worker error: ${this.lastError}`,
+          });
           ctx.setStatus(this.descriptor.id, "error", this.lastError);
         })
         .finally(() => {

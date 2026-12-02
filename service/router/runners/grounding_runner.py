@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 POINT_RE = re.compile(
     r'<point\s+[^>]*x\s*=\s*["\']?([0-9.]+)["\']?\s+y\s*=\s*["\']?([0-9.]+)["\']?(?:\s+alt\s*=\s*["\']([^"\']*)["\'])?',
@@ -137,6 +139,7 @@ class GroundingRunner:
             except Exception as exc:
                 self._failed.add(engine_id)
                 self._last_error = f"{engine_id}: {type(exc).__name__}: {exc}"
+                record_runner_load_error("GroundingRunner", engine_id, exc)
                 return None
 
     def run_grounding(

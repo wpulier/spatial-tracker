@@ -27,6 +27,7 @@ from typing import Any
 
 from router.builtin_plugins import register_builtin_plugins
 from router.hand_geometry import enrich_hands_list
+from router.hub_logs import get_hub_logs
 from router.manifest_loader import MANIFEST_MODALITIES
 from router.ml_supervisor import MlWorkerError, MlWorkerSupervisor
 from router.plugin_registry import BackendPluginRegistry, InferContext, ModelRunnerPlugin
@@ -128,6 +129,28 @@ def _has_module(name: str) -> bool:
         return False
 
 
+def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: str = "stderr") -> None:
+    """Drain a subprocess stderr stream in a daemon thread into the bounded HubLogRing."""
+    stream = proc.stderr
+    if stream is None:
+        return
+
+    def _drain() -> None:
+        try:
+            for raw_line in stream:
+                line = raw_line.strip()
+                if line:
+                    get_hub_logs().record("warn", source, event, line)
+        except Exception:
+            pass
+
+    threading.Thread(
+        target=_drain,
+        daemon=True,
+        name=f"{source}-stderr-{proc.pid}",
+    ).start()
+
+
 class _AppleVisionBridge:
     """Persistent stdin/stdout JSON-lines wrapper around compiled Swift Apple Vision ANE + CoreML worker."""
 
@@ -148,9 +171,16 @@ class _AppleVisionBridge:
                 [str(self.binary_path)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+            )
+            _pipe_stderr_to_hub_logs(self._proc, "ane", "ane_stderr")
+            get_hub_logs().record(
+                "info",
+                "ane",
+                "ane_spawn",
+                f"Started Apple Vision ANE worker (pid={self._proc.pid})",
             )
         return self._proc
 
@@ -207,10 +237,17 @@ class _AppleVisionBridge:
                 proc.stdin.flush()
                 line = proc.stdout.readline()
                 if not line:
+                    get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE worker closed stdout unexpectedly")
                     return None
                 parsed = json.loads(line)
                 return parsed if isinstance(parsed, dict) else None
-            except Exception:
+            except Exception as exc:
+                get_hub_logs().record(
+                    "error",
+                    "ane",
+                    "ane_infer_error",
+                    f"Apple Vision ANE bridge error: {type(exc).__name__}: {exc}",
+                )
                 self.stop()
                 return None
 
@@ -222,6 +259,7 @@ class _AppleVisionBridge:
                 lambda: proc.stdin.close() if proc.stdin else None,
                 lambda: (proc.terminate(), proc.wait(timeout=1.0)),
                 lambda: proc.stdout.close() if proc.stdout else None,
+                lambda: proc.stderr.close() if proc.stderr else None,
             ):
                 try:
                     action()
@@ -280,10 +318,11 @@ class _NativeAneCameraBridge:
                 cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
             )
+            _pipe_stderr_to_hub_logs(self._proc, "ane", "ane_camera_stderr")
             self.active = True
             self._thread = threading.Thread(target=self._reader_loop, args=(self._proc,), daemon=True)
             self._thread.start()
@@ -311,10 +350,12 @@ class _NativeAneCameraBridge:
                     continue
                 if msg.get("ok") is False:
                     self.last_error = str(msg.get("error") or "Native ANE camera error")
+                    get_hub_logs().record("error", "ane", "ane_camera_error", self.last_error)
                     self.active = False
                     break
                 if msg.get("event") == "camera-started":
                     self.device_name = str(msg.get("deviceName") or "Mac Built-in Camera")
+                    get_hub_logs().record("info", "ane", "ane_camera_started", f"Native ANE camera started ({self.device_name})")
                     continue
                 preview_b64 = msg.pop("previewJpegBase64", None)
                 if preview_b64 and self._on_preview_jpeg_cb:
@@ -334,6 +375,7 @@ class _NativeAneCameraBridge:
             for action in (
                 lambda: (proc.terminate(), proc.wait(timeout=1.0)),
                 lambda: proc.stdout.close() if proc.stdout else None,
+                lambda: proc.stderr.close() if proc.stderr else None,
             ):
                 try:
                     action()

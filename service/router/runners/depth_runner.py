@@ -24,6 +24,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 GRID_W = 96
 GRID_H = 54
 
@@ -116,8 +118,9 @@ class DepthRunner:
                     sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
                 self._sessions[key] = sess
                 return sess
-            except Exception:
+            except Exception as exc:
                 self._failed.add(key)
+                record_runner_load_error("DepthRunner", key, exc)
                 return None
 
     def _get_metric_indoor_model(self) -> tuple[Any, str] | None:
@@ -144,8 +147,9 @@ class DepthRunner:
                 self._torch_models[key] = (model, device)
                 self._last_precision[key] = "FP16 MPS" if use_mps else "FP32 CPU"
                 return (model, device)
-            except Exception:
+            except Exception as exc:
                 self._failed.add(key)
+                record_runner_load_error("DepthRunner", key, exc)
                 return None
 
     def _prep_rgb_chw(self, img_bgr: Any, side: int) -> Any:

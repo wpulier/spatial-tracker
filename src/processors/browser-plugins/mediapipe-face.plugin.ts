@@ -10,6 +10,11 @@ import type {
   BrowserFramePatch,
   BrowserPluginContext,
 } from "../../core/plugin-types";
+import {
+  MediaPipeFailureGuard,
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 type FaceLandmarkerType = import("@mediapipe/tasks-vision").FaceLandmarker;
 
@@ -299,6 +304,7 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
   private gazeState: MediaPipeEyeGazeTrackerState = createMediaPipeEyeGazeState();
   private appliedMaxFaces = 2;
   private delegateLabel = "GPU";
+  private guard = new MediaPipeFailureGuard();
   private prevBlendshapes: Record<string, number> | null = null;
   private prevTimestampMs = 0;
   private smoothExprVel = 0;
@@ -313,37 +319,59 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
 
   warmup(ctx: BrowserPluginContext): void {
     if (this.landmarker || this.loading || this.lastError) return;
-    ctx.setStatus(this.descriptor.id, "loading", "Downloading pinned FaceLandmarker (52 blendshapes)…");
+    ctx.setStatus(
+      this.descriptor.id,
+      "loading",
+      this.guard.forceCpu
+        ? "Loading FaceLandmarker on CPU WASM…"
+        : "Downloading pinned FaceLandmarker (52 blendshapes)…",
+    );
     this.loading = (async () => {
       try {
         const { mp, fileset } = await ctx.loadVisionFileset();
         const modelPath = ctx.assets.faceModelUrl ?? DEFAULT_MEDIAPIPE_MODELS.face;
         await ctx.runAsyncGuarded(async () => {
-          try {
-            this.landmarker = await mp.FaceLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
-              runningMode: "VIDEO",
-              numFaces: this.appliedMaxFaces,
-              outputFaceBlendshapes: true,
-              outputFacialTransformationMatrixes: true,
-            });
-            this.delegateLabel = "GPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · GPU (${this.appliedMaxFaces} faces · 478 pts + 52 blendshapes)`);
-          } catch {
-            this.landmarker = await mp.FaceLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
-              runningMode: "VIDEO",
-              numFaces: this.appliedMaxFaces,
-              outputFaceBlendshapes: true,
-              outputFacialTransformationMatrixes: true,
-            });
-            this.delegateLabel = "CPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM (${this.appliedMaxFaces} faces · 478 pts)`);
+          if (!this.guard.forceCpu) {
+            try {
+              this.landmarker = await mp.FaceLandmarker.createFromOptions(fileset as never, {
+                baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
+                runningMode: "VIDEO",
+                numFaces: this.appliedMaxFaces,
+                outputFaceBlendshapes: true,
+                outputFacialTransformationMatrixes: true,
+              });
+              this.delegateLabel = "GPU";
+              ctx.setStatus(this.descriptor.id, "active", `Live · GPU (${this.appliedMaxFaces} faces · 478 pts + 52 blendshapes)`);
+              return;
+            } catch (gpuErr) {
+              this.guard.forceCpu = true;
+              recordBrowserDiagnosticEvent({
+                level: "warn",
+                source: this.descriptor.id,
+                event: "gpu_fallback_cpu",
+                message: `GPU init failed (${summarizeMediaPipeError(gpuErr)}); falling back to CPU WASM`,
+              });
+            }
           }
+          this.landmarker = await mp.FaceLandmarker.createFromOptions(fileset as never, {
+            baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numFaces: this.appliedMaxFaces,
+            outputFaceBlendshapes: true,
+            outputFacialTransformationMatrixes: true,
+          });
+          this.delegateLabel = "CPU";
+          ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM (${this.appliedMaxFaces} faces · 478 pts)`);
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Offline or WASM init failed";
+        const msg = summarizeMediaPipeError(err);
         this.lastError = msg;
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: this.descriptor.id,
+          event: "warmup_failed",
+          message: `FaceLandmarker load failed: ${msg}`,
+        });
         ctx.setStatus(this.descriptor.id, "error", `Load failed: ${msg}`);
       } finally {
         this.loading = null;
@@ -390,6 +418,7 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
         this.landmarker!.detectForVideo(input.source as HTMLVideoElement, input.timestampMs),
       );
       const dt = performance.now() - t0;
+      this.guard.onSuccess();
       ctx.setStatus(this.descriptor.id, "active", `Live · ${dt.toFixed(1)}ms`, dt);
       const totalFaces = res.faceLandmarks?.length ?? 0;
       if (totalFaces === 0) {
@@ -548,7 +577,52 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
           },
         },
       };
-    } catch {
+    } catch (err) {
+      const decision = this.guard.onRuntimeError(this.descriptor.id, this.delegateLabel, err);
+      if (decision.action === "fallback-cpu" || decision.action === "trip-breaker") {
+        try {
+          this.landmarker?.close();
+        } catch {
+          // ignore
+        }
+        this.landmarker = null;
+        if (decision.action === "fallback-cpu") {
+          ctx.setStatus(this.descriptor.id, "loading", "WebGL error — switching to CPU WASM…");
+          this.warmup(ctx);
+          return {
+            routingStatus: {
+              face: {
+                requestedModelId: this.descriptor.id,
+                actualModelId: null,
+                runtimeTag: "WASM",
+                state: "warming",
+                epoch: 0,
+                latencyMs: null,
+                reason: "Switching to CPU WASM after WebGL error…",
+                framesFromModel: 0,
+                signature: this.descriptor.signature,
+              },
+            },
+          };
+        }
+        this.lastError = decision.reason;
+        ctx.setStatus(this.descriptor.id, "error", decision.reason);
+        return {
+          routingStatus: {
+            face: {
+              requestedModelId: this.descriptor.id,
+              actualModelId: null,
+              runtimeTag: this.delegateLabel === "CPU" ? "WASM" : (this.descriptor.runtimeTag ?? "WebGL"),
+              state: "unavailable",
+              epoch: 0,
+              latencyMs: null,
+              reason: decision.reason,
+              framesFromModel: 0,
+              signature: this.descriptor.signature,
+            },
+          },
+        };
+      }
       return null;
     }
   }
@@ -559,6 +633,7 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
     this.prevTimestampMs = 0;
     this.smoothExprVel = 0;
     this.lastError = null;
+    this.guard.resetTransient();
   }
 
   dispose(): void {
