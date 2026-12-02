@@ -91,6 +91,7 @@ function parseArgs(argv) {
     clipStatus: false,
     studyRef: null,
     baseline: false,
+    replayTasks: null,
     approach: null,
     change: null,
     by: null,
@@ -159,6 +160,8 @@ function parseArgs(argv) {
       opts.studyRef = String(argv[++i] || "").trim();
     } else if (arg === "--baseline") {
       opts.baseline = true;
+    } else if (arg === "--replay-tasks") {
+      opts.replayTasks = String(argv[++i] || "").split(",").map((t) => t.trim()).filter(Boolean);
     } else if (arg === "--approach") {
       opts.approach = String(argv[++i] || "").trim() || null;
     } else if (arg === "--change") {
@@ -406,6 +409,9 @@ function buildProfileConfig(sdk, profileName, overrides = {}, recipe = null) {
       uxProfile: {
         ...sdk.DEFAULT_UX_PROFILE,
         ...recipeUx,
+        // Any app's gesture→action bindings apply here too, not only telescope's profile.
+        enabledChannels: { ...sdk.DEFAULT_UX_PROFILE.enabledChannels, ...recipeChannels, ...(recipeUx.enabledChannels || {}) },
+        bindings: { ...sdk.DEFAULT_UX_PROFILE.bindings, ...recipeBindings, ...(recipeUx.bindings || {}) },
         bimanualGraceMs: overrides.bimanualGraceMs ?? recipeUx.bimanualGraceMs ?? sdk.DEFAULT_UX_PROFILE.bimanualGraceMs,
         restZoneBottomY: recipeUx.restZoneBottomY ?? 0.9,
         requirePalmFacing: recipeUx.requirePalmFacing ?? false,

@@ -125,36 +125,44 @@ Negative controls (an empty room, a bystander only, someone scratching their fac
 
 ## 4. Experiments
 
-An experiment tries one approach on the study's footage and records the result per clip. The tracker can change:
+An experiment tries several configs of the app on the study's **gold** footage and records each as a run, so every number is graded against gold by the same scorer. It's declared once and kept in the study (`experiments/<id>.json`):
 
-- `settings`: tune existing parameters (recipe / project defaults)
-- `swap model`: a different model for a category (e.g. Apple Vision hands instead of MediaPipe)
-- `stack model`: add a model alongside (e.g. a hand tracker that keeps identity, so aim reads only from the hand that holds the ball)
-- `gesture`: change or add a gesture (e.g. two aims, one per hand)
-- `code`: scratch code (`--candidate-src`)
-
-Run one:
-
-```bash
-# offline replay of the study's footage; the run is logged to the study as an experiment
-node scripts/eval-footage.mjs --goal <app>/qa/<surface>.goal.json --study telescope/motor/select-dismiss \
-  --approach longer-dismiss-hold --change settings --candidate candidate.recipe.json --hypothesis phantomDismisses \
-  [--thesis thesis.json]
-
-# live in real Chrome (Telescope)
-node scripts/sim-suite.mjs --goal qa/motor.goal.json --study telescope/motor/select-dismiss --candidate candidate.recipe.json --repeat 3
+```json
+{
+  "id": "select-gesture",
+  "hypothesis": "selectMisses",
+  "mode": "one-at-a-time",
+  "engine": "replay",
+  "topK": 3,
+  "axes": {
+    "models":   { "hands": ["backend:mediapipe-hands", "backend:apple-vision-hands"] },
+    "settings": { "calibrationOverrides.pinchThreshold": [0.045, 0.055, 0.065] },
+    "bindings": { "select": ["depth-poke", "pinch-down"] }
+  }
+}
 ```
 
-Each logged experiment carries, per clip, the clip's status and labels fingerprint *at run time*, plus the metrics (and the baseline's, for candidate gates). The study page shows each cell as one of:
+- **What can vary.** `models` (swap a model per category), `settings` (any recipe path), and `bindings` (which gesture triggers an action). `one-at-a-time` changes one thing from the defaults per config; `grid` tries every combination (capped by `maxConfigs`, default 40). Stacking a new model or adding a new gesture is a code change: test it as a candidate (`eval-footage --candidate-src`) or on a branch with sim-live.
+- **Run it.**
 
-- **official**: the clip was VALID and the labels haven't changed since
-- **exploratory**: the clip wasn't VALID when scored
-- **superseded**: scored against an older version of the labels
-- **not comparable**: scored before the labels existed
-- **hidden**: the clip's labels aren't locked yet
-- **clip is INVALID now**: trust broke after the run
+  ```bash
+  node scripts/study-experiment.mjs --study telescope/motor/select-dismiss --experiment select-gesture \
+    --goal ../telescope/qa/motor.goal.json [--sim-live --top-k 3]
+  ```
 
-Other tools can log runs with `POST /api/studies/<p>/<s>/<study>/log {"event": "experiment", ...}` (fields: `approach`, `change`, `candidate`, `thesis`, `verdict`, `summary`, `hypothesis`, `goal`, `reproducibility`, `scorerVersion`, `tool`, `commits`, `reportPath`, `by`, `clips: [{id, status, labelsSha256, metrics, baselineMetrics}]`).
+  Every config is replayed on every gold clip and posted as run `exp-<experiment>-<config>`, which the hub grades. Settings and gesture remaps replay from the landmark cache (seconds); a model swap needs the hub once per model. Each config is logged to the study with its runs, verdict and per-clip numbers, and the study page shows them.
+- **Verdicts.** Configs that run on the same clips go through the goal gate (`compareCandidateAgainstBaseline`), with the experiment's `hypothesis` as the metric to improve. A change is only promotable if the goal declares it in `tunables` (models and bindings included, e.g. `"modelOverrides.hands"`, `"actionBindings.select.primitiveId"`).
+- **Gesture A/B/C is judged on matching footage.** Footage of a push can't judge a pinch, so a binding variant's misses and latency count only on clips where that gesture was **performed** (`manifest.performed`, recorded with the footage or set on "Add footage"; otherwise the binding the app ran when it was recorded). Phantoms are counted on the clips with no deliberate action of that kind, the same for every variant. Variants are compared on pooled rates (miss rate, median latency, phantoms per minute): BETTER only if one is lower and neither is higher. To test a new gesture, first ask for footage of it (a footage request per variant).
+- **Live confirmation.** `--sim-live` (or `"engine": "sim-live"`) drives the baseline and the top K configs through the app itself with the goal file's `simLive` command and stores those as `sim-<experiment>-<config>` runs. Only those keep their screen recordings.
+- **Promote the winner.**
+
+  ```bash
+  node scripts/study-experiment.mjs --study <ref> --promote-run <runId> --goal <app goal.json>
+  ```
+
+  Refuses unless the run's logged verdict is promotable (`--force` overrides). It writes only the changed settings into the app's defaults file (the goal's `baselineRecipe`), syncs the hub's stored project (`PATCH /api/projects/<id>`) so it stops serving the old settings, logs a note to the study and prints the diff to commit in the app repo.
+
+Older tools still log runs as experiments too: `eval-footage --goal <goal> --study <ref> [--candidate …]` and telescope's `sim-suite --goal … --study <ref>`. Anything else can `POST /api/studies/<p>/<s>/<study>/log {"event": "experiment", ...}` (fields: `experimentId`, `approach`, `change`, `candidate`, `thesis`, `verdict`, `promotable`, `summary`, `hypothesis`, `goal`, `reproducibility`, `scorerVersion`, `tool`, `commits`, `reportPath`, `by`, `clips: [{id, runId, status, labelsSha256, metrics, baselineMetrics}]`). Per clip, the study page shows each result as official (gold then and now), exploratory, superseded (labels changed), not comparable (scored before labels existed), hidden (labels not locked) or INVALID.
 
 ## 5. Footage requests and insights
 

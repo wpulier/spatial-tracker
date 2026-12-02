@@ -1,0 +1,389 @@
+#!/usr/bin/env node
+/**
+ * Run a QA study experiment (docs/QA_STUDIES.md §4): try every config an experiment declares
+ * (models × settings × gesture bindings) on the study's gold footage, store each result as a run
+ * graded against gold, rank them, and log the outcome to the study.
+ *
+ *   node scripts/study-experiment.mjs --study <project/surface/study> --experiment <file.json | id>
+ *        [--goal <app>/qa/<surface>.goal.json | --recipe <defaults.json>] [--sim-live] [--top-k N]
+ *        [--allow-dirty] [--tracker-url http://127.0.0.1:8770] [--json]
+ *
+ *   node scripts/study-experiment.mjs --study <ref> --promote-run <runId> --goal <goal.json> [--force]
+ *        writes a winning run's settings into the app's defaults file and syncs the hub project
+ *
+ * Replay: offline full-stack replay of each config through eval-footage (settings and gesture
+ * remaps replay from the landmark cache; a model swap needs the hub once per model). The hub grades
+ * every run, so results come from the same scorer as everything else. Same-clip configs get the
+ * goal gate's verdict; gesture variants (different footage) are compared on pooled rates.
+ * --sim-live then drives the top configs through the app itself, using the goal file's simLive command.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { compareCandidateAgainstBaseline } from "./lib/goal-evaluator.mjs";
+import { SCORER_VERSION, gradeOf, poolScenarioMetrics } from "./lib/in-out-matcher.mjs";
+import {
+  actionRates,
+  clipsForConfig,
+  compareGestureRates,
+  expandExperiment,
+  promotedDefaults,
+} from "./lib/experiment-matrix.mjs";
+import { simLiveInvocation } from "./lib/sim-live.mjs";
+import { computeClipStatus, getGitRepoState, listVaultDatasets, studyDirFor } from "./lib/vault-resolver.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function parseArgs(argv) {
+  const o = { trackerUrl: process.env.SPATIAL_TRACKER_URL || "http://127.0.0.1:8770", topK: null, simLive: false, allowDirty: false, json: false, force: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => String(argv[++i] || "");
+    if (a === "--study") o.study = next();
+    else if (a === "--experiment") o.experiment = next();
+    else if (a === "--goal") o.goalPath = path.resolve(next());
+    else if (a === "--recipe") o.recipePath = path.resolve(next());
+    else if (a === "--tracker-url") o.trackerUrl = next().replace(/\/+$/, "");
+    else if (a === "--top-k") o.topK = Number(next());
+    else if (a === "--sim-live") o.simLive = true;
+    else if (a === "--allow-dirty") o.allowDirty = true;
+    else if (a === "--promote-run") o.promoteRun = next();
+    else if (a === "--force") o.force = true;
+    else if (a === "--json") o.json = true;
+  }
+  if (!o.study) throw new Error("--study <project/surface/study> is required");
+  if (!o.promoteRun && !o.experiment) throw new Error("--experiment <file.json | id> (or --promote-run <runId>) is required");
+  return o;
+}
+
+function loadGoal(goalPath) {
+  if (!goalPath) return null;
+  const goal = JSON.parse(fs.readFileSync(goalPath, "utf8"));
+  const goalDir = path.dirname(goalPath);
+  const rel = (p) => (typeof p === "string" && p ? path.resolve(goalDir, p) : null);
+  const baselineRecipePath = rel(goal.baselineRecipe);
+  return {
+    goal,
+    goalDir,
+    baselineRecipePath,
+    baselineRecipe: baselineRecipePath ? JSON.parse(fs.readFileSync(baselineRecipePath, "utf8")) : {},
+    adapterPath: rel(goal.replay?.adapter),
+  };
+}
+
+const runIdFor = (expId, configId, prefix = "exp") =>
+  `${prefix}-${expId}-${configId}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+
+async function hubJson(url, init) {
+  const res = await fetch(url, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) throw new Error(body.error || `${url}: HTTP ${res.status}`);
+  return body;
+}
+
+function readJson(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Replay one config on one clip through eval-footage; returns trace rows. */
+function replayClip(clip, config, ctx) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "study-exp-"));
+  const recipeFile = path.join(tmp, "recipe.json");
+  fs.writeFileSync(recipeFile, JSON.stringify(config.recipe, null, 2));
+  const replay = ctx.goal?.goal?.replay || {};
+  const args = [
+    path.join(REPO_ROOT, "scripts", "eval-footage.mjs"),
+    clip.dir,
+    "--recipe",
+    recipeFile,
+    "--engine",
+    config.recipe?.modelOverrides?.hands || "backend:mediapipe-hands",
+    "--profile",
+    replay.profile || "default",
+    "--tracker-url",
+    ctx.trackerUrl,
+    "--out",
+    tmp,
+    "--json",
+  ];
+  if (replay.fullStack) args.push("--full-stack");
+  if (Array.isArray(replay.tasks) && replay.tasks.length) args.push("--replay-tasks", replay.tasks.join(","));
+  if (ctx.goal?.adapterPath) args.push("--adapter", ctx.goal.adapterPath);
+  if (ctx.allowDirty) args.push("--allow-dirty");
+  const res = spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (res.status !== 0) throw new Error(`replay of ${clip.id} with ${config.id} failed:\n${(res.stderr || "").slice(-1200)}`);
+  const trace = readJson(path.join(tmp, "trace.json")) || [];
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return trace;
+}
+
+async function scoreFor(ctx, clipId, runId) {
+  const url = `${ctx.trackerUrl}/api/studies/${ctx.study}/footage/${encodeURIComponent(clipId)}/runs/${encodeURIComponent(runId)}/score.json`;
+  const res = await fetch(url);
+  return res.ok ? res.json() : null;
+}
+
+function rankKey(r) {
+  return [r.promotable ? 2 : r.eligible ? 1 : 0, r.improvement ?? -Infinity, r.mean ?? -Infinity];
+}
+
+async function runExperiment(o) {
+  const studyDir = studyDirFor(o.study);
+  const study = readJson(path.join(studyDir, "study.json"));
+  if (!study) throw new Error(`No study at ${studyDir}`);
+  const specPath = fs.existsSync(o.experiment) ? path.resolve(o.experiment) : path.join(studyDir, "experiments", `${o.experiment}.json`);
+  const spec = readJson(specPath);
+  if (!spec?.id) throw new Error(`Experiment spec not found or missing "id": ${specPath}`);
+  // The study keeps every experiment it ran.
+  fs.mkdirSync(path.join(studyDir, "experiments"), { recursive: true });
+  fs.writeFileSync(path.join(studyDir, "experiments", `${spec.id}.json`), JSON.stringify(spec, null, 2));
+
+  const goal = loadGoal(o.goalPath);
+  const baselineRecipe = o.recipePath ? JSON.parse(fs.readFileSync(o.recipePath, "utf8")) : goal?.baselineRecipe || {};
+  const repoState = getGitRepoState(REPO_ROOT);
+  const consumerState = goal ? getGitRepoState(goal.goalDir) : null;
+  const reproducibility = repoState.dirty || consumerState?.dirty ? "UNREPRODUCIBLE_DIRTY" : "CLEAN_COMMIT";
+  if (reproducibility !== "CLEAN_COMMIT" && !o.allowDirty) {
+    throw new Error("Uncommitted changes in spatial-tracker or the app. Commit, or pass --allow-dirty for an exploratory run (never promotable).");
+  }
+
+  const refs = listVaultDatasets({ study: o.study });
+  const clips = [];
+  for (const ref of refs) {
+    const st = computeClipStatus(ref);
+    if (st.status !== "VALID") continue;
+    clips.push({
+      id: ref.id,
+      dir: ref.dir,
+      status: st,
+      manifest: readJson(path.join(ref.dir, "manifest.json")) || {},
+      windows: readJson(path.join(ref.dir, "events.json"))?.windows || [],
+      durationSec: Number(readJson(path.join(ref.dir, "manifest.json"))?.durationSec || 0),
+    });
+  }
+  if (!clips.length) throw new Error(`Study ${o.study} has no gold (VALID) footage yet; experiments only run on gold.`);
+
+  const configs = expandExperiment(spec, baselineRecipe);
+  const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty };
+  const scores = {}; // configId -> clipId -> score.json
+  for (const config of configs) {
+    scores[config.id] = {};
+    for (const clip of clips) {
+      const runId = runIdFor(spec.id, config.id);
+      process.stderr.write(`[study-experiment] ${config.id} on ${clip.id}\n`);
+      const trace = replayClip(clip, config, ctx);
+      await hubJson(`${o.trackerUrl}/api/datasets/${encodeURIComponent(clip.id)}/runs?wait=1`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runId,
+          kind: "replay",
+          label: config.label,
+          approach: config.label,
+          experimentId: spec.id,
+          config: { changes: config.changes.map(({ path: p, value }) => ({ path: p, value })), recipe: config.recipe, models: config.recipe.modelOverrides || {} },
+          commits: { tracker: repoState.commit, project: consumerState?.commit || null },
+          trace,
+        }),
+      });
+      scores[config.id][clip.id] = await scoreFor(ctx, clip.id, runId);
+    }
+  }
+
+  const durations = Object.fromEntries(clips.map((c) => [c.id, c.durationSec]));
+  const base = configs[0];
+  const basePooled = poolScenarioMetrics(clips.map((c) => scores[base.id][c.id]?.eval).filter(Boolean));
+  const rows = [];
+  for (const config of configs) {
+    const pick = clipsForConfig(config, clips);
+    const own = pick.positive.length ? pick.positive : clips.map((c) => c.id);
+    const composites = own.map((id) => scores[config.id][id]?.composite).filter((x) => typeof x === "number");
+    const mean = composites.length ? Number((composites.reduce((a, b) => a + b, 0) / composites.length).toFixed(2)) : null;
+    const row = { config, runId: runIdFor(spec.id, config.id), mean, floor: composites.length ? Math.min(...composites) : null, grade: gradeOf(mean), notes: pick.notes };
+    const actions = Object.keys(config.bindingChanges);
+    if (config === base) {
+      row.verdict = "BASELINE";
+    } else if (actions.length) {
+      // Different footage per gesture: compare pooled rates, not same-clip deltas.
+      const verdicts = actions.map((a) => {
+        const candRates = actionRates(a, scores[config.id], pick, durations);
+        const basePick = clipsForConfig({ bindingChanges: { [a]: baselineRecipe?.actionBindings?.[a]?.primitiveId } }, clips);
+        const baseRates = actionRates(a, scores[base.id], basePick, durations);
+        return { action: a, candRates, baseRates, ...compareGestureRates(candRates, baseRates) };
+      });
+      row.verdict = verdicts.every((v) => v.verdict === "BETTER") ? "BETTER" : verdicts.some((v) => v.verdict === "NO_DATA") ? "NO_DATA" : verdicts.map((v) => v.verdict).join("/");
+      row.summary = verdicts.map((v) => `${v.action}: ${v.reason}`).join("; ");
+      row.eligible = row.verdict === "BETTER";
+      row.gestureRates = verdicts;
+    } else if (goal && spec.hypothesis) {
+      const candPooled = poolScenarioMetrics(clips.map((c) => scores[config.id][c.id]?.eval).filter(Boolean));
+      const v = compareCandidateAgainstBaseline({
+        goal: goal.goal,
+        baselinePooled: basePooled,
+        candidatePooled: candPooled,
+        hypothesisMetric: spec.hypothesis,
+        reproducibility,
+        mode: "promotion",
+      });
+      const undeclared = config.changes.filter((c) => !Object.keys(goal.goal.tunables || {}).some((t) => c.path === t || c.path.startsWith(`${t}.`)));
+      if (undeclared.length) {
+        v.promotable = false;
+        v.notPromotableReasons = [...(v.notPromotableReasons || []), `${undeclared.map((c) => c.path).join(", ")} not declared in the goal's tunables`];
+      }
+      row.verdict = v.verdict;
+      row.summary = v.reason;
+      row.eligible = Boolean(v.eligible);
+      row.promotable = Boolean(v.promotable);
+      row.improvement = v.hypothesisCheck?.improvement ?? null;
+    } else {
+      row.verdict = "REPORT_ONLY";
+      row.summary = goal ? "Name a hypothesis metric in the experiment to get a gate verdict." : "No goal file: ranked by grade only.";
+    }
+    rows.push(row);
+  }
+  const ranked = [rows[0], ...rows.slice(1).sort((a, b) => {
+    const ka = rankKey(a);
+    const kb = rankKey(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i] - ka[i];
+    return 0;
+  })];
+
+  // Log every config to the study, with its runs (runs are where the numbers live).
+  for (const r of ranked) {
+    await hubJson(`${o.trackerUrl}/api/studies/${o.study}/log`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        event: "experiment",
+        approach: r.config.label,
+        change: [...new Set(r.config.changes.map((c) => c.axis))].join(" + ") || "none (baseline)",
+        candidate: { desc: r.config.label, changes: r.config.changes.map(({ path: p, value }) => ({ path: p, value })), runId: r.runId },
+        experimentId: spec.id,
+        verdict: r.verdict,
+        promotable: Boolean(r.promotable) || r.verdict === "BETTER",
+        summary: [r.summary, ...(r.notes || [])].filter(Boolean).join(" · ") || null,
+        hypothesis: spec.hypothesis || null,
+        goal: o.goalPath || null,
+        reproducibility,
+        scorerVersion: SCORER_VERSION,
+        tool: "study-experiment (offline replay)",
+        commits: { tracker: repoState.commit, project: consumerState?.commit || null },
+        clips: clips.map((c) => ({
+          id: c.id,
+          runId: r.runId,
+          status: c.status.status,
+          labelsSha256: c.status.labelsSha256,
+          metrics: { composite: scores[r.config.id][c.id]?.composite ?? null, grade: scores[r.config.id][c.id]?.grade ?? null, ...(scores[r.config.id][c.id]?.metrics || {}) },
+          baselineMetrics: r.config === base ? null : { composite: scores[base.id][c.id]?.composite ?? null, ...(scores[base.id][c.id]?.metrics || {}) },
+        })),
+      }),
+    });
+  }
+
+  // Top configs through the app itself, as if live (the app's declared simLive command).
+  const topK = Number.isFinite(o.topK) && o.topK !== null ? o.topK : Number(spec.topK ?? 0);
+  const simResults = [];
+  if (o.simLive || spec.engine === "sim-live") {
+    if (!goal?.goal?.simLive) throw new Error("This app's goal file declares no simLive command (docs/QA_STUDIES.md › Sim-live).");
+    const chosen = [base, ...ranked.slice(1, 1 + Math.max(0, topK || 1)).map((r) => r.config)];
+    for (const config of chosen) {
+      const recipeFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "study-sim-")), "recipe.json");
+      fs.writeFileSync(recipeFile, JSON.stringify(config.recipe, null, 2));
+      for (const clip of clips) {
+        const runId = runIdFor(spec.id, config.id, "sim");
+        const inv = simLiveInvocation(goal.goal, goal.goalDir, { clipId: clip.id, runId, recipePath: recipeFile, study: o.study });
+        process.stderr.write(`[study-experiment] sim-live ${config.id} on ${clip.id}: ${inv.command} ${inv.args.join(" ")}\n`);
+        const res = spawnSync(inv.command, inv.args, { cwd: inv.cwd, stdio: "inherit", env: { ...process.env, SPATIAL_TRACKER_URL: o.trackerUrl } });
+        simResults.push({ config: config.id, clip: clip.id, runId, ok: res.status === 0 });
+      }
+    }
+    // Keep sim recordings only for the baseline and the current top configs.
+    const keep = new Set(chosen.map((c) => runIdFor(spec.id, c.id, "sim")));
+    for (const clip of clips) {
+      const rd = path.join(clip.dir, "runs");
+      if (!fs.existsSync(rd)) continue;
+      for (const name of fs.readdirSync(rd)) {
+        if (!name.startsWith(`sim-${spec.id}-`) || keep.has(name)) continue;
+        for (const f of fs.readdirSync(path.join(rd, name))) if (f.startsWith("overlay.")) fs.rmSync(path.join(rd, name, f), { force: true });
+      }
+    }
+  }
+
+  const result = {
+    study: o.study,
+    experiment: spec.id,
+    reproducibility,
+    clips: clips.map((c) => c.id),
+    leaderboard: ranked.map((r) => ({ config: r.config.id, label: r.config.label, runId: r.runId, grade: r.grade, mean: r.mean, floor: r.floor, verdict: r.verdict, promotable: Boolean(r.promotable), summary: r.summary || null, notes: r.notes })),
+    simLive: simResults,
+  };
+  if (o.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`# Experiment ${spec.id} on ${o.study} (${clips.length} gold clip(s), ${configs.length} configs, ${reproducibility})\n`);
+    console.log("| # | Config | Grade | Mean | Floor | Verdict |\n| ---: | --- | :---: | ---: | ---: | --- |");
+    ranked.forEach((r, i) => console.log(`| ${i} | ${r.config.label} | ${r.grade ?? "—"} | ${r.mean ?? "—"} | ${r.floor ?? "—"} | ${r.verdict}${r.promotable ? " · PROMOTABLE" : ""} |`));
+    for (const r of ranked) for (const n of r.notes || []) console.log(`- ${r.config.id}: ${n}`);
+    console.log(`\nLogged to the study; page: ${o.trackerUrl}/api/studies/${o.study}/`);
+    const winner = ranked.slice(1).find((r) => r.promotable);
+    if (winner) console.log(`Promote with: node scripts/study-experiment.mjs --study ${o.study} --promote-run ${winner.runId} --goal ${o.goalPath}`);
+  }
+  return result;
+}
+
+async function promoteRun(o) {
+  const goal = loadGoal(o.goalPath);
+  if (!goal?.baselineRecipePath) throw new Error("--promote-run needs --goal <goal.json> (its baselineRecipe is the defaults file to update)");
+  const refs = listVaultDatasets({ study: o.study });
+  const run = refs.map((r) => readJson(path.join(r.dir, "runs", o.promoteRun, "run.json"))).find(Boolean);
+  if (!run?.config?.recipe) throw new Error(`No run '${o.promoteRun}' with a recipe in study ${o.study}`);
+  const log = fs.existsSync(path.join(studyDirFor(o.study), "log.jsonl"))
+    ? fs.readFileSync(path.join(studyDirFor(o.study), "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    : [];
+  const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
+  const promotable = Boolean(entry?.promotable);
+  if (!promotable && !o.force) {
+    throw new Error(`Run ${o.promoteRun} isn't a promotable winner (verdict: ${entry?.verdict || "not logged"}). Pass --force to promote anyway.`);
+  }
+  const current = JSON.parse(fs.readFileSync(goal.baselineRecipePath, "utf8"));
+  const { changes, defaults, hubPatch } = promotedDefaults(current, run.config.recipe);
+  if (!changes.length) throw new Error("That run's settings already match the defaults.");
+  fs.writeFileSync(goal.baselineRecipePath, `${JSON.stringify(defaults, null, 2)}\n`);
+  const projectId = goal.goal.projectId || defaults.projectId;
+  let hub = "not synced";
+  try {
+    await hubJson(`${o.trackerUrl}/api/projects/${encodeURIComponent(projectId)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "X-SpatialTracker": "control" },
+      body: JSON.stringify(hubPatch),
+    });
+    hub = "synced";
+  } catch (err) {
+    hub = `not synced (${err instanceof Error ? err.message : err})`;
+  }
+  const what = changes.map((c) => `${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("; ");
+  await hubJson(`${o.trackerUrl}/api/studies/${o.study}/log`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "note", text: `Promoted ${run.label || o.promoteRun} (run ${o.promoteRun}, verdict ${entry?.verdict || "forced"}) into ${path.basename(goal.baselineRecipePath)}: ${what}. Hub project ${hub}.`, by: "study-experiment" }),
+  }).catch(() => {});
+  console.log(`Promoted ${o.promoteRun} into ${goal.baselineRecipePath}:\n- ${changes.map((c) => `${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("\n- ")}`);
+  console.log(`Hub project '${projectId}': ${hub}.`);
+  try {
+    console.log(execFileSync("git", ["-C", path.dirname(goal.baselineRecipePath), "diff", "--stat"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    // not a git repo
+  }
+  console.log("Commit the defaults change in the app repo (branch + PR) so the promotion ships.");
+}
+
+const opts = parseArgs(process.argv.slice(2));
+(opts.promoteRun ? promoteRun(opts) : runExperiment(opts)).catch((err) => {
+  console.error(`[study-experiment] ${err instanceof Error ? err.message : err}`);
+  process.exit(1);
+});
