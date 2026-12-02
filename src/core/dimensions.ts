@@ -31,6 +31,8 @@ export interface CapabilityDimensionDef {
   readonly signalPaths: readonly string[];
   /** Demand-gated heavy payload tokens subscribed when this dimension is active */
   readonly requestedSignals?: readonly string[];
+  /** Optional parent dimension whose per-model support level this Experiment inherits unless explicitly overridden */
+  readonly inheritsSupportFrom?: string;
   /** Optional Compare A/B/C metric axis label */
   readonly compareMetricKey?: string;
   readonly badge?: string;
@@ -38,7 +40,7 @@ export interface CapabilityDimensionDef {
 }
 
 export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
-  // 1. HANDS (3 lenses)
+  // 1. HANDS (4 experiments)
   {
     id: "hands:cursor",
     categoryId: "hands",
@@ -49,6 +51,18 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     signalPaths: ["hands[0].palmCenter", "hands[0].indexTip", "hands[0].pinchDistance", "hands[0].openness"],
     compareMetricKey: "jitter",
     keywords: ["pinch", "cursor", "aim", "click", "fitts", "rings"],
+  },
+  {
+    id: "hands:pan-zoom",
+    categoryId: "hands",
+    label: "1:1 Pan, Rotate & Two-Hand Zoom",
+    shortLabel: "Pan & Zoom",
+    tagline: "Open-hand aim, 1:1 pinch-drag panning, 1×–100× two-hand zoom & swipe-away dismiss",
+    gymScenarioId: "solo-hands-nav",
+    inheritsSupportFrom: "hands:cursor",
+    signalPaths: ["hands[0].palmCenter", "hands[0].pinchDistance", "hands[1].palmCenter", "controls.zoomTelemetry"],
+    compareMetricKey: "jitter",
+    keywords: ["pan", "rotate", "zoom", "two hand", "2h", "pinch", "swipe", "navigation"],
   },
   {
     id: "hands:chords",
@@ -86,17 +100,29 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["3d", "world", "ortho", "flexion", "tremor", "hz", "caliper", "clap", "chirality"],
   },
 
-  // 2. FACE & EYE GAZE (3 lenses)
+  // 2. FACE & EYE GAZE (4 experiments — Head Tilt is default for instant rock-solid aim)
+  {
+    id: "face:head-steer",
+    categoryId: "face",
+    label: "Head-Tilt Steering & Wink Click",
+    shortLabel: "Head Tilt & Wink",
+    tagline: "Deadzoned head-tilt cursor aiming with hands-free one-eye wink confirmation",
+    gymScenarioId: "solo-face-head-steer",
+    inheritsSupportFrom: "face:head-6dof",
+    signalPaths: ["face.yawDeg", "face.pitchDeg", "face.rollDeg", "face.blendshapes"],
+    compareMetricKey: "wideAngleLockPct",
+    keywords: ["head", "tilt", "steer", "wink", "hands-free", "accessibility", "deadzone"],
+  },
   {
     id: "face:eye-gaze",
     categoryId: "face",
-    label: "Binocular Iris Eye Gaze & Head Steer",
+    label: "Binocular Iris Eye Gaze & Dwell",
     shortLabel: "Eye Gaze",
-    tagline: "478-pt iris / binocular pupil eye aiming & deadzoned head steer",
+    tagline: "478-pt iris / binocular pupil eye aiming & fixation-locked dwell click",
     gymScenarioId: "solo-face",
     signalPaths: ["face.gaze.screenNorm", "face.gaze.yawDeg", "face.gaze.pitchDeg", "face.gaze.confidence"],
     compareMetricKey: "gazeJitterDeg",
-    keywords: ["gaze", "eye", "iris", "pupil", "look", "visionos", "head steer"],
+    keywords: ["gaze", "eye", "iris", "pupil", "look", "visionos"],
   },
   {
     id: "face:expressions-52",
@@ -143,7 +169,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["head", "6dof", "parallax", "window", "478", "mesh", "wireframe", "ipd", "cm", "distance", "age", "gender", "quality", "reid", "insightface"],
   },
 
-  // 3. POSE / 3D BODY (3 lenses)
+  // 3. POSE / 3D BODY (4 experiments)
   {
     id: "pose:walk-corridor",
     categoryId: "pose",
@@ -154,6 +180,18 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     signalPaths: ["pose.landmarks", "pose.rootMeters", "pose.hasFeet", "pose.rigFormat"],
     compareMetricKey: "boneLengthVariancePct",
     keywords: ["walk", "corridor", "mocap", "skeleton", "feet", "skate"],
+  },
+  {
+    id: "pose:steer-reach",
+    categoryId: "pose",
+    label: "Body Lean Steer & Arm-Reach Targets",
+    shortLabel: "Body Steer & Reach",
+    tagline: "Lean torso left/right to glide a cursor & raise either arm to pop glowing side/overhead pads",
+    gymScenarioId: "solo-pose-reach",
+    inheritsSupportFrom: "pose:walk-corridor",
+    signalPaths: ["pose.landmarks", "pose.rootMeters", "pose.jointAnglesDeg"],
+    compareMetricKey: "jointVisibilityPct",
+    keywords: ["body", "lean", "steer", "reach", "arms", "shoulders", "targets", "full-body"],
   },
   {
     id: "pose:biomechanics",
@@ -223,7 +261,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["radar", "floorplan", "velocity", "dwell", "reid", "gallery", "crossing"],
   },
 
-  // 5. DEPTH (2 lenses)
+  // 5. DEPTH (3 experiments)
   {
     id: "depth:rangefinder",
     categoryId: "depth",
@@ -234,6 +272,18 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     signalPaths: ["depth.gridBase64", "depth.subjectDepthNorm", "depth.subjectDepthM", "depth.nearM", "depth.farM"],
     compareMetricKey: "depthTemporalFlicker",
     keywords: ["depth", "proximity", "z", "flicker", "heatmap"],
+  },
+  {
+    id: "depth:push-click",
+    categoryId: "depth",
+    label: "Push-to-Click Z-Wall Glass Plane",
+    shortLabel: "Push-to-Click",
+    tagline: "Push your hand or lean forward past the live Z-plane threshold to pop floating depth targets",
+    gymScenarioId: "solo-depth-poke",
+    inheritsSupportFrom: "depth:rangefinder",
+    signalPaths: ["depth.gridBase64", "depth.subjectDepthNorm", "depth.subjectDepthM"],
+    compareMetricKey: "depthDynamicRange",
+    keywords: ["push", "poke", "click", "z-wall", "glass", "plane", "threshold", "depth"],
   },
   {
     id: "depth:slice-normals",
@@ -280,7 +330,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["hair", "loupe", "alpha", "sticker", "png", "export", "fgr", "foreground", "lift"],
   },
 
-  // 7. OBJECTS (2 lenses)
+  // 7. OBJECTS (3 experiments)
   {
     id: "objects:detect",
     categoryId: "objects",
@@ -291,6 +341,18 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     signalPaths: ["objects", "semantics.fiducials"],
     compareMetricKey: "objectsPerFrame",
     keywords: ["yolo", "yoloe", "object", "prompt", "detect"],
+  },
+  {
+    id: "objects:show-trigger",
+    categoryId: "objects",
+    label: "Show & Trigger — Physical Object Switches",
+    shortLabel: "Show & Trigger",
+    tagline: "Hold up everyday objects (phone, cup, book, or custom prompt) to latch virtual switches with stability hold",
+    gymScenarioId: "solo-objects-trigger",
+    inheritsSupportFrom: "objects:detect",
+    signalPaths: ["objects", "objects[0].label", "objects[0].score"],
+    compareMetricKey: "objectsPerFrame",
+    keywords: ["show", "trigger", "switch", "tangible", "phone", "cup", "book", "hold up"],
   },
   {
     id: "objects:6dof-wand",
@@ -312,7 +374,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["apriltag", "aruco", "cube", "wand", "6dof", "quaternion", "exemplar", "visual search", "mask", "hoi", "held", "gazed", "qr", "barcode"],
   },
 
-  // 8. MOTION (2 lenses)
+  // 8. MOTION (3 experiments)
   {
     id: "motion:flow",
     categoryId: "motion",
@@ -323,6 +385,18 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     signalPaths: ["motionFlow.meanVx", "motionFlow.meanVy", "motionFlow.vectors", "trackedPoints"],
     compareMetricKey: "flowSmoothness",
     keywords: ["flow", "optical", "trails", "lk", "farneback"],
+  },
+  {
+    id: "motion:wave-brake",
+    categoryId: "motion",
+    label: "Wave Swipe Deck & Loom Emergency Brake",
+    shortLabel: "Wave & Loom Brake",
+    tagline: "Skeleton-free optical-flow card swipes left/right plus lunge-forward Loom Emergency Brake",
+    gymScenarioId: "solo-motion-swipe",
+    inheritsSupportFrom: "motion:flow",
+    signalPaths: ["motionFlow.meanVx", "motionFlow.meanVy", "motionFlow.divergence", "motionFlow.ttcSec"],
+    compareMetricKey: "flowSmoothness",
+    keywords: ["wave", "swipe", "cards", "loom", "brake", "emergency", "touchless"],
   },
   {
     id: "motion:physics",
@@ -486,7 +560,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["yamnet", "521", "audioset", "sound", "laughter", "typing", "doorbell", "bark", "music", "cough", "radar", "fft"],
   },
 
-  // 14. AFFECT (2 lenses — directly links 52 Expressions Studio!)
+  // 14. AFFECT (3 experiments — directly links 52 Expressions Studio!)
   {
     id: "affect:nod-affect",
     categoryId: "affect",
@@ -505,6 +579,17 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
       "affect.dominantEmotion",
     ],
     keywords: ["nod", "shake", "emotion", "valence", "arousal", "fatigue", "blink", "focus", "mood"],
+  },
+  {
+    id: "affect:yes-no",
+    categoryId: "affect",
+    label: "Yes / No Head Prompts (Approve & Dismiss)",
+    shortLabel: "Yes / No Prompts",
+    tagline: "Interactive confirmation deck: nod YES to approve prompts, shake head NO to dismiss",
+    gymScenarioId: "solo-affect-yesno",
+    inheritsSupportFrom: "affect:nod-affect",
+    signalPaths: ["affect.nodSeq", "affect.shakeSeq", "face.yawDeg", "face.pitchDeg"],
+    keywords: ["yes", "no", "nod", "shake", "approve", "dismiss", "prompt", "confirm"],
   },
   {
     id: "affect:expressions-52",
@@ -572,7 +657,7 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     keywords: ["saliency", "objectness", "attention", "flicker", "50hz", "60hz", "material", "glass", "matte", "framing"],
   },
 
-  // 17. POINT TRACK (2 lenses)
+  // 17. POINT TRACK (3 experiments)
   {
     id: "pointTrack:sticky-pin",
     categoryId: "pointTrack",
@@ -582,6 +667,17 @@ export const BUILTIN_DIMENSIONS: readonly CapabilityDimensionDef[] = [
     gymScenarioId: "solo-pointTrack",
     signalPaths: ["pointTrack.active", "pointTrack.bbox", "pointTrack.confidence", "pointTrack.trail"],
     keywords: ["track", "pin", "sticky", "ncc", "csrt"],
+  },
+  {
+    id: "pointTrack:object-slider",
+    categoryId: "pointTrack",
+    label: "Physical Object Slider (0–100% Desk Fader)",
+    shortLabel: "Object Slider",
+    tagline: "Click any real object on your desk and slide it left/right to control a live 0–100% fader",
+    gymScenarioId: "solo-pointTrack-slider",
+    inheritsSupportFrom: "pointTrack:sticky-pin",
+    signalPaths: ["pointTrack.active", "pointTrack.bbox", "pointTrack.confidence", "pointTrack.trail"],
+    keywords: ["slider", "fader", "knob", "volume", "desk", "object", "physical", "tangible"],
   },
   {
     id: "pointTrack:ruler-speed",
@@ -678,6 +774,23 @@ export const KNOWN_BACKEND_DIMENSION_SUPPORT: Readonly<
     "pose:biomechanics": "derived",
     "pose:avatar-3d": "derived",
   },
+  "backend:unigaze": {
+    "face:eye-gaze": "native",
+    "face:head-steer": "derived",
+  },
+  "backend:l2cs-gaze": {
+    "face:eye-gaze": "native",
+    "face:head-steer": "derived",
+  },
+  "backend:gaze-lle": {
+    "face:eye-gaze": "native",
+    "face:head-steer": "derived",
+  },
+  "backend:3ddfa-v3": {
+    "face:head-6dof": "native",
+    "face:head-steer": "native",
+    "face:eye-gaze": "derived",
+  },
 };
 
 export function getAllDimensions(): readonly CapabilityDimensionDef[] {
@@ -709,6 +822,7 @@ export function getModelDimensionSupport(
   modelId: string | null | undefined,
   dimensionId: string,
   catalog?: readonly RouterEngineDescriptor[],
+  visited: ReadonlySet<string> = new Set(),
 ): DimensionSupportLevel {
   if (!modelId) return "unsupported";
   const desc = catalog?.find((e) => e.id === modelId);
@@ -717,8 +831,14 @@ export function getModelDimensionSupport(
   }
   const known = KNOWN_BACKEND_DIMENSION_SUPPORT[modelId]?.[dimensionId];
   if (known) return known;
-  // Default: a model registered for the dimension's category natively supports its primary lens
+  // Inherit per-model support cleanly from a parent dimension (cycle-guarded; zero manifest drift!)
   const dim = getDimensionById(dimensionId);
+  if (dim?.inheritsSupportFrom && !visited.has(dim.inheritsSupportFrom)) {
+    const nextVisited = new Set(visited);
+    nextVisited.add(dimensionId);
+    return getModelDimensionSupport(modelId, dim.inheritsSupportFrom, catalog, nextVisited);
+  }
+  // Default: a model registered for the dimension's category natively supports its primary lens
   if (dim && desc && desc.modality === dim.categoryId) {
     const firstDim = getCategoryDimensions(dim.categoryId)[0];
     if (firstDim?.id === dimensionId) return "native";

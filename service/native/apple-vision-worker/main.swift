@@ -806,7 +806,7 @@ func runVisionRequests(
                     appendRegion(lm.innerLips)
                 }
 
-                // Binocular Pupil-Relative Gaze Fusion (fuses BOTH leftPupil + rightPupil!)
+                // Binocular Pupil-Relative Gaze Fusion (normalizes vertical offset by stable eyeW + skips closed eyes!)
                 func eyePupilOffset(_ pupil: VNFaceLandmarkRegion2D?, _ eye: VNFaceLandmarkRegion2D?) -> (Double, Double)? {
                     guard let p = pupil?.normalizedPoints.first,
                           let pts = eye?.normalizedPoints, !pts.isEmpty else { return nil }
@@ -815,9 +815,11 @@ func runVisionRequests(
                     let minY = pts.map { Double($0.y) }.min() ?? 0.0
                     let maxY = pts.map { Double($0.y) }.max() ?? 1.0
                     let eyeW = max(0.02, maxX - minX)
-                    let eyeH = max(0.02, maxY - minY)
-                    let relX = ((Double(p.x) - (minX + maxX) * 0.5) / eyeW) * 2.0
-                    let relY = ((Double(p.y) - (minY + maxY) * 0.5) / eyeH) * 2.0
+                    let eyeH = max(0.0, maxY - minY)
+                    // Skip closed/blinking eyes so eyelid droop never kicks vertical gaze
+                    if (eyeH / eyeW) < 0.16 { return nil }
+                    let relX = max(-1.1, min(1.1, ((Double(p.x) - (minX + maxX) * 0.5) / eyeW) * 2.0))
+                    let relY = max(-1.1, min(1.1, (Double(p.y) - (minY + maxY) * 0.5) / (eyeW * 0.35)))
                     return (relX, relY)
                 }
                 let lOff = eyePupilOffset(lm.leftPupil, lm.leftEye)
@@ -834,8 +836,8 @@ func runVisionRequests(
                     } else {
                         relX = rOff!.0; relY = rOff!.1; gazeConf = 0.84
                     }
-                    let eyeYaw = (mirrorX ? -relX : relX) * 26.0
-                    let eyePitch = relY * 20.0
+                    let eyeYaw = max(-28.0, min(28.0, (mirrorX ? -relX : relX) * 26.0))
+                    let eyePitch = max(-22.0, min(22.0, relY * 18.0))
                     gazeYaw = max(-55.0, min(55.0, yawDeg * 0.65 + eyeYaw))
                     gazePitch = max(-40.0, min(40.0, pitchDeg * 0.65 + eyePitch))
                 }
@@ -893,8 +895,8 @@ func runVisionRequests(
                 }
             }
 
-            let screenX = max(0.0, min(1.0, 0.5 + gazeYaw / 56.0))
-            let screenY = max(0.0, min(1.0, 0.5 - gazePitch / 38.0))
+            let screenX = max(0.02, min(0.98, 0.5 + gazeYaw / 34.0))
+            let screenY = max(0.02, min(0.98, 0.5 - gazePitch / 24.0))
 
             // Match capture quality score by nearest face bounding box
             var captureQuality: Double? = nil

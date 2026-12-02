@@ -7,6 +7,7 @@
  */
 
 import {
+  ALL_ACTION_CHANNELS,
   ALL_MODALITIES,
   DEFAULT_CALIBRATION,
   DEFAULT_ROUTER_CONFIG,
@@ -212,8 +213,8 @@ export function enterSoloGymSession(
     soloBindings.close = { enabled: false, primitiveId: "open-palm-hold" };
     soloBindings.walkDepth = { enabled: false, primitiveId: "proxemic-scale" };
   } else if (categoryId === "face") {
-    soloBindings.aim = { enabled: true, primitiveId: "eye-gaze" };
-    soloBindings.select = { enabled: true, primitiveId: "dwell-hold" };
+    soloBindings.aim = { enabled: true, primitiveId: "head-steer" };
+    soloBindings.select = { enabled: true, primitiveId: "wink" };
     soloBindings.pan = { enabled: false, primitiveId: "fist-drag" };
     soloBindings.zoom = { enabled: false, primitiveId: "two-hand-pinch" };
     soloBindings.grabThrow = { enabled: false, primitiveId: "pinch-grab" };
@@ -531,6 +532,48 @@ export function toggleSessionCategory(
     ...next,
     sandboxDraft: next.mode === "sandbox" ? captureSandboxDraft(next) : prev.sandboxDraft,
   };
+}
+
+export interface SoloScenarioBindingOps {
+  flips: Array<{ actionId: ExperienceActionId; primitiveId: GesturePrimitiveId }>;
+  disables: ExperienceActionId[];
+}
+
+/**
+ * Pure diff helper for declarative `GymScenarioPlugin.soloActionBindings`:
+ * - When a Solo Experiment declares bindings (e.g. `Pan & Zoom`, `Head Tilt & Wink`, `Yes / No Prompts`),
+ *   enables ONLY those declared bindings with their exact primitives and disables all other channels.
+ * - When switching to a sibling raw-output pill without `soloActionBindings` (e.g. `Chords & Signs`,
+ *   `3D & Tremor`, `52 Expressions`, `Nod & Affect`), cleanly disables all channels so zero sticky
+ *   bindings leak across sibling pills.
+ * - Emits only genuine diffs (preventing redundant writes) and guarantees `disables` run AFTER `flips`.
+ */
+export function resolveSoloScenarioBindingOps(
+  currentBindings: Readonly<Record<string, StackActionBinding | undefined>>,
+  scenarioBindings?: Readonly<
+    Partial<Record<ExperienceActionId, { enabled: boolean; primitiveId: GesturePrimitiveId }>>
+  >,
+): SoloScenarioBindingOps {
+  const flips: Array<{ actionId: ExperienceActionId; primitiveId: GesturePrimitiveId }> = [];
+  const disables: ExperienceActionId[] = [];
+  const allActionIds = new Set<ExperienceActionId>([
+    ...ALL_ACTION_CHANNELS,
+    ...Object.keys(currentBindings),
+    ...(scenarioBindings ? Object.keys(scenarioBindings) : []),
+  ]);
+
+  for (const actionId of allActionIds) {
+    const cur = currentBindings[actionId];
+    const desired = scenarioBindings?.[actionId];
+    if (desired?.enabled) {
+      if (!cur?.enabled || cur.primitiveId !== desired.primitiveId) {
+        flips.push({ actionId, primitiveId: desired.primitiveId });
+      }
+    } else if (cur?.enabled) {
+      disables.push(actionId);
+    }
+  }
+  return { flips, disables };
 }
 
 /**

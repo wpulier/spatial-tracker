@@ -10,16 +10,19 @@ import { getGymScenario, registerGymScenario } from "../core/registry";
 import { soloAcousticScenario } from "./scenarios/solo/acoustic.scenario";
 import { soloAcousticRadarScenario } from "./scenarios/solo/acoustic-radar.scenario";
 import { soloAffectScenario } from "./scenarios/solo/affect.scenario";
+import { soloAffectYesNoScenario } from "./scenarios/solo/affect-yesno.scenario";
 import { soloAudioScenario } from "./scenarios/solo/audio.scenario";
 import { soloAudioSpeechLabScenario } from "./scenarios/solo/audio-speech-lab.scenario";
 import { soloBiometricsScenario } from "./scenarios/solo/biometrics.scenario";
 import { soloBiometricsBreathScenario } from "./scenarios/solo/biometrics-breath.scenario";
 import { soloCustomScenario } from "./scenarios/solo/custom-generic.scenario";
 import { soloDepthScenario } from "./scenarios/solo/depth.scenario";
+import { soloDepthPokeScenario } from "./scenarios/solo/depth-poke.scenario";
 import { soloDepthSliceScenario } from "./scenarios/solo/depth-slice.scenario";
 import { soloFaceScenario } from "./scenarios/solo/face.scenario";
 import { soloFaceExpressionsScenario } from "./scenarios/solo/face-expressions.scenario";
 import { soloFaceHead3dScenario } from "./scenarios/solo/face-head3d.scenario";
+import { soloFaceHeadSteerScenario } from "./scenarios/solo/face-head-steer.scenario";
 import { soloGeometryScenario } from "./scenarios/solo/geometry.scenario";
 import { soloGeometryArchitectScenario } from "./scenarios/solo/geometry-architect.scenario";
 import { soloGroundingScenario } from "./scenarios/solo/grounding.scenario";
@@ -27,17 +30,22 @@ import { soloGroundingLoopScenario } from "./scenarios/solo/grounding-loop.scena
 import { soloHandsScenario } from "./scenarios/solo/hands.scenario";
 import { soloHands3dScenario } from "./scenarios/solo/hands-3d.scenario";
 import { soloHandsChordsScenario } from "./scenarios/solo/hands-chords.scenario";
+import { soloHandsNavScenario } from "./scenarios/solo/hands-nav.scenario";
 import { soloMotionScenario } from "./scenarios/solo/motion.scenario";
 import { soloMotionPhysicsScenario } from "./scenarios/solo/motion-physics.scenario";
+import { soloMotionSwipeScenario } from "./scenarios/solo/motion-swipe.scenario";
 import { soloObjectsScenario } from "./scenarios/solo/objects.scenario";
 import { soloObjects6DofWandScenario } from "./scenarios/solo/objects-6dof-wand.scenario";
+import { soloObjectsTriggerScenario } from "./scenarios/solo/objects-trigger.scenario";
 import { soloOpticsScenario } from "./scenarios/solo/optics.scenario";
 import { soloOpticsStudioScenario } from "./scenarios/solo/optics-studio.scenario";
 import { soloPointTrackScenario } from "./scenarios/solo/point-track.scenario";
 import { soloPointTrackRulerScenario } from "./scenarios/solo/point-track-ruler.scenario";
+import { soloPointTrackSliderScenario } from "./scenarios/solo/point-track-slider.scenario";
 import { soloPoseScenario } from "./scenarios/solo/pose.scenario";
 import { soloPoseAvatarScenario } from "./scenarios/solo/pose-avatar.scenario";
 import { soloPoseBiomechanicsScenario } from "./scenarios/solo/pose-biomechanics.scenario";
+import { soloPoseReachScenario } from "./scenarios/solo/pose-reach.scenario";
 import { soloPreprocessScenario } from "./scenarios/solo/preprocess.scenario";
 import { soloPreprocessExposureScenario } from "./scenarios/solo/preprocess-exposure.scenario";
 import { soloScene3dScenario } from "./scenarios/solo/scene3d.scenario";
@@ -70,23 +78,29 @@ import { stackWorkspaceAiScenario } from "./scenarios/stacked/workspace-ai.scena
 
 export const BUILTIN_SOLO_SCENARIOS: ReadonlyArray<GymScenarioPlugin<unknown>> = [
   soloHandsScenario as GymScenarioPlugin<unknown>,
+  soloHandsNavScenario as GymScenarioPlugin<unknown>,
   soloHandsChordsScenario as GymScenarioPlugin<unknown>,
   soloHands3dScenario as GymScenarioPlugin<unknown>,
   soloFaceScenario as GymScenarioPlugin<unknown>,
+  soloFaceHeadSteerScenario as GymScenarioPlugin<unknown>,
   soloFaceExpressionsScenario as GymScenarioPlugin<unknown>,
   soloFaceHead3dScenario as GymScenarioPlugin<unknown>,
   soloPoseScenario as GymScenarioPlugin<unknown>,
+  soloPoseReachScenario as GymScenarioPlugin<unknown>,
   soloPoseBiomechanicsScenario as GymScenarioPlugin<unknown>,
   soloPoseAvatarScenario as GymScenarioPlugin<unknown>,
   soloSubjectsScenario as GymScenarioPlugin<unknown>,
   soloSubjectsRadarScenario as GymScenarioPlugin<unknown>,
   soloDepthScenario as GymScenarioPlugin<unknown>,
+  soloDepthPokeScenario as GymScenarioPlugin<unknown>,
   soloDepthSliceScenario as GymScenarioPlugin<unknown>,
   soloSegmentationScenario as GymScenarioPlugin<unknown>,
   soloSegmentationFxScenario as GymScenarioPlugin<unknown>,
   soloObjectsScenario as GymScenarioPlugin<unknown>,
+  soloObjectsTriggerScenario as GymScenarioPlugin<unknown>,
   soloObjects6DofWandScenario as GymScenarioPlugin<unknown>,
   soloMotionScenario as GymScenarioPlugin<unknown>,
+  soloMotionSwipeScenario as GymScenarioPlugin<unknown>,
   soloMotionPhysicsScenario as GymScenarioPlugin<unknown>,
   soloGeometryScenario as GymScenarioPlugin<unknown>,
   soloGeometryArchitectScenario as GymScenarioPlugin<unknown>,
@@ -99,11 +113,13 @@ export const BUILTIN_SOLO_SCENARIOS: ReadonlyArray<GymScenarioPlugin<unknown>> =
   soloAcousticScenario as GymScenarioPlugin<unknown>,
   soloAcousticRadarScenario as GymScenarioPlugin<unknown>,
   soloAffectScenario as GymScenarioPlugin<unknown>,
+  soloAffectYesNoScenario as GymScenarioPlugin<unknown>,
   soloBiometricsScenario as GymScenarioPlugin<unknown>,
   soloBiometricsBreathScenario as GymScenarioPlugin<unknown>,
   soloOpticsScenario as GymScenarioPlugin<unknown>,
   soloOpticsStudioScenario as GymScenarioPlugin<unknown>,
   soloPointTrackScenario as GymScenarioPlugin<unknown>,
+  soloPointTrackSliderScenario as GymScenarioPlugin<unknown>,
   soloPointTrackRulerScenario as GymScenarioPlugin<unknown>,
   soloGroundingScenario as GymScenarioPlugin<unknown>,
   soloGroundingLoopScenario as GymScenarioPlugin<unknown>,

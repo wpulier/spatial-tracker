@@ -32,7 +32,7 @@ describe("PerceptionRegistry — Pluggable Categories, Models & Multi-Category G
       const cat = getCategory(mod);
       expect(cat, `missing category ${mod}`).toBeDefined();
       expect(cat!.defaultModelId).toBeTruthy();
-      expect(cat!.soloGymId).toBe(`solo-${mod}`);
+      expect(cat!.soloGymId).toBe(mod === "face" ? "solo-face-head-steer" : `solo-${mod}`);
     }
   });
 

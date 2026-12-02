@@ -12,6 +12,7 @@ import type {
   CustomCategoryOutput,
   EngineStatus,
   ExperienceActionId,
+  GesturePrimitiveId,
   RecordedScenarioId,
   RouterEngineDescriptor,
   SpatialAcousticState,
@@ -247,6 +248,15 @@ export interface GymScenarioPlugin<TState = unknown> {
   readonly defaultStackId?: string;
   /** Which experience actions should be shown in the inline GestureFlipStrip */
   readonly relevantActions?: readonly ExperienceActionId[];
+  /**
+   * Optional declarative ephemeral gesture bindings for Solo Experiments.
+   * When present, GymView applies ONLY these channels via `useSpatialTrackerActions()`
+   * while `session.mode === "gym-solo"`; switching to a sibling tab without
+   * `soloActionBindings` cleanly disables unused channels so nothing sticks.
+   */
+  readonly soloActionBindings?: Readonly<
+    Partial<Record<ExperienceActionId, { enabled: boolean; primitiveId: GesturePrimitiveId }>>
+  >;
   /** Optional contextual 1-click tools rendered in the stage header */
   readonly stageTools?: readonly GymStageToolId[];
   /** Optional badge shown softly on the rail item (e.g. "AR") */

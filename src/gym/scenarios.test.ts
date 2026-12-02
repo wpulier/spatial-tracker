@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_STACKS } from "../core/defaults-store";
-import { BUILTIN_DIMENSIONS } from "../core/dimensions";
-import { BUILTIN_CATEGORIES, getCategoryGymIds, getGymScenario } from "../core/registry";
+import { BUILTIN_DIMENSIONS, getCategoryDimensions } from "../core/dimensions";
+import {
+  BUILTIN_CATEGORIES,
+  getCategoryGymIds,
+  getGesturePrimitive,
+  getGymScenario,
+} from "../core/registry";
 import { extractExtendedHandSignals } from "../processors/hand-anatomy";
 import { VALIDATION_SCENARIOS } from "../processors/scenarios-multimodal";
 import { ALL_ARKIT_52_BLENDSHAPES, createEmptySpatialFrame } from "../protocol";
@@ -73,9 +78,9 @@ describe("Modular GymScenarioPlugin registry", () => {
     expect(getOrFallbackGymScenario("stack-unknown-id").id).toBe("stack-custom");
   });
 
-  it("registers a real dedicated GymScenarioPlugin for EVERY single CapabilityDimensionDef (zero solo-custom fallback)", () => {
+  it("registers a real dedicated GymScenarioPlugin for EVERY single CapabilityDimensionDef (zero solo-custom fallback) and caps categories at <= 4 pills", () => {
     ensureDefaultGymScenariosRegistered();
-    expect(BUILTIN_DIMENSIONS.length).toBeGreaterThanOrEqual(41);
+    expect(BUILTIN_DIMENSIONS.length).toBeGreaterThanOrEqual(51);
     for (const dim of BUILTIN_DIMENSIONS) {
       const plugin = getGymScenario(dim.gymScenarioId);
       expect(
@@ -86,10 +91,26 @@ describe("Modular GymScenarioPlugin registry", () => {
       expect(plugin?.kind).toBe("solo");
     }
     for (const cat of BUILTIN_CATEGORIES) {
+      const dims = getCategoryDimensions(cat.id);
+      expect(
+        dims.length,
+        `Category "${cat.id}" has ${dims.length} Experiment pills (max 4 allowed)`,
+      ).toBeLessThanOrEqual(4);
       const ids = getCategoryGymIds(cat);
       expect(ids.length).toBeGreaterThanOrEqual(1);
       for (const id of ids) {
         expect(getGymScenario(id), `Category ${cat.id} lens ${id} missing`).toBeDefined();
+      }
+    }
+    // Every declarative soloActionBindings primitive MUST exist in BUILTIN_GESTURE_PRIMITIVES
+    for (const plugin of ALL_BUILTIN_GYM_SCENARIOS) {
+      if (!plugin.soloActionBindings) continue;
+      for (const [actionId, binding] of Object.entries(plugin.soloActionBindings)) {
+        if (!binding) continue;
+        expect(
+          getGesturePrimitive(binding.primitiveId),
+          `Plugin "${plugin.id}" action "${actionId}" references unknown primitive "${binding.primitiveId}"`,
+        ).toBeDefined();
       }
     }
   });

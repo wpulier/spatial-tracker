@@ -370,21 +370,40 @@ export function evaluateNonLinearAxis(
 // 5. Fixation-vs-Saccade Eye-Gaze Stabilizer
 // ---------------------------------------------------------------------------
 
+function median3(a: number, b: number, c: number): number {
+  if ((a >= b && a <= c) || (a <= b && a >= c)) return a;
+  if ((b >= a && b <= c) || (b <= a && b >= c)) return b;
+  return c;
+}
+
 /**
- * Dual-regime eye-gaze filter inspired by VisionOS:
- * - During fixation (small micro-saccades < `saccadeJumpThreshold`), applies tight
- *   filtering (`minCutoff = 0.35 Hz`) so the reticle sits dead-steady on a star or button.
- * - On real eye saccades (jump > `saccadeJumpThreshold`), snaps immediately with zero lag!
+ * Spike-proof dual-regime eye-gaze filter inspired by VisionOS:
+ * - Pre-filters raw iris samples through a 3-point running median (rejects 1-frame landmark/blink
+ *   glitches with zero overshoot).
+ * - During fixation (micro-saccades < `saccadeJumpThreshold`), applies tight filtering
+ *   (`minCutoff = 0.42 Hz`) so the reticle stays calm and locked on targets.
+ * - Requires sustained consecutive off-fixation frames (`saccadeConfirmFrames = 2`) in the same
+ *   neighborhood before breaking fixation, then transitions cleanly with a fast settling burst.
  */
 export class FixationSaccadeFilter2D {
-  private fixer = new OneEuroFilter2D(0.38, 0.015);
+  private fixer = new OneEuroFilter2D(0.42, 0.012);
   private lastOut: Vec2 | null = null;
   private isFixating = false;
+  private medX: number[] = [];
+  private medY: number[] = [];
+  private saccadeCandidate: Vec2 | null = null;
+  private saccadePendingCount = 0;
+  private saccadeBurstUntilMs = -Infinity;
 
   reset(): void {
     this.fixer.reset();
     this.lastOut = null;
     this.isFixating = false;
+    this.medX = [];
+    this.medY = [];
+    this.saccadeCandidate = null;
+    this.saccadePendingCount = 0;
+    this.saccadeBurstUntilMs = -Infinity;
   }
 
   get fixating(): boolean {
@@ -395,35 +414,78 @@ export class FixationSaccadeFilter2D {
     x: number,
     y: number,
     timestampMs: number,
-    opts?: { enabled?: boolean; saccadeJumpThreshold?: number },
+    opts?: { enabled?: boolean; saccadeJumpThreshold?: number; saccadeConfirmFrames?: number },
   ): Vec2 {
     const enabled = opts?.enabled ?? true;
-    const thresh = clamp(opts?.saccadeJumpThreshold ?? 0.065, 0.02, 0.25);
+    const thresh = clamp(opts?.saccadeJumpThreshold ?? 0.11, 0.02, 0.25);
+    const confirmFrames = Math.max(1, Math.round(opts?.saccadeConfirmFrames ?? 2));
+
+    // 3-point median pre-filter kills single-frame landmark glitches before saccade logic
+    this.medX.push(x);
+    this.medY.push(y);
+    if (this.medX.length > 3) {
+      this.medX.shift();
+      this.medY.shift();
+    }
+    const mx =
+      this.medX.length === 3
+        ? median3(this.medX[0], this.medX[1], this.medX[2])
+        : x;
+    const my =
+      this.medY.length === 3
+        ? median3(this.medY[0], this.medY[1], this.medY[2])
+        : y;
 
     if (!enabled) {
       this.fixer.configure(0.85, 0.045);
-      const out = this.fixer.filter(x, y, timestampMs);
+      const out = this.fixer.filter(mx, my, timestampMs);
       this.lastOut = out;
       this.isFixating = false;
+      this.saccadeCandidate = null;
+      this.saccadePendingCount = 0;
       return out;
     }
 
     if (this.lastOut) {
       const jump = Math.hypot(x - this.lastOut.x, y - this.lastOut.y);
       if (jump >= thresh) {
-        // Real saccade -> reset smoother & snap directly onto the new gaze target!
-        this.fixer.reset();
-        this.fixer.configure(0.38, 0.015);
-        const snapped = this.fixer.filter(x, y, timestampMs);
-        this.lastOut = snapped;
-        this.isFixating = false;
-        return snapped;
+        const coherent =
+          this.saccadeCandidate !== null &&
+          Math.hypot(x - this.saccadeCandidate.x, y - this.saccadeCandidate.y) <= Math.max(0.14, thresh * 1.4);
+        this.saccadePendingCount = coherent ? this.saccadePendingCount + 1 : 1;
+        this.saccadeCandidate = { x, y };
+
+        if (this.saccadePendingCount >= confirmFrames) {
+          // Confirmed sustained saccade -> jump smoothly into new neighborhood & settle cleanly
+          const targetX = confirmFrames >= 2 ? (this.saccadeCandidate.x + mx) * 0.5 : x;
+          const targetY = confirmFrames >= 2 ? (this.saccadeCandidate.y + my) * 0.5 : y;
+          this.fixer.reset();
+          this.fixer.configure(3.2, 0.12);
+          const snapped = this.fixer.filter(targetX, targetY, timestampMs);
+          this.lastOut = snapped;
+          this.isFixating = false;
+          this.saccadePendingCount = 0;
+          this.saccadeCandidate = null;
+          this.saccadeBurstUntilMs = timestampMs + 140;
+          return snapped;
+        }
+
+        // First off-fixation frame: hold tight fixation until next frame confirms it isn't a noise spike
+        this.isFixating = true;
+        return this.lastOut;
       }
-      this.isFixating = true;
+
+      this.saccadePendingCount = 0;
+      this.saccadeCandidate = null;
+      this.isFixating = timestampMs >= this.saccadeBurstUntilMs;
     }
 
-    this.fixer.configure(0.38, 0.015);
-    const out = this.fixer.filter(x, y, timestampMs);
+    if (timestampMs < this.saccadeBurstUntilMs) {
+      this.fixer.configure(3.2, 0.12);
+    } else {
+      this.fixer.configure(0.42, 0.012);
+    }
+    const out = this.fixer.filter(mx, my, timestampMs);
     this.lastOut = out;
     return out;
   }

@@ -194,11 +194,11 @@ describe("Frontier Browser Perception Plugins & 20-Category Completeness", () =>
     expect(c2.dismissSeq).toBe(1);
   });
 
-  it("registers all 20 built-in categories, 17 built-in stacks, and 60 Multi-Lens Gym plugins", () => {
+  it("registers all 20 built-in categories, 17 built-in stacks, and 68 Multi-Lens Gym plugins", () => {
     ensureDefaultGymScenariosRegistered();
     expect(ALL_MODALITIES.length).toBe(20);
     expect(BUILTIN_CATEGORIES.length).toBe(20);
     expect(BUILTIN_STACKS.length).toBe(17);
-    expect(ALL_BUILTIN_GYM_SCENARIOS.length).toBe(60);
+    expect(ALL_BUILTIN_GYM_SCENARIOS.length).toBe(68);
   });
 });
