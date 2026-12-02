@@ -1099,6 +1099,9 @@ def make_handler(
 
             self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
 
+        def do_PATCH(self) -> None:
+            self.do_POST()
+
         def do_DELETE(self) -> None:
             self._response_started = False
             try:
