@@ -193,14 +193,24 @@ class _ManagedWorkerPool:
                 except Exception:
                     rc = proc.poll()
 
-            is_expected_stop = child.expected_stop
+            crash_msg: str | None = None
             with self._lifecycle_lock:
                 if self._child is child:
                     self._child = None
-                else:
-                    is_expected_stop = True
-                if self._stopped:
-                    is_expected_stop = True
+                # Classify strictly by THIS retiring child's own expected_stop flag (and pool shutdown),
+                # never by whether a healthy replacement has already taken over `self._child`.
+                is_expected_stop = bool(child.expected_stop or self._stopped)
+                if not is_expected_stop:
+                    tail = " | ".join(list(child.stderr_tail)[-3:])
+                    crash_msg = (
+                        f"ML worker pool '{self.pool_name}' exited unexpectedly (code={rc})"
+                        + (f": {unexpected_reason}" if unexpected_reason else "")
+                        + (f" [{tail}]" if tail else "")
+                    )
+                    self.crashes += 1
+                    self.last_error = crash_msg
+                    self.last_crash_at_ms = int(time.time() * 1000)
+                    self._crash_monos.append(time.monotonic())
 
             # Always close pipes on dead child so Python never emits ResourceWarning
             for pipe in (proc.stdin, proc.stdout, proc.stderr):
@@ -211,18 +221,8 @@ class _ManagedWorkerPool:
                         pass
 
             # Strictly fail ONLY this child's pending calls — NEVER touch a replacement child!
-            if not is_expected_stop:
-                tail = " | ".join(list(child.stderr_tail)[-3:])
-                msg = (
-                    f"ML worker pool '{self.pool_name}' exited unexpectedly (code={rc})"
-                    + (f": {unexpected_reason}" if unexpected_reason else "")
-                    + (f" [{tail}]" if tail else "")
-                )
-                self.crashes += 1
-                self.last_error = msg
-                self.last_crash_at_ms = int(time.time() * 1000)
-                self._crash_monos.append(time.monotonic())
-                child.fail_pending(MlWorkerCrashedError(msg))
+            if crash_msg is not None:
+                child.fail_pending(MlWorkerCrashedError(crash_msg))
             else:
                 child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
 

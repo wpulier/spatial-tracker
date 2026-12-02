@@ -30,9 +30,9 @@ SERVICE_ROOT = Path(__file__).resolve().parent.parent
 if str(SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVICE_ROOT))
 
-from router.engine_router import PerceptionRouter, _probe_image_dimensions
+from router.engine_router import MODELS_DIR, PerceptionRouter, _probe_image_dimensions
 from router.ml_ipc import read_frame, write_frame
-from router.ml_supervisor import MlWorkerCrashedError, MlWorkerSupervisor
+from router.ml_supervisor import MlWorkerCrashedError, MlWorkerError, MlWorkerSupervisor
 from server import create_server
 
 
@@ -242,6 +242,27 @@ class MlSupervisorTests(unittest.TestCase):
             _, _, h_after_bad_patch = _req("GET", "/api/health")
             self.assertTrue(h_after_bad_patch["workers"]["pools"]["realtime"]["alive"])
             self.assertTrue(h_after_bad_patch["workers"]["pools"]["heavy"]["alive"])
+
+            # Persistent HTTP/1.1 connection MUST survive a 405 PATCH with a non-empty body cleanly
+            pconn = http.client.HTTPConnection("127.0.0.1", port, timeout=15.0)
+            try:
+                body_raw = json.dumps({"pool": "all", "pad": "x" * 2048}).encode("utf-8")
+                pconn.request(
+                    "PATCH",
+                    "/api/workers/recycle",
+                    body=body_raw,
+                    headers={"Content-Type": "application/json", "Origin": "http://localhost:3000"},
+                )
+                r1 = pconn.getresponse()
+                self.assertEqual(r1.status, 405)
+                r1.read()
+                pconn.request("GET", "/api/health", headers={"Origin": "http://localhost:3000"})
+                r2 = pconn.getresponse()
+                self.assertEqual(r2.status, 200)
+                h_reused = json.loads(r2.read().decode("utf-8"))
+                self.assertTrue(h_reused.get("ok"))
+            finally:
+                pconn.close()
 
             st_p_shut, _, _ = _req("PATCH", "/api/shutdown", {})
             self.assertEqual(st_p_shut, 405)
@@ -467,7 +488,8 @@ class MlSupervisorTests(unittest.TestCase):
             rt_reqs_1 = router.worker_status()["pools"]["realtime"]["requests"]
             self.assertGreaterEqual(rt_reqs_1, 1)
 
-            # 2. Zero-DCE++ preprocess must execute inside realtime worker, NEVER creating a parent session
+            # 2. Zero-DCE++ preprocess must execute inside realtime worker, NEVER creating a parent session,
+            #    AND must honestly report fallback (when weights absent) or live (when weights exist)
             dark_jpeg = _make_tiny_jpeg(width=160, height=120, fill=8)
             pre_out = router.infer_jpeg(
                 dark_jpeg,
@@ -475,14 +497,117 @@ class MlSupervisorTests(unittest.TestCase):
                 engines={"preprocess": "backend:zero-dce-plus"},
                 dark_room_boost=True,
             )
-            self.assertEqual(pre_out["activeEngines"].get("preprocess"), "backend:zero-dce-plus")
             self.assertIsNone(router._zero_dce_sess)
             self.assertFalse(router._zero_dce_checked)
             rt_reqs_2 = router.worker_status()["pools"]["realtime"]["requests"]
             self.assertGreater(rt_reqs_2, rt_reqs_1)
+            rs_pre = pre_out["routingStatus"]["preprocess"]
+            self.assertEqual(rs_pre["requestedModelId"], "backend:zero-dce-plus")
+            if (MODELS_DIR / "zero_dce_plus.onnx").is_file():
+                self.assertEqual(rs_pre["actualModelId"], "backend:zero-dce-plus")
+                self.assertEqual(rs_pre["state"], "live")
+                self.assertEqual(rs_pre["framesFromModel"], 1)
+                self.assertEqual(pre_out["activeEngines"].get("preprocess"), "backend:zero-dce-plus")
+            else:
+                self.assertEqual(pre_out["preprocess"]["mode"], "clahe-gamma")
+                self.assertEqual(rs_pre["actualModelId"], "backend:opencv-clahe-gamma")
+                self.assertEqual(rs_pre["state"], "fallback")
+                self.assertEqual(rs_pre["framesFromModel"], 0)
+                self.assertEqual(pre_out["activeEngines"].get("preprocess"), "backend:opencv-clahe-gamma")
+
+            # 3. Simulated Zero-DCE++ worker RPC failure must report state=error, actualModelId=None, framesFromModel=0
+            assert router._ml_supervisor is not None
+            orig_rpc = router._ml_supervisor.call_rpc_with_payload
+            try:
+                def _fail_rpc(*_a, **_kw):
+                    raise MlWorkerError("simulated zero-dce worker failure")
+
+                router._ml_supervisor.call_rpc_with_payload = _fail_rpc  # type: ignore[method-assign]
+                err_out = router.infer_jpeg(
+                    dark_jpeg,
+                    tasks=["preprocess"],
+                    engines={"preprocess": "backend:zero-dce-plus"},
+                    dark_room_boost=True,
+                )
+                rs_err = err_out["routingStatus"]["preprocess"]
+                self.assertEqual(rs_err["requestedModelId"], "backend:zero-dce-plus")
+                self.assertIsNone(rs_err["actualModelId"])
+                self.assertEqual(rs_err["state"], "error")
+                self.assertEqual(rs_err["framesFromModel"], 0)
+                self.assertIn("simulated zero-dce worker failure", rs_err.get("reason") or "")
+                self.assertNotIn("preprocess", err_out["activeEngines"])
+            finally:
+                router._ml_supervisor.call_rpc_with_payload = orig_rpc  # type: ignore[method-assign]
         finally:
             router.stop()
             tmpdir.cleanup()
+
+    def test_rapid_respawn_preserves_crash_accounting_and_backoff_history(self) -> None:
+        import signal
+
+        sup = MlWorkerSupervisor(realtime_timeout=15.0, heavy_timeout=15.0)
+        pool = sup.get_pool("realtime")
+        try:
+            p1 = pool.call("ping")
+            pid1 = p1["pid"]
+            old_child = pool._child
+            assert old_child is not None
+
+            # Hold old_child's reader cleanup AFTER EOF while we abruptly kill pid1 and spawn replacement pid2!
+            cleanup_entered = threading.Event()
+            release_cleanup = threading.Event()
+            orig_poll = old_child.proc.poll
+            orig_wait = old_child.proc.wait
+            gate_fired = {"done": False}
+
+            def _gated_wait(timeout=None):
+                if not gate_fired["done"] and threading.current_thread().name.startswith("ml-reader-"):
+                    gate_fired["done"] = True
+                    cleanup_entered.set()
+                    release_cleanup.wait(timeout=5.0)
+                return orig_wait(timeout=timeout)
+
+            def _gated_poll():
+                rc = orig_poll()
+                if (
+                    rc is not None
+                    and not gate_fired["done"]
+                    and threading.current_thread().name.startswith("ml-reader-")
+                ):
+                    gate_fired["done"] = True
+                    cleanup_entered.set()
+                    release_cleanup.wait(timeout=5.0)
+                return rc
+
+            old_child.proc.wait = _gated_wait  # type: ignore[method-assign]
+            old_child.proc.poll = _gated_poll  # type: ignore[method-assign]
+
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                inflight = ex.submit(pool.call, "test_sleep", {"delaySec": 2.0})
+                time.sleep(0.08)
+                os.kill(pid1, signal.SIGKILL)
+                self.assertTrue(cleanup_entered.wait(timeout=5.0))
+
+                # Spawn healthy replacement BEFORE old reader finishes cleanup!
+                p2 = pool.call("ping")
+                pid2 = p2["pid"]
+                self.assertNotEqual(pid2, pid1)
+
+                # Now let old reader finish cleanup
+                release_cleanup.set()
+                with self.assertRaises(MlWorkerCrashedError):
+                    inflight.result(timeout=5.0)
+
+            # Crash MUST still be recorded for health & crash-loop backoff, while replacement stays alive!
+            st = pool.status()
+            self.assertEqual(st["crashes"], 1)
+            self.assertEqual(len(pool._crash_monos), 1)
+            self.assertTrue(st["alive"])
+            self.assertEqual(st["pid"], pid2)
+            self.assertEqual(pool.call("ping")["pid"], pid2)
+        finally:
+            release_cleanup.set()
+            sup.stop()
 
 
 if __name__ == "__main__":
