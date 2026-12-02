@@ -1256,6 +1256,7 @@ def create_server(
         else:
             _run_shutdown_sequence()
 
+    shutdown.started = shutdown_started  # type: ignore[attr-defined]
     shutdown.wait = shutdown_done.wait  # type: ignore[attr-defined]
 
     server = TrackerThreadingServer(
@@ -1334,15 +1335,12 @@ def main() -> None:
     try:
         server.serve_forever(poll_interval=0.1)
     finally:
-        if shutdown_started.is_set():
-            wait_fn = getattr(shutdown, "wait", None)
-            if callable(wait_fn):
-                wait_fn(timeout=3.0)
-        else:
-            try:
-                server.server_close()
-            except Exception:
-                pass
+        started_ev = getattr(shutdown, "started", None)
+        if started_ev is None or not started_ev.is_set():
+            shutdown()
+        wait_fn = getattr(shutdown, "wait", None)
+        if callable(wait_fn):
+            wait_fn(timeout=3.0)
             ingest.stop()
             router.stop()
 
