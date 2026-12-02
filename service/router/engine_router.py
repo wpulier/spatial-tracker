@@ -309,8 +309,11 @@ class PerceptionRouter:
         profiles_path: Path | None = None,
         defaults_path: Path | None = None,
         projects_path: Path | None = None,
+        *,
+        hydrate_from_manifest: bool = True,
     ) -> None:
         self._frame_provider = frame_provider
+        self._hydrate_from_manifest = bool(hydrate_from_manifest)
         data_dir = resolve_tracker_data_dir()
         using_default_dir = profiles_path is None and defaults_path is None and projects_path is None
         self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
@@ -393,7 +396,7 @@ class PerceptionRouter:
             "wildlifeDocs": {"enabled": False, "primaryEngineId": "backend:apple-vision-document", "fallbackEngineId": None, "compareEngineId": None},
         }
 
-        self.registry = BackendPluginRegistry()
+        self.registry = BackendPluginRegistry(hydrate_from_manifest=self._hydrate_from_manifest)
         register_builtin_plugins(self.registry, self, MODELS_DIR)
 
         self._latencies: dict[str, deque[float]] = {}

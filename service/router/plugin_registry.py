@@ -186,7 +186,8 @@ def _count_detections(category: str, patch: dict[str, Any]) -> int:
 class BackendPluginRegistry:
     """Thread-safe registry for perception categories and executable backend model plugins."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, hydrate_from_manifest: bool = True) -> None:
+        self._hydrate_from_manifest = bool(hydrate_from_manifest)
         self._lock = threading.Lock()
         self._plugins: dict[str, ModelRunnerPlugin] = {}
         self._plugin_order: list[str] = []
@@ -290,19 +291,20 @@ class BackendPluginRegistry:
             }
 
     def register_runner(self, plugin: ModelRunnerPlugin) -> None:
-        if not plugin.worker_pool:
-            plugin.worker_pool = get_worker_pool(
-                plugin.id,
-                plugin.runtime,
-                ane_task=plugin.ane_task,
-                lane=plugin.lane,
-            )
-        manifest_dims = get_dimension_support(plugin.id)
-        if manifest_dims:
-            merged_dims = dict(manifest_dims)
-            if plugin.dimension_support:
-                merged_dims.update(plugin.dimension_support)
-            plugin.dimension_support = merged_dims
+        if self._hydrate_from_manifest:
+            if not plugin.worker_pool:
+                plugin.worker_pool = get_worker_pool(
+                    plugin.id,
+                    plugin.runtime,
+                    ane_task=plugin.ane_task,
+                    lane=plugin.lane,
+                )
+            manifest_dims = get_dimension_support(plugin.id)
+            if manifest_dims:
+                merged_dims = dict(manifest_dims)
+                if plugin.dimension_support:
+                    merged_dims.update(plugin.dimension_support)
+                plugin.dimension_support = merged_dims
         with self._lock:
             if plugin.id not in self._plugins:
                 self._plugin_order.append(plugin.id)

@@ -281,7 +281,9 @@ CANONICAL_BACKEND_DIMENSION_SUPPORT: dict[str, dict[str, str]] = {
 
 
 def build_manifest_payload() -> dict[str, Any]:
-    router = PerceptionRouter()
+    # MUST disable manifest hydration here so editing/deleting a capability in Python source
+    # is never overwritten by the previously generated manifest/spatial-tracker-manifest.json!
+    router = PerceptionRouter(hydrate_from_manifest=False)
     try:
         with router.registry._lock:
             plugins = [
@@ -403,10 +405,10 @@ def render_ts_module(manifest: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export or verify canonical Spatial Tracker manifest.")
     parser.add_argument("--check", action="store_true", help="Exit non-zero if manifest files are out of sync.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     manifest = build_manifest_payload()
     json_text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"

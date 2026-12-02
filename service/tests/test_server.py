@@ -1939,6 +1939,41 @@ class TrackerRouterServerTests(unittest.TestCase):
             "native",
         )
 
+        # Verify unhydrated drift detection: mutating OR deleting a capability MUST fail manifest --check!
+        import contextlib
+        import io
+        from scripts import export_manifest
+
+        orig_caps = dict(export_manifest.CANONICAL_BACKEND_DIMENSION_SUPPORT["backend:apple-vision-hands"])
+        try:
+            # 1. Mutation must fail --check (exit 1)
+            export_manifest.CANONICAL_BACKEND_DIMENSION_SUPPORT["backend:apple-vision-hands"]["hands:cursor"] = "unsupported"
+            mutated_payload = export_manifest.build_manifest_payload()
+            mutated_by_id = {m["id"]: m for m in mutated_payload["backendModels"]}
+            self.assertEqual(
+                mutated_by_id["backend:apple-vision-hands"]["dimensionSupport"]["hands:cursor"],
+                "unsupported",
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(export_manifest.main(["--check"]), 1)
+
+            # 2. Deletion must ALSO fail --check (never silently restored from old manifest JSON)
+            del export_manifest.CANONICAL_BACKEND_DIMENSION_SUPPORT["backend:apple-vision-hands"]["hands:cursor"]
+            deleted_payload = export_manifest.build_manifest_payload()
+            deleted_by_id = {m["id"]: m for m in deleted_payload["backendModels"]}
+            self.assertNotIn(
+                "hands:cursor",
+                deleted_by_id["backend:apple-vision-hands"].get("dimensionSupport") or {},
+            )
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(export_manifest.main(["--check"]), 1)
+        finally:
+            export_manifest.CANONICAL_BACKEND_DIMENSION_SUPPORT["backend:apple-vision-hands"] = orig_caps
+
+        # Restored state passes --check (exit 0)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(export_manifest.main(["--check"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
