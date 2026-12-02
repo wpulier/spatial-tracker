@@ -19,9 +19,14 @@ import time
 from typing import Any, Callable
 
 
-LEGACY_ENGINE_ALIASES: dict[str, str] = {
-    "backend:video-depth-anything": "backend:depth-anything-v2-onnx",
-}
+from router.manifest_loader import (
+    MANIFEST_LEGACY_ALIASES,
+    get_dimension_support,
+    get_worker_pool,
+)
+
+
+LEGACY_ENGINE_ALIASES: dict[str, str] = dict(MANIFEST_LEGACY_ALIASES)
 
 
 @dataclass
@@ -97,6 +102,7 @@ class ModelRunnerPlugin:
     unload: Callable[[], None] | None = None
     extra_tasks: tuple[str, ...] = field(default_factory=tuple)
     dimension_support: dict[str, str] | None = None
+    worker_pool: str | None = None
 
 
 @dataclass
@@ -284,6 +290,19 @@ class BackendPluginRegistry:
             }
 
     def register_runner(self, plugin: ModelRunnerPlugin) -> None:
+        if not plugin.worker_pool:
+            plugin.worker_pool = get_worker_pool(
+                plugin.id,
+                plugin.runtime,
+                ane_task=plugin.ane_task,
+                lane=plugin.lane,
+            )
+        manifest_dims = get_dimension_support(plugin.id)
+        if manifest_dims:
+            merged_dims = dict(manifest_dims)
+            if plugin.dimension_support:
+                merged_dims.update(plugin.dimension_support)
+            plugin.dimension_support = merged_dims
         with self._lock:
             if plugin.id not in self._plugins:
                 self._plugin_order.append(plugin.id)
@@ -390,6 +409,7 @@ class BackendPluginRegistry:
                     "p95LatencyMs": p95_ms,
                     "fps": round(1000.0 / avg_ms, 1) if avg_ms and avg_ms > 0.1 else None,
                     "notes": p.notes,
+                    **({"workerPool": p.worker_pool} if p.worker_pool else {}),
                     **({"dimensionSupport": dict(p.dimension_support)} if p.dimension_support else {}),
                 }
             )

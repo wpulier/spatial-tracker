@@ -37,6 +37,17 @@ import {
   type CapabilityDimensionDef,
 } from "./dimensions";
 
+import {
+  MANIFEST_BACKEND_MODELS,
+  MANIFEST_DOWNLOAD_KEYS,
+  MANIFEST_LEGACY_ENGINE_ALIASES,
+  MANIFEST_MODALITIES,
+  MANIFEST_VERSION,
+  type BackendModelManifestEntry,
+  type BackendWorkerPool,
+  type DownloadKeyManifestEntry,
+} from "./generated-manifest";
+
 export {
   BUILTIN_DIMENSIONS,
   findNativeModelsForDimension,
@@ -46,9 +57,32 @@ export {
   getDimensionByScenarioId,
   getModelDimensionSupport,
   KNOWN_BACKEND_DIMENSION_SUPPORT,
+  MANIFEST_BACKEND_MODELS,
+  MANIFEST_DOWNLOAD_KEYS,
+  MANIFEST_LEGACY_ENGINE_ALIASES,
+  MANIFEST_MODALITIES,
+  MANIFEST_VERSION,
   readFrameSignalPath,
+  type BackendModelManifestEntry,
+  type BackendWorkerPool,
   type CapabilityDimensionDef,
+  type DownloadKeyManifestEntry,
 };
+
+const BACKEND_MANIFEST_BY_ID = new Map<string, BackendModelManifestEntry>(
+  MANIFEST_BACKEND_MODELS.map((m) => [m.id, m]),
+);
+
+export function resolveLegacyEngineId(modelId: string): string {
+  return MANIFEST_LEGACY_ENGINE_ALIASES[modelId] ?? modelId;
+}
+
+export function getBackendModelManifestEntry(
+  modelId: string | null | undefined,
+): BackendModelManifestEntry | undefined {
+  if (!modelId) return undefined;
+  return BACKEND_MANIFEST_BY_ID.get(resolveLegacyEngineId(modelId));
+}
 
 // ---------------------------------------------------------------------------
 // 1. Declarative Category Registry (20 Built-ins + Dynamic Custom Categories)

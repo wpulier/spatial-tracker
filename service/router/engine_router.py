@@ -26,6 +26,7 @@ from typing import Any
 
 from router.builtin_plugins import register_builtin_plugins
 from router.hand_geometry import enrich_hands_list
+from router.manifest_loader import MANIFEST_MODALITIES
 from router.plugin_registry import BackendPluginRegistry, InferContext
 from router.preprocess import DarkRoomPreprocessor
 from router.scene_graph import MultiSubjectSceneGraph
@@ -72,28 +73,7 @@ DEFAULT_DEFAULTS_FILE = resolve_tracker_data_dir() / "tracker-defaults.json"
 DEFAULT_STAGE_CALIBRATION_FILE = resolve_tracker_data_dir() / "tracker-stage-calibration.json"
 DEFAULT_PROJECTS_FILE = resolve_tracker_data_dir() / "tracker-projects.json"
 
-MODALITIES = (
-    "hands",
-    "face",
-    "pose",
-    "subjects",
-    "segmentation",
-    "depth",
-    "objects",
-    "motion",
-    "geometry",
-    "semantics",
-    "audio",
-    "preprocess",
-    "acoustic",
-    "affect",
-    "biometrics",
-    "optics",
-    "pointTrack",
-    "grounding",
-    "scene3d",
-    "wildlifeDocs",
-)
+MODALITIES = MANIFEST_MODALITIES
 
 
 def _has_module(name: str) -> bool:
