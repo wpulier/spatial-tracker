@@ -1072,8 +1072,8 @@ export class CameraSourceController {
     this.host.notify();
   }
 
-  calibrateNeutral(durationMs = 1800): void {
-    this.host.getPipeline().gestureEngine.startNeutralCalibration(performance.now(), durationMs);
+  calibrateNeutral(durationMs = 1800, leadInMs = 0): void {
+    this.host.getPipeline().gestureEngine.startNeutralCalibration(performance.now(), durationMs, leadInMs);
     this.neutralCalibrating = true;
     this.neutralCalibrationProgress = 0;
     this.host.notify();

@@ -556,8 +556,8 @@ export function ValidationHeroStage({
           {showCenterFaceTool && (
             <button
               type="button"
-              onClick={() => tracker.calibrateNeutral(650)}
-              title="Look at the center of the stage and click to zero eye/head aim"
+              onClick={() => tracker.calibrateNeutral(650, 550)}
+              title="Click, then look at the center of the stage during the brief countdown to zero eye/head aim"
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
                 tracker.neutralCalibrating
                   ? "border-amber-400/60 bg-amber-500/20 text-amber-100"
@@ -566,7 +566,9 @@ export function ValidationHeroStage({
             >
               <Crosshair size={10} />
               {tracker.neutralCalibrating
-                ? `Centering ${Math.round(tracker.neutralCalibrationProgress * 100)}%…`
+                ? tracker.neutralCalibrationProgress < 0.45
+                  ? "Look at center…"
+                  : `Centering ${Math.round(((tracker.neutralCalibrationProgress - 0.45) / 0.55) * 100)}%…`
                 : tracker.activeUxProfile.bindings.aim === "eye-gaze"
                   ? "Center Eyes"
                   : "Center Head"}

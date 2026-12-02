@@ -106,14 +106,42 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
       );
     });
 
-    // 1. Gym Solo categories + ActiveGesturePill + GestureFlipStrip + Diagnostics + Stacks
+    // 1. Gym Solo categories + Discover gallery + Experiment pills + ActiveGesturePill + GestureFlipStrip + Stacks
     expect(container.textContent).toContain("Spatial Tracker");
+    expect(container.textContent).toContain("Unlocks");
+    expect(container.textContent).toContain("Experiment");
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();
     const aside = container.querySelector("aside")!;
+
+    // Discover gallery opens, launches Solo Pan & Zoom, and cleans up sticky bindings on sibling Chords & Signs
+    await clickButton((t) => t.startsWith("Discover"), aside);
+    expect(container.textContent).toContain("Discover what your camera can do");
+    expect(container.textContent).toContain("Ready now");
+    await clickButton((t) => t.includes("Pan, Rotate & 2H Zoom"), container);
+    expect(container.textContent).toContain("Pinch Drag");
+    await clickButton((t) => t.includes("Chords & Signs"), container);
+    expect(container.textContent).not.toContain("Test controls");
+
+    // Discover -> Grab & Throw Physics launches AR Tabletop stack directly
+    await clickButton((t) => t.startsWith("Discover"), aside);
+    await clickButton((t) => t.includes("Grab & Throw Physics"), container);
+    expect(container.textContent).toContain("AR Tabletop");
+
+    // Solo Depth + Face & Gaze opens DIRECTLY on Head Tilt & Wink (default, NOT raw Eye Gaze!)
+    await clickButton((t) => t === "Solo", aside);
     await clickButton((t) => t.startsWith("Depth"), aside);
+    await clickButton((t) => t.includes("Push-to-Click"), container);
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();
     await clickButton((t) => t.startsWith("Face & Gaze"), aside);
-    await clickButton((t) => t === "Try Head Tilt" || t === "Try Eye Gaze", container);
+    // Default pill #1 is Head Tilt & Wink immediately on entering Face & Gaze
+    expect(container.textContent).toContain("Head Tilt");
+    expect(container.textContent).toContain("Wink");
+    // Opt-in pill #2 switches cleanly to Eye Gaze + Dwell
+    await clickButton((t) => t === "Eye Gaze", container);
+    expect(container.textContent).toContain("Eye Gaze");
+    expect(container.textContent).toContain("Hold Still");
+    await clickButton((t) => t.includes("52 Expressions"), container);
+    expect(container.textContent).not.toContain("Test controls");
     await clickButton((t) => t.startsWith("Hands"), aside);
     await clickButton((t) => t === "X-Ray", container);
     expect(container.querySelector('[data-testid="gym-workbench-dock"]')).not.toBeNull();
@@ -164,7 +192,7 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
     expect(container.textContent).toContain("No Projects Connected");
     expect(container.textContent).toContain("Connect a Project");
 
-    // 5. Return to Gym -> switch to Solo -> open Serving Tune drawer -> switch Zoom Curve & Serving preset -> close
+    // 5. Return to Gym -> switch to Solo -> open Serving Tune drawer -> switch Zoom Curve & Serving preset -> verify monochrome Row-2 Reset/Make Default (zero blue box)
     await clickButton((t) => t === "Gym", nav);
     await clickButton((t) => t === "Solo", container.querySelector("aside")!);
     await clickButton((t) => t === "Tune", container);
@@ -172,6 +200,10 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
     expect(container.textContent).toContain("Two-Hand Progressive Zoom");
     await clickButton((t) => t.startsWith("Speed"), container);
     await clickButton((t) => t.startsWith("Ultra Zoom"), container);
+    expect(container.textContent).toContain("Make Default");
+    expect(container.innerHTML).not.toContain("bg-sky-500/[0.08]");
+    await clickButton((t) => t === "Reset", container);
+    expect(container.textContent).toContain("Saved default");
     await clickButton((_t, b) => b.getAttribute("aria-label") === "Close Live Workbench", container);
 
     // 6. Open Models & Hardware modal -> switch all 3 modal tabs

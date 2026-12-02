@@ -79,6 +79,214 @@ function extractEulerFromMatrix4(m: number[]): { yawDeg: number; pitchDeg: numbe
   };
 }
 
+export interface MediaPipeEyeGazeTrackerState {
+  bsPolarityVotes: number;
+  lockedBsSign: 1 | -1 | null;
+  smoothEyeYawDeg: number | null;
+  smoothEyePitchDeg: number | null;
+  lastValidEyeMs: number;
+}
+
+export function createMediaPipeEyeGazeState(): MediaPipeEyeGazeTrackerState {
+  return {
+    bsPolarityVotes: 0,
+    lockedBsSign: null,
+    smoothEyeYawDeg: null,
+    smoothEyePitchDeg: null,
+    lastValidEyeMs: 0,
+  };
+}
+
+export interface MediaPipeEyeGazeResult {
+  eyeYawDeg: number;
+  eyePitchDeg: number;
+  gazeYawDeg: number;
+  gazePitchDeg: number;
+  screenNorm: { x: number; y: number };
+  confidence: number;
+  blinkFrozen: boolean;
+}
+
+function clampVal(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * Roll-compensated, bone-anchored binocular iris + ARKit blendshape gaze fusion.
+ *
+ * Key invariants:
+ * - Normalizes BOTH horizontal and vertical iris offsets by stable inter-canthal eye width
+ *   (`33↔133`, `362↔263`) instead of moving eyelid opening — immune to blinking & squinting.
+ * - Gates per-eye blinks/winks: single-eye wink uses the open eye; bilateral blink holds
+ *   the last clean eye offset instead of spiking vertically.
+ * - Matches anatomical ARKit blendshape polarity (`mirrorX ? +1 : -1`) with an accumulated
+ *   correlation vote guard so blendshapes reinforce iris direction with zero polarity chatter.
+ */
+export function computeMediaPipeEyeGaze(params: {
+  landmarks: ReadonlyArray<{ x: number; y: number; z?: number }>;
+  blendshapes: Readonly<Record<string, number>>;
+  hasBlendshapes: boolean;
+  headYawDeg: number;
+  headPitchDeg: number;
+  mirrorX: boolean;
+  timestampMs: number;
+  state: MediaPipeEyeGazeTrackerState;
+}): MediaPipeEyeGazeResult {
+  const { landmarks: lms, blendshapes, hasBlendshapes, headYawDeg, headPitchDeg, mirrorX, timestampMs, state } =
+    params;
+
+  const bsLookRight = (blendshapes.eyeLookOutRight ?? 0) + (blendshapes.eyeLookInLeft ?? 0);
+  const bsLookLeft = (blendshapes.eyeLookOutLeft ?? 0) + (blendshapes.eyeLookInRight ?? 0);
+  const bsLookUp = (blendshapes.eyeLookUpLeft ?? 0) + (blendshapes.eyeLookUpRight ?? 0);
+  const bsLookDown = (blendshapes.eyeLookDownLeft ?? 0) + (blendshapes.eyeLookDownRight ?? 0);
+  const hasBsGaze = bsLookRight + bsLookLeft + bsLookUp + bsLookDown > 0.01 || hasBlendshapes;
+  const rawBsX = bsLookRight - bsLookLeft;
+  const bsEyePitchDeg = clampVal((bsLookUp - bsLookDown) * 18, -22, 22);
+
+  // In MediaPipe FaceMesh on an un-mirrored camera frame:
+  // - landmarks [33, 133, 159, 145, 468] = image-left eye = subject's anatomical RIGHT eye (eyeBlinkRight)
+  // - landmarks [362, 263, 386, 374, 473] = image-right eye = subject's anatomical LEFT eye (eyeBlinkLeft)
+  const blinkImgLeft = blendshapes.eyeBlinkRight ?? 0;
+  const blinkImgRight = blendshapes.eyeBlinkLeft ?? 0;
+
+  let irisYawDeg = 0;
+  let irisPitchDeg = 0;
+  let hasIris = false;
+  let bothEyesOpen = false;
+  let blinkFrozen = false;
+  let gazeConf = 0.72;
+
+  const sampleEyeOrbital = (
+    cLeft: { x: number; y: number },
+    cRight: { x: number; y: number },
+    eTop: { x: number; y: number },
+    eBot: { x: number; y: number },
+    iris: { x: number; y: number },
+    blinkScore: number,
+  ): { u: number; v: number; open: boolean } => {
+    const dx = cRight.x - cLeft.x;
+    const dy = cRight.y - cLeft.y;
+    const eyeW = Math.max(0.008, Math.hypot(dx, dy));
+    const ux = dx / eyeW;
+    const uy = dy / eyeW;
+    // Perpendicular vector pointing image-down (+y when head roll is 0)
+    const vx = -uy;
+    const vy = ux;
+    const midX = (cLeft.x + cRight.x) * 0.5;
+    const midY = (cLeft.y + cRight.y) * 0.5;
+    const ox = iris.x - midX;
+    const oy = iris.y - midY;
+    // Normalize BOTH axes by stable bone-anchored eye width (never eyelid aperture!)
+    const u = clampVal((ox * ux + oy * uy) / (eyeW * 0.5), -1.1, 1.1);
+    const v = clampVal((ox * vx + oy * vy) / (eyeW * 0.35), -1.1, 1.1);
+    const ear = Math.hypot(eBot.x - eTop.x, eBot.y - eTop.y) / eyeW;
+    const open = blinkScore < 0.28 && ear >= 0.16;
+    return { u, v, open };
+  };
+
+  if (lms.length > 473) {
+    const imgLeftEye = sampleEyeOrbital(lms[33], lms[133], lms[159], lms[145], lms[468], blinkImgLeft);
+    const imgRightEye = sampleEyeOrbital(lms[362], lms[263], lms[386], lms[374], lms[473], blinkImgRight);
+
+    if (imgLeftEye.open && imgRightEye.open) {
+      const rawEyeX = (imgLeftEye.u + imgRightEye.u) * 0.5;
+      const rawEyeY = (imgLeftEye.v + imgRightEye.v) * 0.5;
+      irisYawDeg = clampVal((mirrorX ? -rawEyeX : rawEyeX) * 34, -28, 28);
+      irisPitchDeg = clampVal(-rawEyeY * 24, -22, 22);
+      hasIris = true;
+      bothEyesOpen = true;
+      gazeConf = 0.92;
+    } else if (imgLeftEye.open) {
+      irisYawDeg = clampVal((mirrorX ? -imgLeftEye.u : imgLeftEye.u) * 34, -28, 28);
+      irisPitchDeg = clampVal(-imgLeftEye.v * 24, -22, 22);
+      hasIris = true;
+      gazeConf = 0.84;
+    } else if (imgRightEye.open) {
+      irisYawDeg = clampVal((mirrorX ? -imgRightEye.u : imgRightEye.u) * 34, -28, 28);
+      irisPitchDeg = clampVal(-imgRightEye.v * 24, -22, 22);
+      hasIris = true;
+      gazeConf = 0.84;
+    } else {
+      // Both eyes closed/blinking -> freeze last valid eye offset so blinking never spikes cursor!
+      blinkFrozen = true;
+      gazeConf = 0.55;
+    }
+  } else if (blinkImgLeft > 0.35 && blinkImgRight > 0.35) {
+    blinkFrozen = true;
+    gazeConf = 0.55;
+  }
+
+  // Anatomical ARKit polarity: rawBsX > 0 means user looking to their physical RIGHT
+  // (= screen RIGHT when mirrorX is true, screen LEFT when mirrorX is false).
+  const defaultBsSign: 1 | -1 = mirrorX ? 1 : -1;
+  if (bothEyesOpen && hasBsGaze && Math.abs(irisYawDeg) > 5 && Math.abs(rawBsX) > 0.18) {
+    const agreesWithDefault = Math.sign(rawBsX * defaultBsSign) === Math.sign(irisYawDeg);
+    state.bsPolarityVotes = clampVal(state.bsPolarityVotes + (agreesWithDefault ? 1 : -1), -12, 12);
+    if (state.bsPolarityVotes >= 8) state.lockedBsSign = defaultBsSign;
+    else if (state.bsPolarityVotes <= -8) state.lockedBsSign = (-defaultBsSign) as 1 | -1;
+  }
+  const effectiveBsSign: 1 | -1 = state.lockedBsSign ?? defaultBsSign;
+  const bsEyeYawDeg = clampVal(rawBsX * effectiveBsSign * 22, -28, 28);
+
+  const hasFreshHistory =
+    state.smoothEyeYawDeg !== null &&
+    state.smoothEyePitchDeg !== null &&
+    timestampMs - state.lastValidEyeMs <= 450;
+
+  let eyeYawDeg: number;
+  let eyePitchDeg: number;
+
+  if (blinkFrozen && hasFreshHistory) {
+    eyeYawDeg = state.smoothEyeYawDeg!;
+    eyePitchDeg = state.smoothEyePitchDeg!;
+  } else {
+    const rawEyeYaw =
+      hasBsGaze && hasIris && bothEyesOpen
+        ? irisYawDeg * 0.55 + bsEyeYawDeg * 0.45
+        : hasIris
+          ? irisYawDeg
+          : bsEyeYawDeg;
+    const rawEyePitch =
+      hasBsGaze && hasIris && bothEyesOpen
+        ? bsEyePitchDeg * 0.65 + irisPitchDeg * 0.35
+        : hasIris
+          ? irisPitchDeg
+          : bsEyePitchDeg;
+
+    if (hasFreshHistory) {
+      const alpha = 0.45;
+      eyeYawDeg = state.smoothEyeYawDeg! * (1 - alpha) + rawEyeYaw * alpha;
+      eyePitchDeg = state.smoothEyePitchDeg! * (1 - alpha) + rawEyePitch * alpha;
+    } else {
+      eyeYawDeg = rawEyeYaw;
+      eyePitchDeg = rawEyePitch;
+    }
+    if (!blinkFrozen) {
+      state.smoothEyeYawDeg = eyeYawDeg;
+      state.smoothEyePitchDeg = eyePitchDeg;
+      state.lastValidEyeMs = timestampMs;
+    }
+  }
+
+  const gazeYawDeg = clampVal(headYawDeg * 0.65 + eyeYawDeg, -55, 55);
+  const gazePitchDeg = clampVal(headPitchDeg * 0.65 + eyePitchDeg, -40, 40);
+  const gazeScreenX = clampVal(0.5 + gazeYawDeg / 34, 0.02, 0.98);
+  const gazeScreenY = clampVal(0.5 - gazePitchDeg / 24, 0.02, 0.98);
+
+  return {
+    eyeYawDeg,
+    eyePitchDeg,
+    gazeYawDeg,
+    gazePitchDeg,
+    screenNorm: {
+      x: Number(gazeScreenX.toFixed(4)),
+      y: Number(gazeScreenY.toFixed(4)),
+    },
+    confidence: gazeConf,
+    blinkFrozen,
+  };
+}
+
 export class MediaPipeFacePlugin implements BrowserEnginePlugin {
   readonly descriptor = DESCRIPTOR;
   readonly categoryId = "face" as const;
@@ -88,7 +296,7 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
   private landmarker: FaceLandmarkerType | null = null;
   private loading: Promise<void> | null = null;
   private lastError: string | null = null;
-  private bsYawPolarity: 1 | -1 | null = null;
+  private gazeState: MediaPipeEyeGazeTrackerState = createMediaPipeEyeGazeState();
   private appliedMaxFaces = 2;
   private delegateLabel = "GPU";
   private prevBlendshapes: Record<string, number> | null = null;
@@ -184,6 +392,10 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
       const dt = performance.now() - t0;
       ctx.setStatus(this.descriptor.id, "active", `Live · ${dt.toFixed(1)}ms`, dt);
       const totalFaces = res.faceLandmarks?.length ?? 0;
+      if (totalFaces === 0) {
+        this.gazeState.smoothEyeYawDeg = null;
+        this.gazeState.smoothEyePitchDeg = null;
+      }
       const allFaces: SpatialFace[] = [];
 
       for (let fi = 0; fi < totalFaces; fi++) {
@@ -276,79 +488,16 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
           expressionVelocity = Number(this.smoothExprVel.toFixed(2));
         }
 
-        const bsLookRight = (blendshapes.eyeLookOutRight ?? 0) + (blendshapes.eyeLookInLeft ?? 0);
-        const bsLookLeft = (blendshapes.eyeLookOutLeft ?? 0) + (blendshapes.eyeLookInRight ?? 0);
-        const bsLookUp = (blendshapes.eyeLookUpLeft ?? 0) + (blendshapes.eyeLookUpRight ?? 0);
-        const bsLookDown = (blendshapes.eyeLookDownLeft ?? 0) + (blendshapes.eyeLookDownRight ?? 0);
-        const hasBsGaze = bsLookRight + bsLookLeft + bsLookUp + bsLookDown > 0.01 || cats.length > 10;
-        const rawBsX = bsLookRight - bsLookLeft;
-        const bsEyePitchDeg = (bsLookUp - bsLookDown) * 24;
-
-        let irisYawDeg = 0;
-        let irisPitchDeg = 0;
-        let hasIris = false;
-        let gazeConf = 0.72;
-        if (lms.length > 473) {
-          const lOut = lms[33];
-          const lIn = lms[133];
-          const lTop = lms[159];
-          const lBot = lms[145];
-          const lIris = lms[468];
-          const rIn = lms[362];
-          const rOut = lms[263];
-          const rTop = lms[386];
-          const rBot = lms[374];
-          const rIris = lms[473];
-
-          const lSpanX = Math.max(0.008, Math.abs(lIn.x - lOut.x));
-          const rSpanX = Math.max(0.008, Math.abs(rOut.x - rIn.x));
-          const lRelX = ((lIris.x - (lOut.x + lIn.x) * 0.5) / lSpanX) * 2;
-          const rRelX = ((rIris.x - (rIn.x + rOut.x) * 0.5) / rSpanX) * 2;
-          const rawEyeX = (lRelX + rRelX) * 0.5;
-
-          const lSpanY = Math.max(0.005, Math.abs(lBot.y - lTop.y));
-          const rSpanY = Math.max(0.005, Math.abs(rBot.y - rTop.y));
-          const lRelY = ((lIris.y - (lTop.y + lBot.y) * 0.5) / lSpanY) * 2;
-          const rRelY = ((rIris.y - (rTop.y + rBot.y) * 0.5) / rSpanY) * 2;
-          const rawEyeY = (lRelY + rRelY) * 0.5;
-
-          irisYawDeg = (mirrorX ? -rawEyeX : rawEyeX) * 48;
-          irisPitchDeg = -rawEyeY * 36;
-          hasIris = true;
-          gazeConf = 0.92;
-          if (hasBsGaze && Math.abs(irisYawDeg) > 4 && Math.abs(rawBsX) > 0.12) {
-            const defaultSign: 1 | -1 = mirrorX ? -1 : 1;
-            const defaultBs = rawBsX * defaultSign;
-            this.bsYawPolarity = Math.sign(defaultBs) === Math.sign(irisYawDeg) ? defaultSign : (-defaultSign as 1 | -1);
-          }
-        }
-
-        const defaultBsSign: 1 | -1 = mirrorX ? -1 : 1;
-        const effectiveBsSign: 1 | -1 = this.bsYawPolarity ?? defaultBsSign;
-        const bsEyeYawDeg = rawBsX * effectiveBsSign * 26;
-        const bsAligned =
-          !hasIris ||
-          this.bsYawPolarity !== null ||
-          Math.abs(irisYawDeg) < 2 ||
-          Math.sign(bsEyeYawDeg) === Math.sign(irisYawDeg);
-
-        const eyeYawDeg =
-          hasBsGaze && hasIris && bsAligned
-            ? bsEyeYawDeg * 0.35 + irisYawDeg * 0.65
-            : hasIris
-              ? irisYawDeg
-              : bsEyeYawDeg;
-        const eyePitchDeg =
-          hasBsGaze && hasIris
-            ? bsEyePitchDeg * 0.55 + irisPitchDeg * 0.45
-            : hasBsGaze
-              ? bsEyePitchDeg
-              : irisPitchDeg;
-
-        const gazeYawDeg = Math.max(-55, Math.min(55, headYaw * 0.68 + eyeYawDeg));
-        const gazePitchDeg = Math.max(-40, Math.min(40, headPitch * 0.68 + eyePitchDeg + 4.5));
-        const gazeScreenX = Math.max(0.02, Math.min(0.98, 0.5 + gazeYawDeg / 28));
-        const gazeScreenY = Math.max(0.02, Math.min(0.98, 0.5 - gazePitchDeg / 20));
+        const gazeOut = computeMediaPipeEyeGaze({
+          landmarks: lms,
+          blendshapes,
+          hasBlendshapes: cats.length > 10,
+          headYawDeg: headYaw,
+          headPitchDeg: headPitch,
+          mirrorX,
+          timestampMs: input.timestampMs,
+          state: fi === 0 ? this.gazeState : createMediaPipeEyeGazeState(),
+        });
 
         allFaces.push({
           id: `mp-face-${fi}`,
@@ -366,13 +515,10 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
           asymmetryScore,
           expressionVelocity,
           gaze: {
-            yawDeg: Number(gazeYawDeg.toFixed(1)),
-            pitchDeg: Number(gazePitchDeg.toFixed(1)),
-            screenNorm: {
-              x: Number(gazeScreenX.toFixed(4)),
-              y: Number(gazeScreenY.toFixed(4)),
-            },
-            confidence: gazeConf,
+            yawDeg: Number(gazeOut.gazeYawDeg.toFixed(1)),
+            pitchDeg: Number(gazeOut.gazePitchDeg.toFixed(1)),
+            screenNorm: gazeOut.screenNorm,
+            confidence: gazeOut.confidence,
           },
           landmarks: emittedLandmarks,
           engineId: this.descriptor.id,
@@ -408,7 +554,7 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
   }
 
   flush(): void {
-    this.bsYawPolarity = null;
+    this.gazeState = createMediaPipeEyeGazeState();
     this.prevBlendshapes = null;
     this.prevTimestampMs = 0;
     this.smoothExprVel = 0;
@@ -423,6 +569,6 @@ export class MediaPipeFacePlugin implements BrowserEnginePlugin {
     }
     this.landmarker = null;
     this.loading = null;
-    this.bsYawPolarity = null;
+    this.gazeState = createMediaPipeEyeGazeState();
   }
 }

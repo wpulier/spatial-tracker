@@ -855,7 +855,7 @@ export class TrackerStore {
       importUxProfileJson: (jsonText) => pd.importUxProfileJson(jsonText),
 
       // Calibration & Misfire Flight Recorder
-      calibrateNeutral: (durationMs) => cam.calibrateNeutral(durationMs),
+      calibrateNeutral: (durationMs, leadInMs) => cam.calibrateNeutral(durationMs, leadInMs),
       setArenaHitContext: (ctx) => cam.setArenaHitContext(ctx),
       captureMisfireSnapshot: (note = "Marked misfire"): MisfireFlightSnapshot => {
         if (this.labController) {

@@ -63,6 +63,7 @@ export interface FaceBodyEvaluation {
 interface CalibrationAccumulator {
   active: boolean;
   startedMs: number;
+  leadInMs: number;
   durationMs: number;
   faceSamples: number;
   yawSum: number;
@@ -85,6 +86,7 @@ function emptyCalAcc(): CalibrationAccumulator {
   return {
     active: false,
     startedMs: 0,
+    leadInMs: 0,
     durationMs: 2000,
     faceSamples: 0,
     yawSum: 0,
@@ -205,14 +207,16 @@ export class FaceBodyGestureEvaluator {
 
   getCalibrationProgress(nowMs: number): number {
     if (!this.calAcc.active) return this.baseline.calibrated ? 1 : 0;
-    return clamp((nowMs - this.calAcc.startedMs) / Math.max(200, this.calAcc.durationMs), 0, 1);
+    const totalMs = Math.max(200, this.calAcc.leadInMs + this.calAcc.durationMs);
+    return clamp((nowMs - this.calAcc.startedMs) / totalMs, 0, 1);
   }
 
-  startNeutralCalibration(nowMs: number, durationMs = 2000): void {
+  startNeutralCalibration(nowMs: number, durationMs = 2000, leadInMs = 0): void {
     this.calAcc = {
       ...emptyCalAcc(),
       active: true,
       startedMs: nowMs,
+      leadInMs: Math.max(0, leadInMs),
       durationMs,
     };
   }
@@ -243,16 +247,25 @@ export class FaceBodyGestureEvaluator {
   ): void {
     if (!this.calAcc.active) return;
 
+    const elapsedMs = nowMs - this.calAcc.startedMs;
+    // Skip samples during lead-in (lets eyes return from top-right button back to center target!)
+    if (elapsedMs < this.calAcc.leadInMs) {
+      return;
+    }
+
     if (face) {
+      const blinking =
+        (face.blendshapes?.eyeBlinkLeft ?? 0) > 0.35 ||
+        (face.blendshapes?.eyeBlinkRight ?? 0) > 0.35;
       this.calAcc.faceSamples += 1;
       this.calAcc.yawSum += face.yawDeg;
       this.calAcc.pitchSum += face.pitchDeg;
       this.calAcc.rollSum += face.rollDeg;
       this.calAcc.faceScaleSum += face.scaleNorm;
-      if (face.gaze?.screenNorm) {
+      if (face.gaze?.screenNorm && !blinking) {
         const isAv = face.engineId === "backend:apple-vision-face";
-        const gx = isAv ? clamp(0.5 + face.gaze.yawDeg / 28, 0.01, 0.99) : face.gaze.screenNorm.x;
-        const gy = isAv ? clamp(0.5 - face.gaze.pitchDeg / 20, 0.01, 0.99) : face.gaze.screenNorm.y;
+        const gx = isAv ? clamp(0.5 + face.gaze.yawDeg / 34, 0.01, 0.99) : face.gaze.screenNorm.x;
+        const gy = isAv ? clamp(0.5 - face.gaze.pitchDeg / 24, 0.01, 0.99) : face.gaze.screenNorm.y;
         this.calAcc.gazeSamples += 1;
         this.calAcc.gazeXSum += gx;
         this.calAcc.gazeYSum += gy;
@@ -279,7 +292,7 @@ export class FaceBodyGestureEvaluator {
       this.calAcc.depthSum += depth.subjectDepthNorm;
     }
 
-    if (nowMs - this.calAcc.startedMs >= this.calAcc.durationMs) {
+    if (elapsedMs >= this.calAcc.leadInMs + this.calAcc.durationMs) {
       const next: NeutralBaseline = {
         ...this.baseline,
         calibrated: true,

@@ -406,7 +406,7 @@ export interface TrackerStoreActions {
   exportUxProfileJson: () => string;
   importUxProfileJson: (jsonText: string) => { ok: boolean; error?: string };
 
-  calibrateNeutral: (durationMs?: number) => void;
+  calibrateNeutral: (durationMs?: number, leadInMs?: number) => void;
   setArenaHitContext: (ctx: ArenaHitContext) => void;
   captureMisfireSnapshot: (note?: string) => MisfireFlightSnapshot;
   clearMisfireSnapshots: () => void;

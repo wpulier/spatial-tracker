@@ -336,8 +336,8 @@ export class SpatialGestureEngine {
     return this.faceBody.getCalibrationProgress(nowMs);
   }
 
-  startNeutralCalibration(nowMs: number, durationMs = 2000): void {
-    this.faceBody.startNeutralCalibration(nowMs, durationMs);
+  startNeutralCalibration(nowMs: number, durationMs = 2000, leadInMs = 0): void {
+    this.faceBody.startNeutralCalibration(nowMs, durationMs, leadInMs);
   }
 
   /**
@@ -732,10 +732,10 @@ export class SpatialGestureEngine {
         this.gazeFilter.reset();
         this.fixationGazeFilter.reset();
       }
-      // Apple Vision ANE uses wider 56°/38° denominators in Swift; rescale to our crisp 28°/20° full-screen window
+      // Apple Vision ANE aligns with our realistic 34°/24° full-screen monitor FOV window
       const isAvFace = params.face.engineId === "backend:apple-vision-face";
-      const rawGx = isAvFace ? clamp(0.5 + params.face.gaze.yawDeg / 28, 0.01, 0.99) : g.x;
-      const rawGy = isAvFace ? clamp(0.5 - params.face.gaze.pitchDeg / 20, 0.01, 0.99) : g.y;
+      const rawGx = isAvFace ? clamp(0.5 + params.face.gaze.yawDeg / 34, 0.01, 0.99) : g.x;
+      const rawGy = isAvFace ? clamp(0.5 - params.face.gaze.pitchDeg / 24, 0.01, 0.99) : g.y;
       const centeredGx = base.calibrated ? rawGx - (base.gazeScreenX - 0.5) : rawGx;
       const centeredGy = base.calibrated ? rawGy - (base.gazeScreenY - 0.5) : rawGy;
       const gx = clamp(0.5 + (centeredGx - 0.5) * shapers.gaze.gainX, 0.01, 0.99);

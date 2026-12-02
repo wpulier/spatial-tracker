@@ -18,6 +18,10 @@ export const soloHandsScenario: GymScenarioPlugin<FittsRingState> = {
   defaultBackdrop: "canvas-pip",
   recommendedClip: "viewport-navigation",
   relevantActions: ["aim", "select"],
+  soloActionBindings: {
+    aim: { enabled: true, primitiveId: "relaxed-hand" },
+    select: { enabled: true, primitiveId: "pinch-down" },
+  },
   createState: () => createFittsRingState(),
   step: (state, frame) => {
     stepFittsRing(state, frame);

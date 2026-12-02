@@ -657,3 +657,146 @@ export function getHumanEngineNoteById(
     ""
   );
 }
+
+const HUMAN_ENGINE_SUPERPOWERS: Readonly<Record<string, readonly string[]>> = {
+  // Hands
+  "browser:mediapipe-hands": ["21-joint 3D hands", "Pinch & fist", "2-hand zoom"],
+  "browser:mediapipe-gesture": ["7 canonical hand signs", "21-joint hands", "Finger curls"],
+  "backend:apple-vision-hands": ["Apple ANE hands", "Ultra-low latency", "2-hand tracking"],
+  "backend:wilor-mini": ["3D MANO hand mesh", "Occlusion recovery", "Finger articulation"],
+  "backend:hamba": ["Occlusion-proof 3D", "MANO mesh", "Complex grasps"],
+  "backend:mediapipe-hands": ["Server 3D hands", "21 joints", "Pinch & spread"],
+  "backend:mediapipe-hands-py": ["Server 3D hands", "21 joints", "Pinch & spread"],
+  // Face & Gaze
+  "browser:mediapipe-face": ["Iris eye gaze", "52 face muscles", "3D head tilt"],
+  "backend:apple-vision-face": ["Multi-face ANE", "Head yaw/pitch/roll", "Capture quality"],
+  "backend:insightface-reid": ["Face Re-ID memory", "Age & gender", "Identity lock"],
+  "backend:unigaze": ["Low-light eye gaze", "Glasses-robust", "3D gaze ray"],
+  "backend:gaze-lle": ["Scene gaze target", "Looks-at object", "Attention map"],
+  "backend:3ddfa-v3": ["Dense 3D face mesh", "Extreme head angles", "6DoF pose"],
+  "backend:l2cs-gaze": ["Wide-angle gaze", "3D eye angles", "Fast CPU/GPU"],
+  // Pose / 3D Body
+  "browser:mediapipe-holistic": ["Full body + feet", "Hands + silhouette", "In-browser"],
+  "backend:apple-vision-body3d": ["Metric height (m)", "17 3D joints", "Apple ANE"],
+  "backend:apple-vision-body2d": ["Multi-person body", "19 2D joints", "Apple ANE"],
+  "backend:rtmw3d": ["133 whole-body pts", "6 foot joints", "Hands + body"],
+  "backend:rtmo": ["4–8 person crowd", "Flat latency", "2D skeletons"],
+  "backend:nlf-s": ["Metric SMPL-X mesh", "3D body surface", "Room coords"],
+  "backend:sam3d-body": ["Studio 3D rig", "Multi-person", "High fidelity"],
+  "backend:gvhmr": ["World-space mocap", "Gravity-aligned", "Zero foot-skate"],
+  // Subjects
+  "browser:iou-tracker": ["Persistent person IDs", "Anti-hijack lock", "In-browser"],
+  "backend:botsort": ["Kalman person lock", "Crossing recovery", "Room radar"],
+  "backend:botsort-reid": ["Person Re-ID", "Re-entry memory", "Operator lock"],
+  "backend:bytetrack": ["High-speed crowd ID", "Low latency", "IoU baseline"],
+  // Depth
+  "browser:depth-proxy": ["Instant <1ms Z", "Hand/body proximity", "Works offline"],
+  "browser:depth-anything-webgpu": ["WebGPU FP16 depth", "Smooth Z-wall", "In-browser"],
+  "backend:da2-metric-indoor": ["Real meters (m)", "Zero Z-pumping", "Apple Metal"],
+  "backend:da2-coreml": ["Apple ANE depth", "518px FP16 map", "Surface normals"],
+  "backend:depth-anything-v2-onnx": ["FP16 ONNX depth", "Anti-flicker Z", "Normals ready"],
+  "backend:video-depth-anything": ["Stabilized video Z", "Low Z-flicker", "Smooth slices"],
+  "backend:depth-anything-v3": ["Depth Anything V3", "Sharp edges", "ONNX FP16"],
+  "backend:da3-coreml": ["DA-V3 Apple ANE", "504px CoreML", "Fast Z-wall"],
+  "backend:moge2": ["Metric 3D surface", "Scale-accurate Z", "Point clouds"],
+  "backend:apple-depth-pro": ["Sharp metric meters", "Fine edges", "Apple Silicon"],
+  "backend:iphone-lidar": ["Hardware laser Z", "True millimeters", "iPhone Pro"],
+  // Segmentation
+  "backend:apple-vision-seg": ["ANE body cutout", "Real-time mask", "Low latency"],
+  "backend:apple-vision-person-instances": ["4-person masks", "Per-subject color", "Apple ANE"],
+  "backend:apple-vision-foreground-lift": ["Any-object lift", "Instant stickers", "Apple ANE"],
+  "backend:rvm": ["Hair-strand alpha", "Halo-free swap", "Clean RGB"],
+  "backend:birefnet-lite": ["Razor-edge cutout", "People & objects", "High res"],
+  "backend:sapiens-parts": ["28 body parts", "Hair/hands/clothes", "Fine parser"],
+  "backend:efficienttam": ["Click-to-mask video", "Persistent object", "SAM2-class"],
+  "backend:edgetam": ["Fast object mask", "Video tracking", "On-device"],
+  "browser:rmbg-webgpu": ["WebGPU cutout", "Foreground lift", "In-browser"],
+  "backend:rmbg-2": ["Studio alpha matte", "Crisp edges", "People & props"],
+  // Objects
+  "backend:yolo26": ["80 everyday objects", "NMS-free speed", "Live boxes"],
+  "backend:yoloe-26": ["Type any custom object", "Live pixel masks", "Open vocab"],
+  "backend:yoloe-26m": ["Higher-recall custom", "Apple MPS", "Open vocab"],
+  "backend:apriltag-aruco": ["Sub-mm 6DoF pose", "Printed tags", "<2ms tracking"],
+  "backend:rf-detr": ["DINOv2 transformer", "Real-time boxes", "Apache 2.0"],
+  "backend:dfine-seg": ["Tight object masks", "Transformer det", "Fine edges"],
+  "backend:foundationpose": ["Rigid 6DoF pose", "3D position + rot", "Object wand"],
+  // Motion
+  "backend:opencv-flow-lk": ["Dense motion flow", "LK point trails", "Wave & brake"],
+  "backend:neuflow-v2": ["Neural optical flow", "Loom & curl", "Fast CoreML"],
+  "backend:apple-vision-flow": ["Apple ANE flow", "Camera ego-motion", "Dense vectors"],
+  // Geometry
+  "browser:sobel-hough": ["<2ms desk edges", "Straight lines", "In-browser"],
+  "backend:opencv-canny-hough": ["Sharp room edges", "Straight lines", "Fast C++"],
+  "backend:elsed-lines": ["Sub-pixel lines", "Manhattan VPs", "SVG contours"],
+  "backend:dsine-normals": ["3D surface normals", "AR light bounce", "Per-pixel"],
+  "backend:vggt-slam": ["3D camera pose", "Room geometry", "Multi-view"],
+  // Semantics
+  "backend:apple-vision-ocr": ["Live text reading", "Rotated quads", "1K scene tags"],
+  "backend:mlx-smolvlm2": ["Async video VLM", "Scene Q&A", "Apple MLX"],
+  "backend:mlx-fastvlm": ["Fast visual Q&A", "Low TTFT", "Apple MLX"],
+  "backend:mlx-qwen3-vl": ["Deep reasoning", "Object counting", "4-bit MLX"],
+  "backend:mlx-vlm": ["Local scene Q&A", "Natural language", "Apple MLX"],
+  "backend:vjepa-2": ["Action recognition", "Video dynamics", "Self-supervised"],
+  // Audio
+  "browser:webaudio-vad": ["Live mic gate", "Lip-sync lock", "In-browser"],
+  "backend:silero-vad": ["<1ms neural VAD", "Probability scope", "Noise-robust"],
+  "backend:light-asd": ["Who is speaking", "Multi-face lock", "Audio-visual"],
+  // Preprocess
+  "browser:canvas-clahe-gamma": ["Dark-room lift", "Zero preview tint", "In-browser"],
+  "backend:opencv-clahe-gamma": ["Adaptive LAB CLAHE", "Luma scopes", "<2ms boost"],
+  "backend:zero-dce-plus": ["Neural dark curve", "Low-light lock", "ONNX FP16"],
+  // Acoustic
+  "browser:webaudio-acoustic": ["Snap & clap trigger", "Desk double-knock", "Zero download"],
+  "browser:moonshine-webgpu": ["Local speech-to-text", "Voice commands", "WebGPU Worker"],
+  "backend:yamnet-events": ["521 sound classes", "Custom triggers", "AudioSet neural"],
+  "backend:mlx-moonshine": ["Fast local speech", "Voice commands", "Apple MLX"],
+  "backend:mlx-parakeet-tdt": ["High-accuracy ASR", "Local transcript", "Apple MLX"],
+  // Affect
+  "browser:arkit-affect-52": ["Nod YES / Shake NO", "Mood quadrant", "Blink fatigue"],
+  "backend:hsemotion": ["Neural emotion AI", "Valence & arousal", "Facial affect"],
+  // Biometrics
+  "browser:rppg-pos-chrom": ["Contactless BPM", "HRV & breath wave", "Zero download"],
+  "backend:rhythmformer-rppg": ["Transformer rPPG", "Pulse waveform", "Face ROI"],
+  // Optics
+  "browser:canvas-light-probe": ["Room light vector", "Kelvin temp", "Lens sharpness"],
+  "backend:opencv-light-probe": ["Spherical light dir", "Kelvin + focus", "Fast LAB"],
+  "backend:apple-vision-saliency": ["Attention heatmap", "Objectness map", "Apple ANE"],
+  "backend:apple-vision-aesthetics": ["Framing aesthetics", "Lens smudge check", "Apple ANE"],
+  // Point Track
+  "browser:point-track-ncc": ["Click-to-track pin", "Physical desk slider", "<2ms in-browser"],
+  "backend:apple-vision-track": ["ANE sticky tracker", "Stateful box lock", "Zero download"],
+  "backend:opencv-csrt-track": ["Occlusion-resilient", "CSRT + LK ribbon", "Multi-pin"],
+  "backend:cotracker3": ["Dense multi-point", "Through occlusions", "Neural track"],
+  // Grounding
+  "browser:florence2-webgpu": ["Phrase-to-box", "WebGPU Worker", "In-browser"],
+  "backend:mlx-molmo": ["Pixel-exact point", "1..N counting", "Apple MLX"],
+  "backend:mlx-qwen-grounding": ["Phrase boxes", "Click-to-ask", "Apple MLX"],
+  // Scene 3D
+  "backend:depth-pointcloud-3d": ["<45ms 3D cloud", "Live relief mesh", ".PLY export"],
+  "backend:apple-sharp-splat": ["3D Gaussian Splat", "Sub-second capture", ".PLY export"],
+  "backend:vggt-3d": ["Multi-view 3D", "Camera poses", "Dense geometry"],
+  // Wildlife & Docs
+  "backend:apple-vision-animal-pose": ["25-joint pet pose", "Cat & dog mood", "Apple ANE"],
+  "backend:apple-vision-document": ["Page deskew quad", "Tables -> MD/CSV", "Apple ANE"],
+};
+
+/**
+ * Returns 1–3 concise plain-English capability chips ("Unlocks") for the active model
+ * so users immediately discover what each model can do on Row 2 of the Model bar.
+ */
+export function getModelSuperpowersById(
+  engineId: string | undefined,
+  catalog?: readonly RouterEngineDescriptor[],
+): readonly string[] {
+  if (!engineId) return [];
+  const curated = HUMAN_ENGINE_SUPERPOWERS[engineId];
+  if (curated && curated.length > 0) return curated;
+  const note = getHumanEngineNoteById(engineId, catalog);
+  if (!note) return [];
+  const compact = note
+    .split(/[—·,]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 4 && s.length <= 36)
+    .slice(0, 2);
+  return compact.length > 0 ? compact : [note.slice(0, 42)];
+}

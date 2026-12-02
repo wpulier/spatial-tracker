@@ -27,14 +27,17 @@ import {
   enterStackGymSession,
   flipSessionGesture,
   handoffSandboxToGymSession,
+  resolveSoloScenarioBindingOps,
   soloSandboxCategory,
   switchSessionModel,
   toggleSessionCategory,
   updateSessionActionShapers,
   updateSessionModelParams,
 } from "./session-store";
+import { findNativeModelsForDimension, getModelDimensionSupport } from "./dimensions";
 import { ZOOM_CURVE_PRESETS } from "./serving-controls";
-import { mergeModelCatalog } from "./registry";
+import { MANIFEST_BACKEND_MODELS, mergeModelCatalog } from "./registry";
+import type { RouterEngineDescriptor } from "../protocol";
 
 describe("3-Tier Defaults Store & Non-Destructive Session Lifecycle", () => {
   it("inherits Tier-1 Category Defaults across stacks unless explicitly overridden", () => {
@@ -320,5 +323,123 @@ describe("3-Tier Defaults Store & Non-Destructive Session Lifecycle", () => {
       actionBindings: BUILTIN_STACKS[0].actionBindings,
     });
     expect(getStackGroupId(created)).toBe("custom");
+  });
+
+  it("resolves declarative soloActionBindings cleanly, clears sticky bindings on sibling tabs, and never dirties Solo defaults", () => {
+    const defaults = createFactoryDefaultsState();
+    const catalog = mergeModelCatalog();
+    const origSkyBindings = JSON.stringify(defaults.stacks[0].actionBindings);
+
+    let session = createInitialLabSession(defaults, catalog, "consumer");
+    session = enterSoloGymSession(session, defaults, "hands");
+    expect(computeSessionDirtyDiff(session, defaults).isDirty).toBe(false);
+
+    // 1. Switch to Pan & Zoom experiment bindings
+    const panZoomBindings = {
+      aim: { enabled: true, primitiveId: "palm-center" },
+      pan: { enabled: true, primitiveId: "pinch-drag" },
+      zoom: { enabled: true, primitiveId: "two-hand-pinch" },
+      close: { enabled: true, primitiveId: "swipe-away" },
+    } as const;
+    const opsPanZoom = resolveSoloScenarioBindingOps(session.actionBindings, panZoomBindings);
+    expect(opsPanZoom.flips.map((f) => `${f.actionId}:${f.primitiveId}`)).toEqual(
+      expect.arrayContaining([
+        "aim:palm-center",
+        "pan:pinch-drag",
+        "zoom:two-hand-pinch",
+        "close:swipe-away",
+      ]),
+    );
+    expect(opsPanZoom.disables).toContain("select");
+
+    for (const f of opsPanZoom.flips) {
+      session = flipSessionGesture(session, defaults, f.actionId, {
+        enabled: true,
+        primitiveId: f.primitiveId,
+      });
+    }
+    for (const id of opsPanZoom.disables) {
+      session = flipSessionGesture(session, defaults, id, { enabled: false });
+    }
+
+    // Idempotent no-op once applied, and NEVER marks Solo dirty or mutates saved defaults!
+    expect(resolveSoloScenarioBindingOps(session.actionBindings, panZoomBindings)).toEqual({
+      flips: [],
+      disables: [],
+    });
+    expect(computeSessionDirtyDiff(session, defaults).isDirty).toBe(false);
+    expect(JSON.stringify(defaults.stacks[0].actionBindings)).toBe(origSkyBindings);
+
+    // 2. Switch to sibling raw-output pill (e.g. Chords & Signs -> soloActionBindings omitted)
+    const opsSibling = resolveSoloScenarioBindingOps(session.actionBindings, undefined);
+    expect(opsSibling.flips).toEqual([]);
+    expect(opsSibling.disables).toEqual(expect.arrayContaining(["aim", "pan", "zoom", "close"]));
+    for (const id of opsSibling.disables) {
+      session = flipSessionGesture(session, defaults, id, { enabled: false });
+    }
+    expect(Object.values(session.actionBindings).some((b) => b.enabled)).toBe(false);
+    expect(computeSessionDirtyDiff(session, defaults).isDirty).toBe(false);
+  });
+
+  it("resolves inheritsSupportFrom inside getModelDimensionSupport with cycle safety for all 8 new Experiment dimensions", () => {
+    const liveBackendEngines: RouterEngineDescriptor[] = MANIFEST_BACKEND_MODELS.map((m) => ({
+      id: m.id,
+      label: m.label,
+      shortLabel: m.shortLabel,
+      modality: m.category,
+      location: "backend",
+      runtime: m.runtime as RouterEngineDescriptor["runtime"],
+      lane: m.lane as RouterEngineDescriptor["lane"],
+      available: true,
+      status: "ready",
+      statusDetail: "Simulated live :8770",
+      notes: "",
+      avgLatencyMs: 12,
+      dimensionSupport: m.dimensionSupport,
+    }));
+    const catalog = mergeModelCatalog(liveBackendEngines).map((e) => ({ ...e, available: true }));
+
+    // Inherited support mirrors canonical parent dimensions without duplicating manifest rows
+    expect(getModelDimensionSupport("browser:mediapipe-hands", "hands:pan-zoom", catalog)).toBe(
+      getModelDimensionSupport("browser:mediapipe-hands", "hands:cursor", catalog),
+    );
+    expect(getModelDimensionSupport("browser:mediapipe-face", "face:head-steer", catalog)).toBe(
+      getModelDimensionSupport("browser:mediapipe-face", "face:head-6dof", catalog),
+    );
+    expect(getModelDimensionSupport("backend:apple-vision-body3d", "pose:steer-reach", catalog)).toBe(
+      getModelDimensionSupport("backend:apple-vision-body3d", "pose:walk-corridor", catalog),
+    );
+    expect(getModelDimensionSupport("backend:yoloe-26", "objects:show-trigger", catalog)).toBe(
+      getModelDimensionSupport("backend:yoloe-26", "objects:detect", catalog),
+    );
+
+    // Cycle-guard safety: pre-seeded visited set terminates cleanly instead of recursing infinitely
+    expect(
+      getModelDimensionSupport(
+        "browser:mediapipe-hands",
+        "hands:pan-zoom",
+        catalog,
+        new Set(["hands:cursor"]),
+      ),
+    ).toBe("derived");
+
+    // findNativeModelsForDimension automatically discovers native live models for all 8 new dimensions
+    const newDimensions = [
+      "hands:pan-zoom",
+      "face:head-steer",
+      "pose:steer-reach",
+      "depth:push-click",
+      "objects:show-trigger",
+      "motion:wave-brake",
+      "pointTrack:object-slider",
+      "affect:yes-no",
+    ] as const;
+    for (const dimId of newDimensions) {
+      const nativeModels = findNativeModelsForDimension(dimId, catalog);
+      expect(
+        nativeModels.length,
+        `Expected >= 1 native model for new Experiment dimension "${dimId}"`,
+      ).toBeGreaterThanOrEqual(1);
+    }
   });
 });

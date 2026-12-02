@@ -378,6 +378,39 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
       hitContext: { hoveringTarget: false, suppressFreeSpaceDwell: true },
     });
     expect(centered.pointer?.x).toBeCloseTo(0.5, 1);
+
+    // Verify leadInMs ignores top-right button glances before sampling the real center gaze
+    const leadEngine = new SpatialGestureEngine();
+    leadEngine.startNeutralCalibration(100, 400, 500);
+    // During lead-in [100..600), user is still looking at top-right Center Eyes button (0.88, 0.08)
+    for (let t = 100; t < 600; t += 50) {
+      leadEngine.update({
+        hands: [],
+        face: {
+          ...bezelOffsetFace,
+          gaze: { yawDeg: 20, pitchDeg: 12, screenNorm: { x: 0.88, y: 0.08 }, confidence: 0.9 },
+        },
+        timestampMs: t,
+        uxProfile: eyeOnlyProfile,
+      });
+    }
+    // During sampling [600..1050], user looks at real center bezel offset (0.54, 0.72)
+    for (let t = 600; t <= 1050; t += 50) {
+      leadEngine.update({
+        hands: [],
+        face: bezelOffsetFace,
+        timestampMs: t,
+        uxProfile: eyeOnlyProfile,
+      });
+    }
+    const leadCentered = leadEngine.update({
+      hands: [],
+      face: bezelOffsetFace,
+      timestampMs: 1100,
+      uxProfile: eyeOnlyProfile,
+    });
+    expect(leadCentered.pointer?.x).toBeCloseTo(0.5, 1);
+    expect(leadCentered.pointer?.y).toBeCloseTo(0.5, 1);
     expect(centered.pointer?.y).toBeCloseTo(0.5, 1);
 
     // Holding in empty space for 800ms must NOT spam a miss click!

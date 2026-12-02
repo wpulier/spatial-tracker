@@ -17,6 +17,9 @@ export const soloPoseScenario: GymScenarioPlugin<MocapFlowState> = {
   defaultBackdrop: "canvas-pip",
   recommendedClip: "full-body-feet-mocap",
   relevantActions: ["walkDepth"],
+  soloActionBindings: {
+    walkDepth: { enabled: true, primitiveId: "body-3d-depth" },
+  },
   stageLayerOverrides: { pose: true, subjects: true },
   createState: () => createMocapFlowState(),
   step: (state, frame, { dtSec }) => {

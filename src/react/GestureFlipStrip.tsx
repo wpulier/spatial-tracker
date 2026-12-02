@@ -20,7 +20,7 @@ export interface GestureFlipStripProps {
    * - `"stack"`: Calm live gesture recipe tags + single `Edit Gestures` button (Stacks own & save gestures).
    */
   mode?: "solo" | "stack";
-  /** Active solo category ID (used in `"solo"` mode for contextual 1-click aim toggles like Eye Gaze <-> Head Tilt) */
+  /** Active solo category ID (optional context metadata for Solo mode) */
   soloCategoryId?: CategoryId;
   /** Which actions to surface cleanly for this scenario (empty = raw live-data view) */
   relevantActions?: readonly ExperienceActionId[];
@@ -49,7 +49,7 @@ export interface GestureFlipStripProps {
  */
 export function GestureFlipStrip({
   mode = "stack",
-  soloCategoryId,
+  soloCategoryId: _soloCategoryId,
   relevantActions,
   statusLine,
   activeSourceLabel,
@@ -98,10 +98,6 @@ export function GestureFlipStrip({
 
   // --- SOLO MODE: Ultra-calm read-only test note (Solo tests 1 AI model; gestures live on Stacks) ---
   if (mode === "solo") {
-    const faceAimPrim = tracker.session.actionBindings.aim?.primitiveId;
-    const showFaceAimSwitch =
-      soloCategoryId === "face" && visibleRows.some((r) => r.action.id === "aim");
-
     return (
       <div
         ref={stripRef}
@@ -141,20 +137,6 @@ export function GestureFlipStrip({
                   );
                 })}
               </div>
-              {showFaceAimSwitch && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    tracker.flipSessionGesture(
-                      "aim",
-                      faceAimPrim === "eye-gaze" ? "head-steer" : "eye-gaze",
-                    )
-                  }
-                  className="rounded-lg border border-white/[0.09] bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-sky-200/90 transition hover:border-sky-400/40 hover:bg-sky-500/15 hover:text-white"
-                >
-                  {faceAimPrim === "eye-gaze" ? "Try Head Tilt" : "Try Eye Gaze"}
-                </button>
-              )}
             </>
           ) : (
             <div className="flex min-w-0 items-center gap-2">

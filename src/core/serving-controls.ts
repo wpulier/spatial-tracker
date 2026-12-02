@@ -152,7 +152,7 @@ export const PAN_CURVE_PRESETS: Record<PanCurvePresetId, PanCurveConfig> = {
 
 export const DEFAULT_GAZE_SHAPER: GazeShaperConfig = {
   fixationLockEnabled: true,
-  saccadeJumpThreshold: 0.065,
+  saccadeJumpThreshold: 0.11,
   gainX: 1.0,
   gainY: 1.0,
   headSteerDeadzoneDeg: 3.5,

@@ -140,21 +140,29 @@ describe("Response Curves & Anthropometric Body-Scale Resolver", () => {
     expect(lFast.x / lSlow.x).toBeCloseTo(4.75, 2);
   });
 
-  it("dampens eye micro-saccade jitter during fixation while snapping instantly on real saccade jumps", () => {
+  it("rejects 1-frame iris noise spikes while smoothly locking onto sustained real saccades", () => {
     const filter = new FixationSaccadeFilter2D();
-    const p0 = filter.filter(0.5, 0.5, 0, { enabled: true, saccadeJumpThreshold: 0.065 });
+    const p0 = filter.filter(0.5, 0.5, 0, { enabled: true, saccadeJumpThreshold: 0.09 });
     expect(p0.x).toBeCloseTo(0.5, 4);
 
     // Micro-jitter of 0.015 around (0.5, 0.5) stays tightly locked (fixating)
-    const p1 = filter.filter(0.515, 0.492, 16, { enabled: true, saccadeJumpThreshold: 0.065 });
+    const p1 = filter.filter(0.515, 0.492, 16, { enabled: true, saccadeJumpThreshold: 0.09 });
     expect(filter.fixating).toBe(true);
-    expect(Math.abs(p1.x - 0.5)).toBeLessThan(0.005);
+    expect(Math.abs(p1.x - 0.5)).toBeLessThan(0.008);
 
-    // Real saccade jump to (0.82, 0.28) snaps immediately with zero lag!
-    const p2 = filter.filter(0.82, 0.28, 32, { enabled: true, saccadeJumpThreshold: 0.065 });
+    // Single-frame landmark glitch spike to (0.78, 0.25) MUST NOT teleport cursor!
+    const pSpike = filter.filter(0.78, 0.25, 32, { enabled: true, saccadeJumpThreshold: 0.09 });
+    expect(filter.fixating).toBe(true);
+    expect(Math.abs(pSpike.x - 0.5)).toBeLessThan(0.01);
+    const pRecover = filter.filter(0.504, 0.498, 48, { enabled: true, saccadeJumpThreshold: 0.09 });
+    expect(Math.abs(pRecover.x - 0.5)).toBeLessThan(0.01);
+
+    // Real sustained saccade (2+ consecutive frames at 0.82, 0.28) breaks fixation cleanly!
+    filter.filter(0.82, 0.28, 64, { enabled: true, saccadeJumpThreshold: 0.09 });
+    const pSaccade = filter.filter(0.82, 0.28, 80, { enabled: true, saccadeJumpThreshold: 0.09 });
     expect(filter.fixating).toBe(false);
-    expect(p2.x).toBeCloseTo(0.82, 2);
-    expect(p2.y).toBeCloseTo(0.28, 2);
+    expect(pSaccade.x).toBeCloseTo(0.82, 1);
+    expect(pSaccade.y).toBeCloseTo(0.28, 1);
   });
 
   it("shapes non-linear head-steer / walk axes and resolves declarative serving presets per model", () => {
