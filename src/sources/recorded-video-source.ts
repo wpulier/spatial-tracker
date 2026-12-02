@@ -969,8 +969,13 @@ export function renderProceduralScenarioFrame(params: {
 export function recordWebcamVideoClip(
   stream: MediaStream,
   durationMs = 6000,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; url: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Video clip recording cancelled."));
+      return;
+    }
     if (typeof MediaRecorder === "undefined") {
       reject(new Error("MediaRecorder is unavailable in this browser."));
       return;
@@ -990,21 +995,56 @@ export function recordWebcamVideoClip(
       reject(err instanceof Error ? err : new Error("Could not initialize video recorder."));
       return;
     }
+
+    let settled = false;
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (stopTimer !== null) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+      try {
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      } catch {
+        // ignore recorder stop errors during cancellation
+      }
+      reject(new Error("Video clip recording cancelled."));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(new Error("Video clip recording failed."));
     };
     recorder.onstop = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       const finalType = mimeType || "video/webm";
       const blob = new Blob(chunks, { type: finalType });
       const url = URL.createObjectURL(blob);
       resolve({ blob, url, mimeType: finalType });
     };
     recorder.start(200);
-    setTimeout(() => {
-      if (recorder.state !== "inactive") {
+    stopTimer = setTimeout(() => {
+      stopTimer = null;
+      if (!settled && recorder.state !== "inactive") {
         recorder.stop();
       }
     }, durationMs);

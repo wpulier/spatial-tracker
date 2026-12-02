@@ -40,6 +40,8 @@ export class TrackerPhoneQrReceiver {
   private handledOfferKey: string | null = null;
   private appliedSenderCands = 0;
   private disposed = false;
+  private startSeq = 0;
+  private startAbort: AbortController | null = null;
 
   constructor(
     private readonly signalingUrl: string,
@@ -61,9 +63,11 @@ export class TrackerPhoneQrReceiver {
   }
 
   async start(forceNew = false): Promise<string | null> {
-    if (typeof window === "undefined") return null;
+    if (typeof window === "undefined" || this.disposed) return null;
     this.stop(forceNew);
-    this.disposed = false;
+    const mySeq = ++this.startSeq;
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this.startAbort = ac;
 
     let savedCode: string | undefined;
     if (!forceNew) {
@@ -81,8 +85,11 @@ export class TrackerPhoneQrReceiver {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "create", roomCode: savedCode }),
+        signal: ac?.signal,
       });
+      if (this.disposed || mySeq !== this.startSeq) return null;
       const body = (await res.json()) as { ok?: boolean; room?: { roomCode: string } };
+      if (this.disposed || mySeq !== this.startSeq) return null;
       const code = body.room?.roomCode;
       if (!res.ok || !code) {
         throw new Error("Could not create tracker phone room.");
@@ -102,16 +109,18 @@ export class TrackerPhoneQrReceiver {
         qrSvgUri = null;
       }
 
+      if (this.disposed || mySeq !== this.startSeq) return null;
       this.roomCode = code;
       this.emit({ state: "waiting", joinUrl, qrSvgUri, error: null });
 
       const pollRoom = async () => {
-        if (this.disposed || this.roomCode !== code) return;
+        if (this.disposed || mySeq !== this.startSeq || this.roomCode !== code) return;
         try {
           const r = await fetch(`${this.signalingUrl}?room=${encodeURIComponent(code)}`, {
             cache: "no-store",
+            signal: ac?.signal,
           });
-          if (!r.ok) return;
+          if (!r.ok || this.disposed || mySeq !== this.startSeq || this.roomCode !== code) return;
           const data = (await r.json()) as {
             room?: {
               senderId: string | null;
@@ -120,6 +129,7 @@ export class TrackerPhoneQrReceiver {
               senderCandidates: SignalCandidate[];
             };
           };
+          if (this.disposed || mySeq !== this.startSeq || this.roomCode !== code) return;
           const room = data.room;
           if (!room || !room.offerSdp || !room.senderId) return;
 
@@ -143,6 +153,7 @@ export class TrackerPhoneQrReceiver {
             let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
             const flushViewerCands = () => {
+              if (this.disposed || mySeq !== this.startSeq) return;
               if (!answerPosted || pendingViewerCands.length === 0) return;
               const batch = pendingViewerCands.splice(0, 24);
               void fetch(this.signalingUrl, {
@@ -158,7 +169,7 @@ export class TrackerPhoneQrReceiver {
             };
 
             pc.onicecandidate = (ev) => {
-              if (!ev.candidate?.candidate) return;
+              if (this.disposed || mySeq !== this.startSeq || !ev.candidate?.candidate) return;
               pendingViewerCands.push({
                 candidate: ev.candidate.candidate,
                 sdpMid: ev.candidate.sdpMid,
@@ -174,13 +185,16 @@ export class TrackerPhoneQrReceiver {
 
             pc.ontrack = (ev) => {
               const nextStream = ev.streams[0] ?? new MediaStream([ev.track]);
-              if (this.disposed) return;
+              if (this.disposed || mySeq !== this.startSeq) {
+                for (const track of nextStream.getTracks()) track.stop();
+                return;
+              }
               this.stream = nextStream;
               this.emit({ state: "live", joinUrl, qrSvgUri, label: senderLabel, error: null });
             };
 
             pc.onconnectionstatechange = () => {
-              if (this.disposed || this.pc !== pc) return;
+              if (this.disposed || mySeq !== this.startSeq || this.pc !== pc) return;
               if (pc.connectionState === "connected") {
                 if (this.pollTimer) {
                   clearInterval(this.pollTimer);
@@ -195,15 +209,27 @@ export class TrackerPhoneQrReceiver {
                 this.stream = null;
                 this.handledOfferKey = null;
                 this.emit({ state: "waiting", joinUrl, qrSvgUri, label: null });
-                if (!this.pollTimer && this.roomCode === code) {
+                if (!this.pollTimer && !this.disposed && mySeq === this.startSeq && this.roomCode === code) {
                   this.pollTimer = setInterval(() => void pollRoom(), 750);
                 }
               }
             };
 
             await pc.setRemoteDescription({ type: "offer", sdp: room.offerSdp });
+            if (this.disposed || mySeq !== this.startSeq || this.pc !== pc) {
+              pc.close();
+              return;
+            }
             const answer = await pc.createAnswer();
+            if (this.disposed || mySeq !== this.startSeq || this.pc !== pc) {
+              pc.close();
+              return;
+            }
             await pc.setLocalDescription(answer);
+            if (this.disposed || mySeq !== this.startSeq || this.pc !== pc) {
+              pc.close();
+              return;
+            }
 
             await fetch(this.signalingUrl, {
               method: "POST",
@@ -214,7 +240,9 @@ export class TrackerPhoneQrReceiver {
                 senderId: room.senderId,
                 answerSdp: answer.sdp,
               }),
+              signal: ac?.signal,
             });
+            if (this.disposed || mySeq !== this.startSeq) return;
             answerPosted = true;
             flushViewerCands();
           }
@@ -223,6 +251,7 @@ export class TrackerPhoneQrReceiver {
             const fresh = room.senderCandidates.slice(this.appliedSenderCands);
             this.appliedSenderCands = room.senderCandidates.length;
             for (const cand of fresh) {
+              if (this.disposed || mySeq !== this.startSeq) return;
               await this.pc.addIceCandidate(cand).catch(() => {});
             }
           }
@@ -231,10 +260,12 @@ export class TrackerPhoneQrReceiver {
         }
       };
 
+      if (this.disposed || mySeq !== this.startSeq) return null;
       this.pollTimer = setInterval(() => void pollRoom(), 750);
       void pollRoom();
       return code;
     } catch (err) {
+      if (this.disposed || mySeq !== this.startSeq) return null;
       this.emit({
         state: "error",
         error: err instanceof Error ? err.message : "Could not initialize Tracker QR room.",
@@ -244,6 +275,9 @@ export class TrackerPhoneQrReceiver {
   }
 
   stop(clearRoom = false): void {
+    this.startSeq += 1;
+    this.startAbort?.abort();
+    this.startAbort = null;
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
