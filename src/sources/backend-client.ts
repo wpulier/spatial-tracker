@@ -120,10 +120,12 @@ export interface TrackerServiceHealth {
   ok: boolean;
   owner: "tracker" | string;
   version: number;
+  pid?: number;
   bootId?: string;
   port: number;
-  wsPort?: number;
-  vmcPort?: number;
+  wsPort?: number | null;
+  controlWsChannel?: string | null;
+  vmcPort?: number | null;
   srtPort: number;
   settingsPort: number;
   settingsServerReady?: boolean;
@@ -144,6 +146,8 @@ export interface TrackerServiceHealth {
     active?: boolean;
     port?: number;
     clients?: number;
+    controlClients?: number;
+    controlChannel?: string;
     framesSent?: number;
   };
   vmc?: VmcBridgeStatus;
@@ -1024,6 +1028,13 @@ export class SpatialTrackerServiceClient {
     } catch {
       return null;
     }
+  }
+
+  controlWsUrl(explicitWsPort?: number | null): string | null {
+    if (explicitWsPort === null) return null;
+    const base = this.deriveWsUrl(explicitWsPort ?? undefined);
+    if (!base) return null;
+    return `${base}?channel=control`;
   }
 
   /**

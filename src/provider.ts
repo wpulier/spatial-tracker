@@ -10,6 +10,8 @@ export {
   SpatialTrackerProvider,
   useSpatialTracker,
   useOptionalSpatialTracker,
+  type HubControlEvent,
+  type HubControlTransportKind,
   type ServiceConnectionState,
   type SpatialTrackerContextValue,
   type SpatialTrackerProviderProps,

@@ -23,6 +23,7 @@ from pathlib import Path
 import queue
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -118,25 +119,147 @@ def _probe_local_http(host: str, port: int, path: str = "/api/health", timeout: 
         return None
 
 
-def _request_tracker_shutdown(host: str, port: int, pid_file: Path) -> None:
+def _pid_alive(pid: int) -> bool:
+    if pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    # On POSIX/macOS, an already-exited unreaped child (zombie 'Z') still answers kill(pid, 0).
+    try:
+        res = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=0.4,
+            check=False,
+        )
+        stat = (res.stdout or "").strip()
+        if not stat or stat.startswith("Z"):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _can_bind_tcp(host: str, port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+            return True
+    except OSError:
+        return False
+
+
+def _resolve_existing_pid(pid_file: Path, existing_health: dict | None = None) -> int | None:
+    if isinstance(existing_health, dict):
+        raw_pid = existing_health.get("pid")
+        if isinstance(raw_pid, int) and raw_pid > 1 and raw_pid != os.getpid():
+            return raw_pid
+    try:
+        if pid_file.is_file():
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            if pid > 1 and pid != os.getpid():
+                return pid
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _request_tracker_shutdown(
+    host: str,
+    port: int,
+    pid_file: Path,
+    *,
+    existing_health: dict | None = None,
+    timeout_s: float = 4.0,
+) -> None:
+    old_pid = _resolve_existing_pid(pid_file, existing_health)
     try:
         conn = http.client.HTTPConnection(host, port, timeout=1.0)
         conn.request("POST", "/api/shutdown", body=b"{}", headers={"Content-Type": "application/json"})
         resp = conn.getresponse()
         resp.read()
         conn.close()
-        time.sleep(0.25)
-        if _probe_local_http(host, port, timeout=0.3) is None:
-            return
     except (OSError, http.client.HTTPException):
         pass
-    try:
-        if pid_file.is_file():
-            pid = int(pid_file.read_text(encoding="utf-8").strip())
-            if pid > 1 and pid != os.getpid():
-                os.kill(pid, signal.SIGTERM)
-    except (OSError, ValueError):
-        pass
+
+    start_mono = time.monotonic()
+    deadline = start_mono + max(1.0, timeout_s)
+    sent_term = False
+    sent_kill = False
+    while time.monotonic() < deadline:
+        port_free = _can_bind_tcp(host, port)
+        pid_gone = old_pid is None or not _pid_alive(old_pid)
+        if port_free and pid_gone:
+            return
+        elapsed = time.monotonic() - start_mono
+        if old_pid is not None and not pid_gone:
+            if not sent_term and elapsed >= 1.2:
+                sent_term = True
+                try:
+                    os.kill(old_pid, signal.SIGTERM)
+                except OSError:
+                    pass
+            elif not sent_kill and elapsed >= 2.8:
+                sent_kill = True
+                try:
+                    os.kill(old_pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        time.sleep(0.08)
+
+
+def build_health_payload(
+    ingest: TrackerBlackmagicIngest,
+    router: PerceptionRouter,
+    port: int,
+    vmc: VmcOscBridge | None,
+    ws: WsTransport | None,
+    resolved_studio_dir: Path,
+) -> dict:
+    cad = ingest.cadence()
+    return {
+        "ok": True,
+        "owner": "tracker",
+        "version": SERVICE_VERSION,
+        "pid": os.getpid(),
+        "bootId": ingest.boot_id,
+        "port": port,
+        "wsPort": ws.bound_port if (ws and ws.active) else None,
+        "controlWsChannel": "control" if (ws and ws.active) else None,
+        "vmcPort": vmc.bound_port if (vmc and vmc.active) else None,
+        "srtPort": ingest.srt_port,
+        "settingsPort": ingest.active_settings_port or ingest.settings_port,
+        "settingsServerReady": ingest.settings_server_ok,
+        "capabilities": router.capabilities(),
+        "cameraState": "live" if ingest.is_live() else ingest.state,
+        "cameraLive": ingest.is_live(),
+        "blackmagicActive": ingest.is_control_active(),
+        "ffmpegAvailable": ingest._ffmpeg_bin is not None or ingest.ffmpeg_running(),
+        "ffmpegRunning": ingest.ffmpeg_running(),
+        "frameCount": ingest.latest_seq,
+        "captureFrames": ingest.capture_frames,
+        "lastFrameAgeSeconds": ingest.last_frame_age_seconds(),
+        "fps": cad.get("fps") or ingest.fps,
+        "cadence": cad,
+        "lastError": ingest.last_error or None,
+        "phone": ingest.phone_snapshot(),
+        "nativeCamera": router.native_camera_status(),
+        "vmc": vmc.status() if vmc else {"listening": False},
+        "ws": ws.status() if ws else {"active": False},
+        "settingsUrl": ingest.settings_url(),
+        "settingsFilename": ingest.settings_filename(),
+        "studioUrl": f"http://127.0.0.1:{port}/studio",
+        "studioReady": (resolved_studio_dir / "index.html").is_file(),
+        "projectCount": router.project_count(),
+    }
 
 
 def make_handler(
@@ -248,42 +371,7 @@ def make_handler(
             query = urllib.parse.parse_qs(parsed.query)
 
             if path == "/api/health":
-                cad = ingest.cadence()
-                self._send_json(
-                    {
-                        "ok": True,
-                        "owner": "tracker",
-                        "version": SERVICE_VERSION,
-                        "bootId": ingest.boot_id,
-                        "port": port,
-                        "wsPort": ws.bound_port if (ws and ws.active) else None,
-                        "vmcPort": vmc.bound_port if (vmc and vmc.active) else None,
-                        "srtPort": ingest.srt_port,
-                        "settingsPort": ingest.active_settings_port or ingest.settings_port,
-                        "settingsServerReady": ingest.settings_server_ok,
-                        "capabilities": router.capabilities(),
-                        "cameraState": "live" if ingest.is_live() else ingest.state,
-                        "cameraLive": ingest.is_live(),
-                        "blackmagicActive": ingest.is_control_active(),
-                        "ffmpegAvailable": ingest._ffmpeg_bin is not None or ingest.ffmpeg_running(),
-                        "ffmpegRunning": ingest.ffmpeg_running(),
-                        "frameCount": ingest.latest_seq,
-                        "captureFrames": ingest.capture_frames,
-                        "lastFrameAgeSeconds": ingest.last_frame_age_seconds(),
-                        "fps": cad.get("fps") or ingest.fps,
-                        "cadence": cad,
-                        "lastError": ingest.last_error or None,
-                        "phone": ingest.phone_snapshot(),
-                        "nativeCamera": router.native_camera_status(),
-                        "vmc": vmc.status() if vmc else {"listening": False},
-                        "ws": ws.status() if ws else {"active": False},
-                        "settingsUrl": ingest.settings_url(),
-                        "settingsFilename": ingest.settings_filename(),
-                        "studioUrl": f"http://127.0.0.1:{port}/studio",
-                        "studioReady": (resolved_studio_dir / "index.html").is_file(),
-                        "projectCount": router.project_count(),
-                    }
-                )
+                self._send_json(build_health_payload(ingest, router, port, vmc, ws, resolved_studio_dir))
                 return
 
             if path in ("/api/router", "/api/config"):
@@ -703,6 +791,10 @@ def make_handler(
 
             if path == "/api/registry/register":
                 res = router.register_external(body)
+                if res.get("ok"):
+                    router.broadcast_control_event(
+                        {"type": "router_updated", "updatedAtMs": int(time.time() * 1000)}
+                    )
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
@@ -720,6 +812,10 @@ def make_handler(
                 res = download_model(key)
                 res["models"] = list_models()
                 res["engines"] = router.engine_catalog()
+                if res.get("ok"):
+                    router.broadcast_control_event(
+                        {"type": "models_updated", "key": key, "updatedAtMs": int(time.time() * 1000)}
+                    )
                 self._send_json(res, HTTPStatus.OK if res.get("ok") or res.get("manualExportRequired") else HTTPStatus.BAD_GATEWAY)
                 return
 
@@ -1066,35 +1162,101 @@ def create_server(
         vmc.start()
         router.attach_vmc_bridge(vmc)
 
+    resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
+    ws_ref: list[WsTransport | None] = [None]
+
+    def _build_control_snapshot() -> dict:
+        router_state = router.get_router_state()
+        defaults_res = router.get_defaults()
+        projects_res = router.list_projects()
+        return {
+            "type": "hub.snapshot",
+            "bootId": ingest.boot_id,
+            "updatedAtMs": int(time.time() * 1000),
+            "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir),
+            "doctor": ingest.doctor(),
+            "engines": router_state.get("engines") or [],
+            "models": list_models(),
+            "defaults": defaults_res.get("defaults"),
+            "projects": projects_res.get("projects") or [],
+        }
+
+    def _emit_blackmagic_update() -> None:
+        router.broadcast_control_event(
+            {
+                "type": "hub.blackmagic",
+                "bootId": ingest.boot_id,
+                "updatedAtMs": int(time.time() * 1000),
+                "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir),
+                "doctor": ingest.doctor(),
+            }
+        )
+
     ws: WsTransport | None = None
     if enable_ws:
         ws = WsTransport(
             host=host,
             port=ws_port,
             on_ingest_cb=router.ingest_external_frame,
+            origin_checker=origin_allowed,
+            on_control_connect_cb=_build_control_snapshot,
         )
+        ws_ref[0] = ws
         if ws.start():
             router.add_broadcast_listener(ws.broadcast_serialized)
+            router.add_control_listener(ws.broadcast_control_serialized)
 
+    ingest.add_state_listener(_emit_blackmagic_update)
     ingest.start(enable_srt=enable_srt)
     router.start()
 
     server_ref: list[TrackerThreadingServer] = []
     shutdown_started = threading.Event()
+    shutdown_done = threading.Event()
+    cleanup_lock = threading.Lock()
+    cleanup_done = False
+
+    def _run_shutdown_sequence() -> None:
+        nonlocal cleanup_done
+        try:
+            # Release listening sockets FIRST so `--replace` can rebind :8770/:8771/:8772
+            # immediately without waiting for heavy MLX/PyTorch/ONNX weight teardowns.
+            if server_ref:
+                srv = server_ref[0]
+                try:
+                    srv.shutdown()
+                except Exception:
+                    pass
+                try:
+                    srv.server_close()
+                except Exception:
+                    pass
+            with cleanup_lock:
+                if cleanup_done:
+                    return
+                cleanup_done = True
+                ingest.remove_state_listener(_emit_blackmagic_update)
+                if ws is not None:
+                    router.remove_broadcast_listener(ws.broadcast_serialized)
+                    router.remove_control_listener(ws.broadcast_control_serialized)
+                    ws.stop()
+                if vmc is not None:
+                    vmc.stop()
+                ingest.stop()
+                router.stop()
+        finally:
+            shutdown_done.set()
 
     def shutdown(_signum=None, _frame=None) -> None:
         if shutdown_started.is_set():
             return
         shutdown_started.set()
-        if ws is not None:
-            router.remove_broadcast_listener(ws.broadcast_serialized)
-            ws.stop()
-        if vmc is not None:
-            vmc.stop()
-        router.stop()
-        ingest.stop()
-        if server_ref:
-            threading.Thread(target=server_ref[0].shutdown, daemon=True).start()
+        if threading.current_thread() is threading.main_thread():
+            threading.Thread(target=_run_shutdown_sequence, daemon=True, name="tracker-shutdown").start()
+        else:
+            _run_shutdown_sequence()
+
+    shutdown.wait = shutdown_done.wait  # type: ignore[attr-defined]
 
     server = TrackerThreadingServer(
         (host, port),
@@ -1130,12 +1292,7 @@ def main() -> None:
             if not args.replace:
                 print(f"Spatial Perception Router already running on http://{args.host}:{args.port}", flush=True)
                 return
-            _request_tracker_shutdown(args.host, args.port, pid_file)
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                if _probe_local_http(args.host, args.port, timeout=0.25) is None:
-                    break
-                time.sleep(0.12)
+            _request_tracker_shutdown(args.host, args.port, pid_file, existing_health=existing)
         else:
             print(f"Port {args.port} is owned by another service ({existing.get('owner')}).", file=sys.stderr)
             sys.exit(1)
@@ -1175,10 +1332,19 @@ def main() -> None:
         flush=True,
     )
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.1)
     finally:
-        router.stop()
-        ingest.stop()
+        if shutdown_started.is_set():
+            wait_fn = getattr(shutdown, "wait", None)
+            if callable(wait_fn):
+                wait_fn(timeout=3.0)
+        else:
+            try:
+                server.server_close()
+            except Exception:
+                pass
+            ingest.stop()
+            router.stop()
 
 
 if __name__ == "__main__":

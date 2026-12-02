@@ -32,6 +32,7 @@ import ssl
 import subprocess
 import threading
 import time
+from typing import Callable
 import urllib.parse
 import uuid
 from xml.sax.saxutils import escape
@@ -1179,9 +1180,38 @@ class TrackerBlackmagicIngest:
         self.last_poll = 0.0
         self.last_stream_try = 0.0
         self.wake_phone = threading.Event()
+        self._state_listeners: list[Callable[[], None]] = []
+        self._state_listeners_lock = threading.Lock()
+        self._last_state_notify_at = 0.0
+        self._was_live_notified = False
 
         # Backward-compatible live phone snapshot dict
         self.phone_info: dict[str, object] = self.phone_snapshot()
+
+    def add_state_listener(self, cb: Callable[[], None]) -> None:
+        with self._state_listeners_lock:
+            if cb not in self._state_listeners:
+                self._state_listeners.append(cb)
+
+    def remove_state_listener(self, cb: Callable[[], None]) -> None:
+        with self._state_listeners_lock:
+            if cb in self._state_listeners:
+                self._state_listeners.remove(cb)
+
+    def _notify_state_change(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        with self._state_listeners_lock:
+            if not self._state_listeners:
+                return
+            if not force and (now - self._last_state_notify_at) < 1.5:
+                return
+            self._last_state_notify_at = now
+            listeners = list(self._state_listeners)
+        for cb in listeners:
+            try:
+                cb()
+            except Exception:
+                pass
 
     def _load_persisted_state(self) -> dict[str, object]:
         if not self.phone_state_path or not self.phone_state_path.is_file():
@@ -1287,10 +1317,14 @@ class TrackerBlackmagicIngest:
                 self.discovery_stage = "idle"
                 self.streaming_since = None
                 self.phone_info = self.phone_snapshot()
+        self._notify_state_change(force=True)
         return {"ok": True, "active": self.is_control_active(), "doctor": self.doctor()}
 
     def _set_discovery_stage(self, stage: str) -> None:
+        prev = self.discovery_stage
         self.discovery_stage = stage
+        if stage != prev:
+            self._notify_state_change(force=True)
 
     def _choose_link(self, addrs: dict[str, str | None], now: float) -> str:
         preferred = "usb" if (self.allow_usb and addrs.get("usb")) else "wifi"
@@ -1323,7 +1357,11 @@ class TrackerBlackmagicIngest:
                 self.fps = round(self._fps_count / elapsed, 1)
                 self._fps_count = 0
                 self._fps_since = now
+            became_live = not self._was_live_notified
+            self._was_live_notified = True
             self.condition.notify_all()
+        if became_live or self.is_control_active():
+            self._notify_state_change(force=became_live)
 
     def wait_for_frame(self, last_seen: int, timeout: float = 1.5) -> tuple[int, bytes | None, float]:
         deadline = time.monotonic() + timeout
@@ -1382,16 +1420,23 @@ class TrackerBlackmagicIngest:
                 self.send_response(HTTPStatus.NOT_FOUND)
                 self.end_headers()
 
+        class _ReusableXmlServer(ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
         for offset in range(4):
             port = self.settings_port + offset
             try:
-                srv = ThreadingHTTPServer(("0.0.0.0", port), XmlHandler)
-                srv.daemon_threads = True
-                srv.allow_reuse_address = True
+                srv = _ReusableXmlServer(("0.0.0.0", port), XmlHandler)
                 self._settings_server = srv
                 self.active_settings_port = port
                 self.settings_server_ok = True
-                threading.Thread(target=srv.serve_forever, daemon=True, name="tracker-xml-http").start()
+                threading.Thread(
+                    target=srv.serve_forever,
+                    kwargs={"poll_interval": 0.1},
+                    daemon=True,
+                    name="tracker-xml-http",
+                ).start()
                 return
             except OSError:
                 continue
@@ -1449,9 +1494,13 @@ class TrackerBlackmagicIngest:
         if proc and proc.poll() is None:
             proc.terminate()
             try:
-                proc.wait(timeout=2.0)
+                proc.wait(timeout=0.35)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def launch_ffmpeg(self) -> bool:
         with self.lifecycle:
@@ -1554,6 +1603,13 @@ class TrackerBlackmagicIngest:
                 started_age = now - self._ffmpeg_started_at if self._ffmpeg_started_at > 0 else 999.0
                 active_capture_frames = self.capture_frames
                 frame_gap = (now - self.latest_at) if self.latest_at > 0 else 0.0
+                dropped_live = self._was_live_notified and (
+                    self.latest_frame is None or (now - self.latest_at) >= 4.5
+                )
+                if dropped_live:
+                    self._was_live_notified = False
+            if dropped_live:
+                self._notify_state_change(force=True)
             if dead:
                 if self._ffmpeg_bin is None and started_age < 10.0:
                     continue
@@ -2337,10 +2393,15 @@ class TrackerBlackmagicIngest:
                 self.phone.close()
                 self.phone = None
         if self._settings_server is not None:
+            srv = self._settings_server
+            self._settings_server = None
             try:
-                threading.Thread(target=self._settings_server.shutdown, daemon=True).start()
+                srv.shutdown()
             except Exception:
                 pass
-            self._settings_server = None
+            try:
+                srv.server_close()
+            except Exception:
+                pass
         with self.condition:
             self.condition.notify_all()
