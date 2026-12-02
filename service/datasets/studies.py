@@ -148,6 +148,12 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
             }
         )
     labels = spec.get("labels") if isinstance(spec.get("labels"), dict) else {}
+    label_mode = str(labels.get("mode") or "event_windows")
+    if label_mode not in ("event_windows", "frame_exact"):
+        raise ValueError("labels.mode must be 'event_windows' or 'frame_exact'")
+    scorer = str(spec.get("scorer") or "gesture-events")
+    if not SLUG_RE.match(scorer):
+        raise ValueError(f"scorer must be a scorer id like 'gesture-events' (got {scorer!r})")
     doc = {
         "schemaVersion": 1,
         "projectId": project,
@@ -157,8 +163,10 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
         "question": question,
         "success": str(spec.get("success") or "").strip() or None,
         "approaches": approaches,
+        "scorer": scorer,
+        "replay": spec.get("replay") if isinstance(spec.get("replay"), dict) else None,
         "labels": {
-            "mode": "event_windows",
+            "mode": label_mode,
             "kinds": [str(k).strip().lower() for k in (labels.get("kinds") or ["select", "dismiss"]) if str(k).strip()],
             "howTo": str(labels.get("howTo") or "").strip() or None,
         },
@@ -289,6 +297,8 @@ def log_insight(d: Path, text: str, *, by: str = "", evidence: list[str] | None 
 
 
 def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
+    from .runs import list_runs
+
     stage = stage or clip_stage(clip_dir)
     status = clip_status(clip_dir, stage)
     manifest = read_json(clip_dir / "manifest.json") or {}
@@ -341,6 +351,62 @@ def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
         else None,
         "goldLog": gold_log,
         "evals": evals,
+        "runs": list_runs(clip_dir, stage),
+    }
+
+
+def leaderboard(clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each run id (a config) across the study's gold clips: mean and floor composite, grade.
+
+    Only scores against the clip's current, locked labels count; superseded or unscored runs don't.
+    """
+    by_run: dict[str, dict[str, Any]] = {}
+    for c in clips:
+        if c["status"]["status"] != "VALID":
+            continue
+        for r in c.get("runs") or []:
+            sc = r.get("score")
+            if not sc or sc.get("superseded") or sc.get("composite") is None:
+                continue
+            row = by_run.setdefault(r["id"], {"runId": r["id"], "label": r.get("label"), "kind": r.get("kind"), "clips": []})
+            row["clips"].append({"id": c["id"], "composite": sc["composite"], "grade": sc.get("grade")})
+    out = []
+    for row in by_run.values():
+        vals = [float(x["composite"]) for x in row["clips"]]
+        mean = round(sum(vals) / len(vals), 2)
+        row.update({"mean": mean, "floor": round(min(vals), 2), "grade": _grade(mean), "clipCount": len(vals)})
+        out.append(row)
+    out.sort(key=lambda r: (-r["mean"], -r["floor"]))
+    return out
+
+
+def _grade(composite: float | None) -> str | None:
+    """Same bands as gradeOf in scripts/lib/in-out-matcher.mjs (display only)."""
+    if composite is None:
+        return None
+    return "A" if composite >= 90 else "B" if composite >= 80 else "C" if composite >= 70 else "D" if composite >= 60 else "F"
+
+
+def readiness(clips: list[dict[str, Any]], board: list[dict[str, Any]]) -> dict[str, Any]:
+    """Is the study ready for QA, or still just raw footage? Plus the headline grades."""
+    valid = [c for c in clips if c["status"]["status"] == "VALID"]
+    if not clips:
+        state, label, nxt = "empty", "Empty", "Record footage into it, or add footage recorded outside the app."
+    elif not valid:
+        state, label, nxt = "needs-gold", "Needs gold", "Mark and confirm IN/OUT on each recording's labelling page."
+    elif not board:
+        state, label, nxt = "needs-baseline", "Needs a baseline", "Run a baseline: eval-footage --study <ref> --baseline (or a sim-live run)."
+    else:
+        state, label, nxt = "ready", "Ready for QA", "Run experiments against the gold footage."
+    as_rec = next((r for r in board if r["runId"] == "as-recorded"), None)
+    best = next((r for r in board if r["runId"] != "as-recorded"), None)
+    return {
+        "state": state,
+        "label": label,
+        "next": nxt,
+        "goldClips": len(valid),
+        "best": {"runId": best["runId"], "label": best["label"], "mean": best["mean"], "grade": best["grade"]} if best else None,
+        "asRecorded": {"mean": as_rec["mean"], "grade": as_rec["grade"]} if as_rec else None,
     }
 
 
@@ -378,7 +444,10 @@ def study_record(d: Path) -> dict[str, Any]:
         requests.append({**r, "state": state})
     experiments = [e for e in log if e.get("event") == "experiment"]
     insights = [e for e in log if e.get("event") == "insight"]
+    board = leaderboard(clips)
     return {
+        "readiness": readiness(clips, board),
+        "leaderboard": board,
         "study": doc,
         "dir": str(d),
         "clips": clips,
@@ -390,6 +459,26 @@ def study_record(d: Path) -> dict[str, Any]:
         "log": log,
         "generatedAt": utc_now(),
     }
+
+
+def _chip(c: dict[str, Any]) -> str:
+    st = c["status"]
+    if st["status"] == "VALID":
+        return "GOLD"
+    if st["status"] == "INVALID":
+        return "INVALID"
+    if st["labelMode"] == "unlabeled":
+        return "RAW"
+    return "LABELLING"
+
+
+def _as_recorded_grade(c: dict[str, Any]) -> str | None:
+    """Only shown once the clip's labels are locked (blind rule)."""
+    if not c["status"].get("labelsLocked"):
+        return None
+    r = next((r for r in c.get("runs") or [] if r["id"] == "as-recorded"), None)
+    sc = (r or {}).get("score") or {}
+    return None if sc.get("superseded") else sc.get("grade")
 
 
 def list_studies(vault_root: Path) -> list[dict[str, Any]]:
@@ -417,6 +506,19 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "experimentCount": len(rec["experiments"]),
                 "latestInsight": latest,
                 "labelKinds": (doc.get("labels") or {}).get("kinds") or [],
+                "labelMode": (doc.get("labels") or {}).get("mode") or "event_windows",
+                "scorer": doc.get("scorer") or "gesture-events",
+                "readiness": rec["readiness"],
+                "clips": [
+                    {
+                        "id": c["id"],
+                        "title": c["title"],
+                        "status": c["status"]["status"],
+                        "chip": _chip(c),
+                        "asRecordedGrade": _as_recorded_grade(c),
+                    }
+                    for c in rec["clips"]
+                ],
                 "dir": rec["dir"],
             }
         )

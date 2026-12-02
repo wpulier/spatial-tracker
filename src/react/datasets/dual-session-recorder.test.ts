@@ -55,3 +55,15 @@ describe("DualSessionRecorder trace serialization", () => {
     expect(vi.isMockFunction(serializeFrameToTraceRow)).toBe(false);
   });
 });
+
+describe("DualSessionRecorder timebase", () => {
+  it("puts the trace on the original video's clock: 0 is the recorder's first frame, not start()", async () => {
+    const { rebaseTraceToVideoStart } = await import("./dual-session-recorder");
+    // start() at 0, first encoded frame 120 ms later
+    const rows = [0, 100, 120, 160, 1200].map((tMs, i) => ({ seq: i, tMs, videoTimeSec: tMs / 1000 }));
+    const out = rebaseTraceToVideoStart(rows, 120);
+    expect(out.map((r) => r.tMs)).toEqual([0, 0, 40, 1080]); // 0 ms row is before the video: dropped
+    expect(out.map((r) => r.seq)).toEqual([1, 2, 3, 4]);
+    expect(out.at(-1)?.videoTimeSec).toBe(1.08);
+  });
+});

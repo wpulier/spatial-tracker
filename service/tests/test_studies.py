@@ -287,7 +287,7 @@ class TestQaStudies(unittest.TestCase):
         stage, d = found
         self.assertEqual(stage, "untagged")
         self.assertEqual(d.parent.parent.name, "two-hands-one-cursor")
-        self.assertFalse((self.vault_dir / "untagged" / legacy["id"]).exists())
+        self.assertTrue((self.vault_dir / "untagged" / legacy["id"]).is_symlink(), "only an alias stays at the old path")
         self.assertIn("adopted_into_study", (d / "audit" / "changelog.jsonl").read_text())
 
         # The study's own window kinds pass the rubric for its clips, counted on those kinds.

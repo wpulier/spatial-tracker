@@ -26,6 +26,7 @@ The aim is to know which approach is best rather than guess. That only holds if 
       playback.mp4                                 the same footage re-encoded so it can be stepped frame by frame
       overlay.webm  live_trace.jsonl  session_meta.json   use data: what the system did and how it was set up
       events.json                                  gold labels (IN/OUT windows)
+      runs/<runId>/                                what the app did on this footage, graded against gold (below)
       audit/changelog.jsonl                        gold history: recorded, labels saved/locked, spot-checks, promotion, scores
       audit/labels_lock.json                       fingerprint of the labels a person confirmed
       clip.html                                    the recording's page
@@ -33,7 +34,7 @@ The aim is to know which approach is best rather than guess. That only holds if 
 
 Apps link their tree into their own repo for convenience; Telescope's is `.local-data/tracker-footage -> <vault>/projects/telescope` (git-ignored). The files live in the vault, so a `git clean` in the app can't delete footage or labels.
 
-Clips recorded before studies (in `untagged/`, `staging/`, `verified/`) keep working. `POST /api/studies/<p>/<s>/<study>/adopt {"clipId": "..."}` moves one into a study.
+Clips recorded before studies (in `untagged/`, `staging/`, `verified/`) keep working. `POST /api/studies/<p>/<s>/<study>/adopt {"clipId": "..."}` moves one into a study and leaves an alias at the old path, so links made before the move (QA ledger media, review pages) keep working; listings skip the alias. A study whose labels are frame by frame (`labels.mode: "frame_exact"`) sends its clips to the blind spot-check instead of the window labelling page.
 
 ## 2. A recording's path to gold
 
@@ -63,7 +64,48 @@ Labels must not be shaped by what the system did:
 - Until a clip's labels are locked, its page, its study page, the README and the embedded JSON hide that clip's experiment numbers and scores. They show only how many results exist. A run's verdict, summary and thesis result stay hidden until every clip in that run is locked.
 - While labelling a clip, an agent must not open its overlay, trace, scores or experiment results. The README for every study repeats this.
 
-## 3. Experiments
+## 3. Runs: what the app did, graded against gold
+
+Gold says what *should* have happened. A **run** says what the app actually did on the same footage. The two stay apart: gold never reads a run, and runs are only scored once a person has locked the gold labels.
+
+```
+footage/<clip>/runs/<runId>/
+  run.json     kind, config (models, settings, bindings), approach, experiment, commits
+  trace.jsonl  the run's trace
+  overlay.*    optional overlay or sim recording
+  score.json   the study scorer's result against gold: composite, grade, metrics, lanes and rows
+               for the review page, and the labels fingerprint it was scored against
+```
+
+| Kind | Where it comes from |
+| --- | --- |
+| `as-recorded` | The live session that produced the footage. Created at ingest from `live_trace.jsonl` + `overlay.*` (the files stay put). Footage recorded outside the app has none. |
+| `replay` | Offline full-stack replay of the footage (`eval-footage --study <ref> --baseline`, experiments) |
+| `sim-live` | The app itself driven on the footage in a browser, "as if live" |
+
+- **Grades.** `A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F` on the scorer's composite. A grade is a headline ("As recorded: 40 · F" vs. "Best: B"). Promotion verdicts still come from the goal gate.
+- **When scoring happens.** When a person locks or promotes a clip's labels, the hub scores every run on it in the background. Runs added later are scored as they arrive (`POST /api/datasets/<clip>/runs/score` rescores on demand). Scores against labels that changed since read **superseded**.
+- **Scorers.** A study names its scorer in `study.json` (`scorer`, default `gesture-events`; see `scripts/lib/scorers/`). Each scorer exports `score()`, `pool()` (pooled metrics the goal gate can judge) and `toWorkstation()` (lanes, ticks and rows for the review page), so studies that aren't about gestures get their own measures.
+- **Baselines for footage without a run.** `node scripts/eval-footage.mjs --study <p/s/study> --baseline [--goal <app goal.json> | --recipe <defaults.json>]` extracts frames where needed (never drafting model labels), replays each clip with the project's current defaults and stores run `replay-defaults`. It works before the footage is labelled; the run is graded when gold locks.
+- **What replay asks the hub for** follows the project: `replay.tasks` in the goal file if set, otherwise hands plus every category the recipe names a model for (`scripts/lib/infer-spec.mjs`). Pose, browser models and the app's real timing need `sim-live`.
+- **Timebase.** The recorder puts its trace on the original video's clock (0 = the recorder's first encoded frame, `videoStartOffsetMs` in the metadata). The tests hold playback duration to within 150 ms of the trace's end.
+
+### Study readiness
+
+| State | Means | Next |
+| --- | --- | --- |
+| Empty | No footage | Record into it, or add footage recorded outside the app |
+| Needs gold | Footage, but no VALID clip | Labelling page (spot-check for frame-exact studies) |
+| Needs a baseline | Gold clips, but no scored run | `--baseline`, or a sim-live run |
+| Ready for QA | At least one gold clip with a scored run | Experiments |
+
+`/api/studies` returns it per study with the best grade, the as-recorded grade and a chip per clip (RAW · LABELLING · GOLD · INVALID). The study page shows a leaderboard of runs across its gold clips (mean and floor composite).
+
+### Clips with nothing in them
+
+Negative controls (an empty room, a bystander only, someone scratching their face) are gold too: on the labelling page a person confirms **Nothing happens in this clip**, which saves `windows: []`, `confirmedNoEvents: true`, their name and all-zero counts. Agents can't make that call.
+
+## 4. Experiments
 
 An experiment tries one approach on the study's footage and records the result per clip. The tracker can change:
 
@@ -96,20 +138,20 @@ Each logged experiment carries, per clip, the clip's status and labels fingerpri
 
 Other tools can log runs with `POST /api/studies/<p>/<s>/<study>/log {"event": "experiment", ...}` (fields: `approach`, `change`, `candidate`, `thesis`, `verdict`, `summary`, `hypothesis`, `goal`, `reproducibility`, `scorerVersion`, `tool`, `commits`, `reportPath`, `by`, `clips: [{id, status, labelsSha256, metrics, baselineMetrics}]`).
 
-## 4. Footage requests and insights
+## 5. Footage requests and insights
 
 - **Ask for footage** when the study can't answer its question with what it has (no real dismisses, no two-hand moments, only one lighting setup...): `POST /api/studies/<p>/<s>/<study>/requests {"ask": "30 s: both hands up, right hand aims, left idle; swap halfway", "why": "...", "expectedCounts": {"aim_right": 1, "aim_left": 1}, "by": "<name>"}`. The request shows on the study page and next to Record in the app. A recording made for it is linked to it, and the request reads `open`, then `recorded`, then `gold`. `.../requests/<id>/close` retires it.
 - **Write insights** once experiments on gold footage say something: `POST .../log {"event": "insight", "text": "...", "approach": "<id>", "evidence": ["<experiment at>"], "by": "<name>"}`. Insights head the study page and the screen's index.
 - **Notes** (`{"event": "note", "text": ...}`) record anything else worth keeping in the log.
 
-## 5. Picking up a study (for agents)
+## 6. Picking up a study (for agents)
 
 1. Read the study's `README.md`. It is rebuilt on every change and lists each clip's blockers with the next step for each.
 2. Check the live status: `node scripts/eval-footage.mjs --clip-status --study <p>/<s>/<study>` or `GET /api/studies/<p>/<s>/<study>/record.json`.
 3. No gold footage yet? Get it there: draft windows from the original video, and ask the person to confirm them on the labelling page. If the footage can't answer the question, add a footage request and tell the person what to record.
 4. With gold footage, run each approach as an experiment and write the insight. Report results on INCOMPLETE clips as exploratory, every time.
 
-## 6. Recording into a study from an app
+## 7. Recording into a study from an app
 
 Any app that uses the tracker records with `useSessionRecorder` from `@spatial-tracker/sdk/capture`. Add the study to the metadata:
 
@@ -128,7 +170,7 @@ buildMeta: () => ({
 
 `fetchStudies(serviceUrl, { projectId, surface })` lists a screen's studies with their open footage requests, and `createStudy(serviceUrl, spec)` creates one. `studyPageUrl` and `clipPageUrl` link to the pages.
 
-## 7. Hub API
+## 8. Hub API
 
 | Method and path | What it does |
 | --- | --- |
@@ -143,7 +185,11 @@ buildMeta: () => ({
 | `POST /api/studies/<p>/<s>/<study>/requests/<id>/close` | Retire a request |
 | `POST /api/studies/<p>/<s>/<study>/log` | Log an `experiment`, `insight` or `note` |
 | `POST /api/studies/<p>/<s>/<study>/adopt` | Move an existing vault clip into the study |
-| `GET /api/datasets/<clip>/label` | The labelling page (original video only) |
+| `GET /api/datasets/<clip>/label` | The labelling page (original video only; frame-exact studies go to the spot-check) |
+| `GET /api/datasets/<clip>/runs` | Runs on a clip; scores only once its labels are locked |
+| `POST /api/datasets/<clip>/runs[?wait=1]` | Store a run: JSON `{runId, kind, config, approach?, experimentId?, commits?, trace: [rows]}`, or multipart `run` + `trace` + `overlay`. Paths are never accepted. |
+| `POST /api/datasets/<clip>/runs/score[?wait=1]` | Rescore every run against the current gold |
+| `POST /api/datasets/<clip>/prepare` | Extract frames, `frame_times.json` and seekable playback copies; never drafts labels |
 | `GET /api/datasets/<clip>/page` | Redirects to the clip's page |
 | `GET /api/datasets/<clip>/record` | The clip's record as JSON (blind until locked) |
 | `GET /api/datasets` | Every clip, each with `clipStatus` (status, reasons, blockers with next steps) and its `study` |

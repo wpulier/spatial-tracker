@@ -61,7 +61,14 @@ function listStudyClipDirs(vaultDir, studyRef = null) {
 
 /** The study a clip folder belongs to, from its location. */
 function studyOfDir(dir, vaultDir) {
-  const rel = path.relative(path.join(vaultDir, "projects"), dir);
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const rel = path.relative(real(path.join(vaultDir, "projects")), real(dir));
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
   const parts = rel.split(path.sep);
   return parts.length === 5 && parts[3] === "footage" ? { projectId: parts[0], surface: parts[1], id: parts[2] } : null;
@@ -107,7 +114,9 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
     for (const st of STAGES) {
       const cand = path.join(vaultDir, st, vaultId);
       if (fs.existsSync(cand) && fs.statSync(cand).isDirectory()) {
-        dir = cand;
+        // An alias left by adopting the clip into a study resolves to the study clip.
+        const isAlias = fs.lstatSync(cand).isSymbolicLink();
+        dir = isAlias ? fs.realpathSync(cand) : cand;
         stage = st;
         break;
       }
@@ -189,6 +198,9 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
     isPerson(spotcheck.reviewedBy)
   ) {
     humanVerified = true;
+  } else if (labelMode === "event_windows" && eventsDoc && Array.isArray(eventsDoc.windows) && eventsDoc.windows.length === 0) {
+    // A person watched the clip and confirmed nothing happens in it (a negative control).
+    humanVerified = Boolean(eventsDoc.confirmedNoEvents) && isPerson(eventsDoc.confirmedBy);
   } else if (labelMode === "event_windows" && eventsDoc && Array.isArray(eventsDoc.windows) && eventsDoc.windows.length > 0) {
     const docRev = String(eventsDoc.confirmedBy || "").trim();
     humanVerified = eventsDoc.windows.every((w) => {
@@ -348,7 +360,8 @@ export function listVaultDatasets(opts = {}) {
     const stDir = path.join(vaultDir, st);
     if (!fs.existsSync(stDir)) continue;
     for (const ent of fs.readdirSync(stDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
+      // Symlinked entries are aliases of clips adopted into studies; they're listed from the study.
+      if (!ent.isDirectory() || ent.isSymbolicLink() || ent.name.startsWith(".")) continue;
       try {
         const ref = resolveDatasetRef(path.join(stDir, ent.name), { vaultDir });
         if (opts.split && ref.datasetSplit !== opts.split) continue;
