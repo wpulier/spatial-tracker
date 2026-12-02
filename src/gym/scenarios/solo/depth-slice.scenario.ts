@@ -11,11 +11,22 @@ interface DepthSliceState {
   inBandPct: number;
   hasNormals: boolean;
   glassDepth: number;
+  restCenterBaseline: number | null;
+  firstDepthAtMs: number;
+  glassThreshold: number;
   glassBroken: boolean;
   glassHits: number;
   rulerPts: Array<{ x: number; y: number; d: number }>;
   lastClickSeq: number;
   rulerDistEstM: number | null;
+}
+
+const GLASS_SETTLE_MS = 260;
+const GLASS_PUSH_DELTA = 0.14;
+const GLASS_UNLATCH_HYSTERESIS = 0.08;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 export const soloDepthSliceScenario: GymScenarioPlugin<DepthSliceState> = {
@@ -42,13 +53,16 @@ export const soloDepthSliceScenario: GymScenarioPlugin<DepthSliceState> = {
     inBandPct: 0,
     hasNormals: false,
     glassDepth: 0,
+    restCenterBaseline: null,
+    firstDepthAtMs: 0,
+    glassThreshold: 0.74,
     glassBroken: false,
     glassHits: 0,
     rulerPts: [],
     lastClickSeq: 0,
     rulerDistEstM: null,
   }),
-  step: (state, frame, { depthSliceRange, stageClickPt, stageClickSeq }) => {
+  step: (state, frame, { nowMs, depthSliceRange, stageClickPt, stageClickSeq }) => {
     const [lo, hi] = depthSliceRange ?? [0.25, 0.75];
     state.nearCut = lo;
     state.farCut = hi;
@@ -70,9 +84,32 @@ export const soloDepthSliceScenario: GymScenarioPlugin<DepthSliceState> = {
       state.bgPct = Math.round((bg / n) * 100);
       state.inBandPct = Math.round((band / n) * 100);
 
+      const tNow = typeof nowMs === "number" && nowMs > 0 ? nowMs : frame.timestampMs || 0;
       const centerD = sampleDepthGridAt(frame.depth, 0.5, 0.5, 2) ?? 0;
       state.glassDepth = centerD;
-      const nowBroken = state.glassBroken ? centerD >= 0.64 : centerD >= 0.74;
+      if (state.firstDepthAtMs === 0 || state.restCenterBaseline === null) {
+        state.firstDepthAtMs = tNow;
+        state.restCenterBaseline = centerD;
+      }
+      const settled = tNow - state.firstDepthAtMs >= GLASS_SETTLE_MS;
+      if (!settled) {
+        // Settle resting torso/center plane on entry so sitting close never auto-shatters glass
+        state.restCenterBaseline = state.restCenterBaseline * 0.65 + centerD * 0.35;
+      } else if (!state.glassBroken) {
+        const delta = centerD - state.restCenterBaseline;
+        if (delta < 0) {
+          state.restCenterBaseline += delta * 0.14;
+        } else if (delta < 0.055) {
+          state.restCenterBaseline += delta * 0.03;
+        }
+      }
+      const threshold = clamp((state.restCenterBaseline ?? 0.58) + GLASS_PUSH_DELTA, 0.62, 0.9);
+      state.glassThreshold = threshold;
+      const nowBroken = settled
+        ? state.glassBroken
+          ? centerD >= threshold - GLASS_UNLATCH_HYSTERESIS
+          : centerD >= threshold
+        : false;
       if (nowBroken && !state.glassBroken) state.glassHits += 1;
       state.glassBroken = nowBroken;
 
@@ -102,20 +139,22 @@ export const soloDepthSliceScenario: GymScenarioPlugin<DepthSliceState> = {
   render: (ctx, state, frame, viewport) => {
     const { width: w, height: h } = viewport;
 
-    // 1. Live Z-Slice contour mask overlay (highlights ONLY pixels inside [nearCut..farCut])
+    // 1. Live Z-Slice contour mask overlay (cover-aligned to match object-cover video & 3D ruler!)
     if (frame.depth?.gridBase64 && frame.depth.width > 1 && frame.depth.height > 1) {
       const bytes = decodeUint8Base64(frame.depth.gridBase64);
       const gw = frame.depth.width;
       const gh = frame.depth.height;
-      const cw = w / gw;
-      const ch = h / gh;
+      const tl = viewport.toPt(0, 0);
+      const br = viewport.toPt(1, 1);
+      const cw = (br.x - tl.x) / gw;
+      const ch = (br.y - tl.y) / gh;
       ctx.save();
       ctx.fillStyle = "rgba(34, 211, 238, 0.24)";
       for (let gy = 0; gy < gh; gy += 2) {
         for (let gx = 0; gx < gw; gx += 2) {
           const v = bytes[gy * gw + gx] / 255;
           if (v >= state.nearCut && v <= state.farCut) {
-            ctx.fillRect(gx * cw, gy * ch, cw * 2.1, ch * 2.1);
+            ctx.fillRect(tl.x + gx * cw, tl.y + gy * ch, cw * 2.1, ch * 2.1);
           }
         }
       }
@@ -217,7 +256,7 @@ export const soloDepthSliceScenario: GymScenarioPlugin<DepthSliceState> = {
     ctx.fillStyle = state.glassBroken ? "#6ee7b7" : "#e2e8f0";
     ctx.font = "600 10px ui-monospace, monospace";
     ctx.fillText(
-      `GLASS WALL (74%): ${state.glassBroken ? "BROKEN!" : `${Math.round(state.glassDepth * 100)}%`} · ${state.glassHits} POKES`,
+      `GLASS WALL (${Math.round(state.glassThreshold * 100)}%): ${state.glassBroken ? "BROKEN!" : `${Math.round(state.glassDepth * 100)}%`} · ${state.glassHits} POKES`,
       26,
       h - 46,
     );

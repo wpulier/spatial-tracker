@@ -6,7 +6,7 @@ export const depthOverlayPlugin: OverlayRendererPlugin = {
   categoryId: "depth",
   zOrder: 10,
   isVisible: (layers, frame) => Boolean(layers.depth && frame.depth),
-  draw({ ctx, offscreen, frame, layers, width, height, splitWipe }) {
+  draw({ ctx, offscreen, frame, layers, width, height, splitWipe, coverRect }) {
     if (!frame.depth) return;
     if (splitWipe.enabled && frame.compareVisual?.altDepth) {
       const splitPx = Math.round(width * splitWipe.x);
@@ -24,6 +24,7 @@ export const depthOverlayPlugin: OverlayRendererPlugin = {
         height,
         "depth",
         layers.camera ? 0.56 : 0.88,
+        coverRect,
       );
       ctx.restore();
 
@@ -42,6 +43,7 @@ export const depthOverlayPlugin: OverlayRendererPlugin = {
         height,
         "depth",
         layers.camera ? 0.56 : 0.88,
+        coverRect,
       );
       ctx.restore();
     } else {
@@ -55,6 +57,7 @@ export const depthOverlayPlugin: OverlayRendererPlugin = {
         height,
         "depth",
         layers.camera ? 0.52 : 0.88,
+        coverRect,
       );
     }
   },

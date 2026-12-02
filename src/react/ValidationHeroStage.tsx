@@ -130,6 +130,7 @@ export function ValidationHeroStage({
   const [wireframeEnabled, setWireframeEnabled] = useState(false);
   const [depthSliceNear, setDepthSliceNear] = useState(0.25);
   const [depthSliceFar, setDepthSliceFar] = useState(0.75);
+  const [depthPokeDelta, setDepthPokeDelta] = useState(0.14);
   const [exemplarMode, setExemplarMode] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const orbitYawRef = useRef(0);
@@ -138,6 +139,8 @@ export function ValidationHeroStage({
   const audioSynthRef = useRef(false);
   const wireframeRef = useRef(false);
   const depthSliceRef = useRef<[number, number]>([0.25, 0.75]);
+  const depthPokeDeltaRef = useRef(0.14);
+  const depthPokeRecalSeqRef = useRef(0);
   const stageClickPtRef = useRef<{ x: number; y: number } | null>(null);
   const stageClickSeqRef = useRef(0);
   const exportTriggerSeqRef = useRef(0);
@@ -198,6 +201,10 @@ export function ValidationHeroStage({
   useEffect(() => {
     depthSliceRef.current = [Math.min(depthSliceNear, depthSliceFar), Math.max(depthSliceNear, depthSliceFar)];
   }, [depthSliceNear, depthSliceFar]);
+
+  useEffect(() => {
+    depthPokeDeltaRef.current = depthPokeDelta;
+  }, [depthPokeDelta]);
 
   useEffect(() => {
     backdropRef.current = backdropMode;
@@ -321,6 +328,8 @@ export function ValidationHeroStage({
         audioSynthEnabled: audioSynthRef.current,
         wireframeEnabled: wireframeRef.current,
         depthSliceRange: depthSliceRef.current,
+        depthPokeDelta: depthPokeDeltaRef.current,
+        depthPokeRecalSeq: depthPokeRecalSeqRef.current,
         stageClickPt: stageClickPtRef.current,
         stageClickSeq: stageClickSeqRef.current,
         exportTriggerSeq: exportTriggerSeqRef.current,
@@ -1008,6 +1017,41 @@ export function ValidationHeroStage({
               className="w-24 accent-emerald-400"
             />
           </label>
+        </div>
+      )}
+
+      {/* Inline Depth Push-to-Click Sensitivity & Body Plane Calibration Bar */}
+      {hasTool("depth-poke") && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-1.5 font-mono text-[10px] text-white/75">
+          <label className="inline-flex items-center gap-2">
+            <span className="text-amber-300">
+              Push Travel +{Math.round(depthPokeDelta * 100)}%
+            </span>
+            <input
+              type="range"
+              min={0.08}
+              max={0.26}
+              step={0.01}
+              value={depthPokeDelta}
+              onChange={(e) => setDepthPokeDelta(Number(e.target.value))}
+              className="w-28 accent-amber-400"
+            />
+            <span className="text-white/45">
+              {depthPokeDelta <= 0.11 ? "Light" : depthPokeDelta >= 0.19 ? "Firm" : "Balanced"}
+            </span>
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              depthPokeRecalSeqRef.current += 1;
+            }}
+            className="rounded-md border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-200 transition hover:bg-sky-500/25"
+          >
+            Recalibrate Body Plane
+          </button>
+          <span className="text-white/45">
+            Hover in pad until sky-blue, then push straight toward camera
+          </span>
         </div>
       )}
 

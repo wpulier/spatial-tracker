@@ -449,6 +449,16 @@ export class SpatialRuntimePipeline {
     return this.browserRouter;
   }
 
+  /** Pre-warms active browser WASM/WebGPU plugins ahead of live camera start. */
+  async preloadActiveModels(cfg: SpatialTrackerConfig): Promise<void> {
+    try {
+      const router = await this.ensureBrowserRouterLoaded();
+      router.preloadActiveModels(cfg.router, cfg.calibration);
+    } catch {
+      // silent best-effort warmup
+    }
+  }
+
   async ensureSyntheticLoaded(): Promise<SyntheticSpatialGenerator> {
     if (!this.syntheticGen) {
       const { SyntheticSpatialGenerator: GenCtor } = await import("../sources/synthetic-source");
@@ -2308,6 +2318,7 @@ export class SpatialRuntimePipeline {
           poses: subjPoses,
           faces: subjFaces,
           hands: subjHands,
+          depth,
           instanceMasks,
           backendSubjects: backendSource?.subjects,
           audio,

@@ -198,7 +198,7 @@ describe("Frontier Browser Perception Plugins & 20-Category Completeness", () =>
     ensureDefaultGymScenariosRegistered();
     expect(ALL_MODALITIES.length).toBe(20);
     expect(BUILTIN_CATEGORIES.length).toBe(20);
-    expect(BUILTIN_STACKS.length).toBe(17);
+    expect(BUILTIN_STACKS.length).toBe(18);
     expect(ALL_BUILTIN_GYM_SCENARIOS.length).toBe(68);
   });
 });

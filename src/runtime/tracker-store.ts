@@ -660,6 +660,23 @@ export class TrackerStore {
       // Camera & Media Sources
       start: (overrideSource) => cam.start(overrideSource),
       smartStart: () => cam.smartStart(),
+      preloadModels: async () => {
+        if (this.disposed || this.unmounted) return;
+        const cfg = pd.config;
+        const tasks: Array<Promise<unknown>> = [
+          this.getPipeline().preloadActiveModels(cfg),
+        ];
+        // Also pre-warm :8770 backend engines (ANE worker, CoreML depth, Python MP hands) if online
+        const backendEngines = Object.values(cfg.router)
+          .filter((slot) => slot?.enabled && slot.primaryEngineId.startsWith("backend:"))
+          .map((slot) => slot.primaryEngineId);
+        if (backendEngines.length > 0) {
+          tasks.push(
+            this.serviceClient.warmup(backendEngines).catch(() => null),
+          );
+        }
+        await Promise.allSettled(tasks);
+      },
       stop: () => cam.stop(),
       setSourceKind: (next) => cam.setSourceKind(next),
       selectWebcamDevice: (deviceId) => cam.selectWebcamDevice(deviceId),

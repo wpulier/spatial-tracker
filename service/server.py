@@ -828,6 +828,13 @@ def make_handler(
                 )
                 return
 
+            if path == "/api/warmup":
+                raw_engines = body.get("engines") if isinstance(body, dict) else None
+                engine_list = [str(e) for e in raw_engines] if isinstance(raw_engines, list) else None
+                res = router.warmup_engines(engine_list)
+                self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
             if path == "/api/profiles":
                 res = router.save_profile(body)
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
@@ -1521,6 +1528,15 @@ def main() -> None:
         f"(SRT :{args.srt_port}, XML :{args.settings_port}, capabilities={','.join(router.capabilities())})",
         flush=True,
     )
+    if os.environ.get("SPATIAL_TRACKER_SKIP_BOOT_WARMUP", "").strip() not in ("1", "true", "yes"):
+        def _boot_warmup() -> None:
+            try:
+                res = router.warmup_engines()
+                if res.get("ok"):
+                    print(f"[warmup] Pre-warmed core fast-lane engines in {res.get('totalMs', 0)}ms", flush=True)
+            except Exception:
+                pass
+        threading.Thread(target=_boot_warmup, name="tracker-boot-warmup", daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.1)
     finally:

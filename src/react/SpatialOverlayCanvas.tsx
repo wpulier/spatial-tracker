@@ -160,6 +160,33 @@ export function SpatialOverlayCanvas({
         ctx.stroke();
       }
 
+      // Compute exact CSS `object-cover` destination rect so full-frame grids (depth, masks, edges)
+      // stay pixel-locked to the live `<video>` / `<img>` / previewSource on ultra-wide or tall viewports.
+      const videoEl = videoRef.current;
+      let coverSrcW = 0;
+      let coverSrcH = 0;
+      if (vis.camera) {
+        if (pSrc) {
+          coverSrcW = pSrc instanceof HTMLVideoElement ? pSrc.videoWidth : pSrc.width;
+          coverSrcH = pSrc instanceof HTMLVideoElement ? pSrc.videoHeight : pSrc.height;
+        } else if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          coverSrcW = videoEl.videoWidth;
+          coverSrcH = videoEl.videoHeight;
+        } else if (frame.source.kind !== "synthetic" && frame.source.width > 0 && frame.source.height > 0) {
+          coverSrcW = frame.source.width;
+          coverSrcH = frame.source.height;
+        }
+      }
+      const coverRect =
+        coverSrcW > 0 && coverSrcH > 0
+          ? (() => {
+              const scale = Math.max(w / coverSrcW, h / coverSrcH);
+              const dw = coverSrcW * scale;
+              const dh = coverSrcH * scale;
+              return { x: (w - dw) * 0.5, y: (h - dh) * 0.5, width: dw, height: dh };
+            })()
+          : { x: 0, y: 0, width: w, height: h };
+
       // Execute all registered overlay renderer plugins in zOrder
       const drawCtx = {
         ctx,
@@ -170,6 +197,7 @@ export function SpatialOverlayCanvas({
         height: h,
         compact: isCompact,
         splitWipe: wipe,
+        coverRect,
       };
       for (const plugin of getOverlayRenderers()) {
         if (plugin.isVisible(vis, frame)) {

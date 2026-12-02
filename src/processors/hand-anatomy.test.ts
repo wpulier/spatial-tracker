@@ -300,4 +300,26 @@ describe("hand-anatomy 3D/2D biomechanics & chirality contract", () => {
     // Must NOT false-trigger pinch when Z separation is genuinely foreshortened!
     expect(pointAnat.pinchRatio).toBeGreaterThan(0.42);
   });
+
+  it("handles oblique-angle real pinches cleanly without trapping at the old 0.32 palmFacing cliff", () => {
+    const obliquePinch = buildArticulatedHand({
+      engineId: "browser:mediapipe-hands",
+      indexStraight: true,
+      middleStraight: true,
+      ringStraight: true,
+      pinkyStraight: true,
+      pinchFactor: 0.02,
+    });
+    // Rotate palm slightly sideways so |palmFacing| ~ 0.18 (below old 0.32 cliff, above new 0.12 floor)
+    obliquePinch.landmarks[5].x = obliquePinch.landmarks[0].x - 0.016;
+    obliquePinch.landmarks[17].x = obliquePinch.landmarks[0].x + 0.016;
+    // Small 2.2cm monocular Z noise
+    obliquePinch.worldLandmarks![4] = {
+      x: obliquePinch.worldLandmarks![8].x + 0.012,
+      y: obliquePinch.worldLandmarks![8].y + 0.004,
+      z: obliquePinch.worldLandmarks![8].z + 0.022,
+    };
+    const anat = extractHandAnatomy(obliquePinch, { aspectRatio: 16 / 9, mirrored: true });
+    expect(anat.pinchRatio).toBeLessThan(0.38);
+  });
 });

@@ -75,6 +75,17 @@ describe("3-Lane Stacking Scheduler & Per-Modality Epoch Cache", () => {
     expect(ane.tasks).toEqual(["hands"]);
     expect(ane.signature).toBe("hands");
 
+    // When subjects isolation is enabled on native-ane, Stage-0 person-instances & body2d are preserved
+    const isoCfg: SpatialTrackerConfig = {
+      ...cfg,
+      router: {
+        ...cfg.router,
+        subjects: { ...cfg.router.subjects, enabled: true },
+      },
+    };
+    const isoAne = extractNativeAneCameraTasks(isoCfg);
+    expect(isoAne.tasks).toEqual(expect.arrayContaining(["hands", "person-instances", "body2d"]));
+
     const stackedOnNative = classifyBackendTasksByLane(cfg, { excludeNativeAneEngines: true });
     expect(stackedOnNative.fast.modalities).not.toContain("hands");
     expect(stackedOnNative.fast.modalities).toContain("geometry");

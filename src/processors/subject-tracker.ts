@@ -5,6 +5,7 @@ import {
   type SpatialAudioState,
   type SpatialCalibrationConfig,
   type SpatialControlSignals,
+  type SpatialDepthField,
   type SpatialFace,
   type SpatialHand,
   type SpatialInstanceMaskSet,
@@ -15,6 +16,24 @@ import {
 import { SpatialGestureEngine } from "./gesture-engine";
 import { KinematicPoseSmoother } from "./kinematics";
 import { getPoseRigSchema, isLandmarkVisible } from "./pose-rig-schema";
+
+function sampleDepthAtPoint(depth: SpatialDepthField | null | undefined, pt: Vec2): number | null {
+  if (!depth || !depth.gridBase64 || depth.width < 2 || depth.height < 2) return null;
+  let bytes: Uint8Array;
+  if (typeof atob === "function") {
+    const bin = atob(depth.gridBase64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } else {
+    bytes = new Uint8Array(Buffer.from(depth.gridBase64, "base64"));
+  }
+  const w = depth.width;
+  const h = depth.height;
+  if (bytes.length < w * h) return null;
+  const x = Math.max(0, Math.min(w - 1, Math.round(pt.x * (w - 1))));
+  const y = Math.max(0, Math.min(h - 1, Math.round(pt.y * (h - 1))));
+  return bytes[y * w + x] / 255;
+}
 
 const SUBJECT_PALETTE = [
   "#34d399", // Emerald (Primary)
@@ -135,6 +154,7 @@ export class MultiSubjectTracker {
     poses: SpatialPose[];
     faces: SpatialFace[];
     hands: SpatialHand[];
+    depth?: SpatialDepthField | null;
     instanceMasks?: SpatialInstanceMaskSet | null;
     backendSubjects?: SpatialSubject[];
     audio?: SpatialAudioState | null;
@@ -258,7 +278,9 @@ export class MultiSubjectTracker {
         }
       }
 
-      // Associate hands to their owning subject via pose wrists -> bbox proximity
+      // Associate hands to their owning subject via 3-factor anatomical gating:
+      // (1) pose wrist proximity + padded arm-reach bbox, (2) anthropometric hand/face scale ratio,
+      // (3) optional depth-plane consistency so distant bystanders never donate hands to the operator.
       for (const hand of params.hands) {
         if (hand.subjectTrackId) {
           const explicit = clusters.find((c) => c.backendTrackId === hand.subjectTrackId);
@@ -267,24 +289,65 @@ export class MultiSubjectTracker {
             continue;
           }
         }
+        const handDepth = sampleDepthAtPoint(params.depth, hand.palmCenter);
         let bestIdx = -1;
-        let bestDist = 0.36;
+        let bestScore = Infinity;
         for (let i = 0; i < clusters.length; i++) {
           const c = clusters[i];
           if (c.hands.length >= 2) continue;
-          let d = Math.hypot(
-            hand.palmCenter.x - bboxCenter(c.bbox).x,
-            hand.palmCenter.y - bboxCenter(c.bbox).y,
-          );
+          const bw = Math.max(0.08, c.bbox.w);
+          const bh = Math.max(0.12, c.bbox.h);
+          const padX = Math.max(0.14, Math.max(bw, bh) * 0.44);
+          const padTop = Math.max(0.08, bh * 0.22);
+          const padBot = Math.max(0.08, bh * 0.16);
+          const insideReach =
+            hand.palmCenter.x >= c.bbox.x - padX &&
+            hand.palmCenter.x <= c.bbox.x + bw + padX &&
+            hand.palmCenter.y >= c.bbox.y - padTop &&
+            hand.palmCenter.y <= c.bbox.y + bh + padBot;
+
+          let minWristDist = Infinity;
           if (c.pose) {
             const wrists = poseWristPoints(c.pose);
             for (const wr of wrists) {
               const dw = Math.hypot(hand.palmCenter.x - wr.x, hand.palmCenter.y - wr.y);
-              if (dw < d) d = dw;
+              if (dw < minWristDist) minWristDist = dw;
             }
           }
-          if (d < bestDist) {
-            bestDist = d;
+          const maxWristReach = Math.max(0.18, Math.max(bw, bh) * 0.42);
+          if (!insideReach && minWristDist > maxWristReach) continue;
+
+          // Anthropometric scale ratio gate: reject tiny distant bystander hands attached to foreground operator
+          const refScale =
+            c.face && c.face.scaleNorm > 0.04
+              ? c.face.scaleNorm * 0.95
+              : bw * 0.42;
+          if (refScale > 0.04 && hand.scaleNorm > 0.015) {
+            const ratio = hand.scaleNorm / refScale;
+            if (ratio < 0.40 || ratio > 2.55) continue;
+          }
+
+          // Optional depth-plane consistency check
+          let depthPenalty = 0;
+          if (handDepth !== null) {
+            const torsoPt: Vec2 = { x: c.bbox.x + bw * 0.5, y: c.bbox.y + bh * 0.36 };
+            const torsoDepth = sampleDepthAtPoint(params.depth, torsoPt);
+            if (torsoDepth !== null) {
+              const dDiff = Math.abs(handDepth - torsoDepth);
+              if (dDiff > 0.34 && minWristDist > 0.14) continue;
+              depthPenalty = dDiff * 0.35;
+            }
+          }
+
+          const centerD = Math.hypot(
+            hand.palmCenter.x - bboxCenter(c.bbox).x,
+            hand.palmCenter.y - bboxCenter(c.bbox).y,
+          );
+          const spatialD = Number.isFinite(minWristDist) ? Math.min(minWristDist * 0.85, centerD) : centerD;
+          const maxAllowed = Math.max(0.36, Math.max(bw, bh) * 0.95);
+          const totalScore = spatialD + depthPenalty;
+          if (spatialD <= maxAllowed && totalScore < bestScore) {
+            bestScore = totalScore;
             bestIdx = i;
           }
         }
@@ -424,6 +487,7 @@ export class MultiSubjectTracker {
         hands: taggedHands,
         face: taggedFace,
         pose: smoothedPose,
+        depth: params.depth ?? null,
         timestampMs: now,
         calibration: cal,
       });
@@ -454,14 +518,15 @@ export class MultiSubjectTracker {
         opScore += centerScore * 0.55 + areaScale * 0.3 + facingScore * 0.22;
         if (taggedHands.length > 0) opScore += 0.18;
       } else {
-        // foreground-first (default Main-Person Isolation)
-        opScore += areaScale * 0.55 + centerScore * 0.25 + facingScore * 0.22;
-        if (taggedHands.length > 0) opScore += 0.22 + (controls.gesture !== "idle" ? 0.08 : 0);
+        // foreground-first (default Main-Person Isolation): foreground size & center framing
+        // dominate so smaller/off-center bystanders waving hands NEVER hijack operator lock!
+        opScore += areaScale * 0.65 + centerScore * 0.32 + facingScore * 0.22;
+        if (taggedHands.length > 0) opScore += 0.08 + (controls.gesture !== "idle" ? 0.04 : 0);
       }
       if (isSpeaking) opScore += 0.25;
       // Stronger sticky hysteresis prevents flickering between primary operator & bystanders
       if (track.trackId === this.currentPrimaryId) {
-        opScore += 0.28;
+        opScore += 0.36;
       }
       const isPinnedMatch =
         cal.operatorLockMode === "pinned-subject" &&
@@ -522,12 +587,15 @@ export class MultiSubjectTracker {
       if (alt) activeControls = alt.controls;
     }
 
+    const strictSingle = cal.operatorLockMode !== "multi-user";
     return {
       subjects: builtSubjects,
       primarySubjectId: primary?.trackId ?? null,
       primaryControls: activeControls,
-      primaryPose: primary?.pose ?? params.poses[0] ?? null,
-      primaryFace: primary?.face ?? params.faces[0] ?? null,
+      primaryPose:
+        primary?.pose ?? (strictSingle && builtSubjects.length > 0 ? null : (params.poses[0] ?? null)),
+      primaryFace:
+        primary?.face ?? (strictSingle && builtSubjects.length > 0 ? null : (params.faces[0] ?? null)),
       primaryHands:
         cal.operatorLockMode === "multi-user"
           ? annotatedHands

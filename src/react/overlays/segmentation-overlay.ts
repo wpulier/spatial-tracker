@@ -11,7 +11,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
         (layers.segmentation && (frame.segmentation || frame.instanceMasks)) ||
         (layers.bodyParts && frame.bodyParts),
     ),
-  draw({ ctx, offscreen, frame, layers, width, height, splitWipe }) {
+  draw({ ctx, offscreen, frame, layers, width, height, splitWipe, coverRect }) {
     if (layers.mattingCutout && frame.segmentation) {
       drawHeatmapGrid(
         ctx,
@@ -23,6 +23,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
         height,
         "cutout",
         1,
+        coverRect,
       );
     } else if (layers.segmentation) {
       if (splitWipe.enabled && frame.compareVisual?.altMask && frame.segmentation) {
@@ -32,7 +33,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
         ctx.rect(0, 0, splitPx, height);
         ctx.clip();
         if (frame.instanceMasks) {
-          drawInstanceMaskSet(ctx, offscreen, frame.instanceMasks, width, height, 0.92);
+          drawInstanceMaskSet(ctx, offscreen, frame.instanceMasks, width, height, 0.92, coverRect);
         } else {
           drawHeatmapGrid(
             ctx,
@@ -44,6 +45,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
             height,
             "seg",
             0.9,
+            coverRect,
           );
         }
         ctx.restore();
@@ -53,10 +55,10 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
         ctx.rect(splitPx, 0, width - splitPx, height);
         ctx.clip();
         const rm = frame.compareVisual.altMask;
-        drawHeatmapGrid(ctx, offscreen, rm.gridBase64, rm.width, rm.height, width, height, "seg", 0.9);
+        drawHeatmapGrid(ctx, offscreen, rm.gridBase64, rm.width, rm.height, width, height, "seg", 0.9, coverRect);
         ctx.restore();
       } else if (frame.instanceMasks) {
-        drawInstanceMaskSet(ctx, offscreen, frame.instanceMasks, width, height, 0.92);
+        drawInstanceMaskSet(ctx, offscreen, frame.instanceMasks, width, height, 0.92, coverRect);
       } else if (frame.segmentation) {
         drawHeatmapGrid(
           ctx,
@@ -68,6 +70,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
           height,
           "seg",
           0.9,
+          coverRect,
         );
       }
     }
@@ -83,6 +86,7 @@ export const segmentationOverlayPlugin: OverlayRendererPlugin = {
         height,
         "bodyparts",
         0.78,
+        coverRect,
       );
     }
   },

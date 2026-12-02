@@ -66,10 +66,18 @@ class SotaRunnerPool:
         img_bgr: Any = None,
         mode: str = "balanced",
         device: str = "auto",
+        operator_bbox_norm: dict[str, float] | None = None,
     ) -> dict[str, Any] | None:
         img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
         return (
-            self.mocap.run_rtmw3d_multi(img, max_people=max_people, mode=mode, device=device, mirror_x=mirror_x)
+            self.mocap.run_rtmw3d_multi(
+                img,
+                max_people=max_people,
+                mode=mode,
+                device=device,
+                mirror_x=mirror_x,
+                operator_bbox_norm=operator_bbox_norm,
+            )
             if img is not None
             else None
         )

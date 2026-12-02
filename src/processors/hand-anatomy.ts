@@ -90,9 +90,11 @@ function isJointVisible(lm: SpatialLandmark | undefined): boolean {
  */
 function monocularPinchZWeight(palmFacing: number, is3D: boolean, dzNorm: number): number {
   if (!is3D) return 0.5;
-  const base = clamp(0.85 - Math.abs(palmFacing) * 0.35, 0.5, 0.85);
-  const depthTrust = clamp((dzNorm - 0.35) / 0.18, 0, 1);
-  return base + (0.85 - base) * depthTrust;
+  // Smooth attenuation down to |palmFacing| = 0.12 removes the 0.32 cliff for oblique pinches
+  const facingNorm = clamp((Math.abs(palmFacing) - 0.12) / 0.65, 0, 1);
+  const base = clamp(0.84 - facingNorm * 0.34, 0.5, 0.84);
+  const depthTrust = clamp((dzNorm - 0.34) / 0.16, 0, 1);
+  return base + (0.86 - base) * depthTrust;
 }
 
 function toScreen2DPoints(
@@ -142,28 +144,31 @@ function computeFingerPinchRatio(params: {
   const thumbDipOk = isJointVisible(lms[3]) && isJointVisible(lms[4]);
   const fingerDipOk = isJointVisible(lms[fingerDipIdx]) && isJointVisible(lms[fingerTipIdx]);
 
-  const a0 = thumbDipOk ? lerp3(pts[3], pts[4], 0.55) : pts[4];
+  // Distal 35% of terminal phalanx (0.65..1.0) rejects mid-finger accidental crossings during waves
+  const a0 = thumbDipOk ? lerp3(pts[3], pts[4], 0.65) : pts[4];
   const a1 = pts[4];
-  const b0 = fingerDipOk ? lerp3(pts[fingerDipIdx], pts[fingerTipIdx], 0.55) : pts[fingerTipIdx];
+  const b0 = fingerDipOk ? lerp3(pts[fingerDipIdx], pts[fingerTipIdx], 0.65) : pts[fingerTipIdx];
   const b1 = pts[fingerTipIdx];
 
   const ratioPrimary = segmentToSegmentDistWeighted(a0, a1, b0, b1, zWeight) * invScale;
 
-  // Cross-verify with crisp 2D image-plane pad contact on monocular 3D rigs when facing camera:
-  // If fingertips visibly touch in 2D pixels AND 3D Z separation is within monocular noise
-  // (`dzNorm < 0.52`, ruling out straight-at-camera foreshortened pointing where `dzNorm ~ 0.8–1.2`),
-  // fuse so phantom 2–3cm neural Z error cannot trap a real pinch in "Pinch Approaching".
-  if (is3D && Math.abs(palmFacing) >= 0.32 && isJointVisible(lms[4]) && isJointVisible(lms[fingerTipIdx])) {
-    if (dzNorm < 0.52) {
+  // Cross-verify with crisp 2D image-plane pad contact on monocular 3D rigs down to oblique angles
+  // (|palmFacing| >= 0.12), strictly gated to genuine 2D fingertip contact (ratio2D < 0.30)
+  // AND small 3D Z separation (dzNorm < 0.38) so waves & camera-pointing stay rejected while
+  // oblique real pinches never get trapped by phantom monocular Z error.
+  if (is3D && Math.abs(palmFacing) >= 0.12 && isJointVisible(lms[4]) && isJointVisible(lms[fingerTipIdx])) {
+    if (dzNorm < 0.38) {
       const s2d = params.screen2D ?? toScreen2DPoints(hand, aspectRatio);
       const p2 = s2d.pts2D;
-      const sa0 = thumbDipOk ? lerp3(p2[3], p2[4], 0.55) : p2[4];
+      const sa0 = thumbDipOk ? lerp3(p2[3], p2[4], 0.65) : p2[4];
       const sa1 = p2[4];
-      const sb0 = fingerDipOk ? lerp3(p2[fingerDipIdx], p2[fingerTipIdx], 0.55) : p2[fingerTipIdx];
+      const sb0 = fingerDipOk ? lerp3(p2[fingerDipIdx], p2[fingerTipIdx], 0.65) : p2[fingerTipIdx];
       const sb1 = p2[fingerTipIdx];
       const ratio2D = segmentToSegmentDistWeighted(sa0, sa1, sb0, sb1, 0) / s2d.scale2D;
-      const fused2D = ratio2D * 1.08 + Math.max(0, dzNorm - 0.16) * 0.24;
-      return Math.min(ratioPrimary, fused2D);
+      if (ratio2D < 0.3) {
+        const fused2D = ratio2D * 1.08 + Math.max(0, dzNorm - 0.16) * 0.24;
+        return Math.min(ratioPrimary, fused2D);
+      }
     }
   }
 
@@ -592,11 +597,11 @@ export function isRelaxedPinchAnatomy(
   wasPinching: boolean,
   velocityExitRatio?: number,
 ): boolean {
-  // Velocity-assisted release: when fingers deliberately snap open fast (+1.6/s),
-  // exit crisply (~0.54) while slow jitter / wide shoulder pulls hold sticky to `exitRatio`!
+  // Velocity-assisted release: when fingers deliberately open (+1.05/s, even calmly —
+  // not requiring a violent snap), exit crisply (~0.47) while steady holds stay sticky to `exitRatio`!
   const thresh = wasPinching
-    ? anatomy.pinchClosingVel > 1.6
-      ? Math.min(exitRatio, velocityExitRatio ?? 0.54)
+    ? anatomy.pinchClosingVel > 1.05
+      ? Math.min(exitRatio, velocityExitRatio ?? 0.47)
       : exitRatio
     : enterRatio;
   if (anatomy.pinchRatio > thresh) return false;

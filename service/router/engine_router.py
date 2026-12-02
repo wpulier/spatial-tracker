@@ -1098,10 +1098,24 @@ class PerceptionRouter:
             sub: dict[str, Any] = {"activeEngines": {}, "timingsMs": {}, "routingStatus": {}, "_auditMeta": {}}
             dt = plugin.run(ctx, sub) if plugin.run is not None else None
             return dt, sub
+        # Route operator-isolated frame / distant-operator hand crop cleanly across worker process boundaries!
+        worker_jpeg = ctx.infer_jpeg
+        worker_model_params = ctx.model_params
+        if plugin.category == "hands" and (ctx.operator_hands_crop_jpeg or ctx.operator_isolated_jpeg):
+            worker_jpeg = ctx.operator_hands_crop_jpeg or ctx.operator_isolated_jpeg or ctx.infer_jpeg
+            if ctx.operator_hands_crop_rect is not None:
+                worker_model_params = {k: dict(v) for k, v in ctx.model_params.items()}
+                worker_model_params.setdefault("hands", {})["_operatorCropRect"] = list(ctx.operator_hands_crop_rect)
+        elif plugin.category in ("face", "pose") and ctx.operator_isolated_jpeg is not None:
+            worker_jpeg = ctx.operator_isolated_jpeg
+            if plugin.category == "pose" and ctx.operator_bbox_norm is not None:
+                worker_model_params = {k: dict(v) for k, v in ctx.model_params.items()}
+                worker_model_params.setdefault("pose", {})["_operatorBboxNorm"] = dict(ctx.operator_bbox_norm)
+
         resp = self._ml_supervisor.infer_plugin(
             pool_name=pool_name,
             engine_id=plugin.id,
-            jpeg_bytes=ctx.infer_jpeg,
+            jpeg_bytes=worker_jpeg,
             mirror_x=ctx.mirror_x,
             edge_threshold=ctx.edge_threshold,
             dark_room_boost=ctx.dark_room_boost,
@@ -1109,7 +1123,7 @@ class PerceptionRouter:
             vlm_prompt=ctx.vlm_prompt,
             routing_snap=ctx.routing_snap,
             req_tasks=ctx.req_tasks,
-            model_params=ctx.model_params,
+            model_params=worker_model_params,
             requested_signals=ctx.requested_signals,
         )
         if not resp.get("ok"):
@@ -1562,14 +1576,15 @@ class PerceptionRouter:
         *,
         force_subjects: bool = False,
         routing_snap: dict[str, dict[str, Any]] | None = None,
-    ) -> None:
+        img_bgr: Any = None,
+    ) -> dict[str, Any] | None:
         poses = list(patch.get("poses") or ([] if not patch.get("pose") else [patch["pose"]]))
         faces = list(patch.get("faces") or ([] if not patch.get("face") else [patch["face"]]))
         hands = list(patch.get("hands") or [])
         inst_masks = patch.get("instanceMasks")
         objects = patch.get("objects")
         if not force_subjects and not (poses or faces or hands or inst_masks):
-            return
+            return None
         r_map = routing_snap if routing_snap is not None else self.routing
         subj_eng = str((r_map.get("subjects") or {}).get("primaryEngineId") or "backend:botsort")
         mode = "botsort-reid" if subj_eng == "backend:botsort-reid" else "bytetrack" if subj_eng == "backend:bytetrack" else "botsort"
@@ -1583,16 +1598,30 @@ class PerceptionRouter:
             audio=audio_state if audio_state.get("vadActive") or audio_state.get("speakerScores") else None,
             objects=objects,
             mode=mode,
+            img_bgr=img_bgr,
+            depth=patch.get("depth"),
         )
         dt_ms = (time.perf_counter() - t0) * 1000.0
         patch["subjects"] = graph["subjects"]
         patch["primarySubjectId"] = graph["primarySubjectId"]
-        if graph["primaryPose"] is not None:
+        strict_single = self._scene_graph.operator_lock_mode != "multi-user"
+        if strict_single and graph["subjects"]:
+            # Zero-leak single-operator projection: ALWAYS overwrite hands/face/pose even when []/None
+            # so bystander detections NEVER bleed through when the primary operator's hands are down!
             patch["pose"] = graph["primaryPose"]
-        if graph["primaryFace"] is not None:
             patch["face"] = graph["primaryFace"]
-        if graph["primaryHands"]:
             patch["hands"] = graph["primaryHands"]
+            if "poses" in patch:
+                patch["poses"] = [graph["primaryPose"]] if graph["primaryPose"] is not None else []
+            if "faces" in patch:
+                patch["faces"] = [graph["primaryFace"]] if graph["primaryFace"] is not None else []
+        else:
+            if graph["primaryPose"] is not None:
+                patch["pose"] = graph["primaryPose"]
+            if graph["primaryFace"] is not None:
+                patch["face"] = graph["primaryFace"]
+            if graph["primaryHands"]:
+                patch["hands"] = graph["primaryHands"]
         eff_eng = subj_eng if subj_eng.startswith("backend:") else "backend:botsort"
         patch["activeEngines"]["subjects"] = eff_eng
         patch["timingsMs"][eff_eng] = round(dt_ms, 2)
@@ -1600,6 +1629,7 @@ class PerceptionRouter:
             "mode": mode,
             "operatorPriority": self._scene_graph.operator_priority,
             "maxSubjects": self._scene_graph.max_subjects,
+            "strictSingleOperator": strict_single,
         }
         patch.setdefault("routingStatus", {})["subjects"] = {
             "requestedModelId": eff_eng,
@@ -1621,6 +1651,7 @@ class PerceptionRouter:
             error="",
         )
         self._record_latency(eff_eng, dt_ms)
+        return graph
 
     # ------------------------------------------------------------------
     # VLM, Audio (Real Silero VAD ONNX), SSE & External Ingest
@@ -2100,6 +2131,307 @@ class PerceptionRouter:
         return self._last_jpeg
 
     # ------------------------------------------------------------------
+    # Stage-0 Upstream Single-Operator Isolation + Engine Pre-Warming
+    # ------------------------------------------------------------------
+    def _build_operator_isolated_frame(
+        self,
+        ctx: InferContext,
+        primary_bbox: dict[str, float] | None,
+        primary_inst_id: int | None,
+        instance_masks: dict[str, Any] | None,
+    ) -> None:
+        """Mask bystander person pixels out of downstream frames & adaptively crop distant operators."""
+        if primary_bbox is not None:
+            ctx.operator_bbox_norm = dict(primary_bbox)
+        if not (self._has_cv2 and self._has_numpy):
+            return
+        bgr = ctx.get_bgr()
+        if bgr is None:
+            return
+        try:
+            import cv2
+            import numpy as np
+
+            h, w = bgr.shape[:2]
+            if h < 16 or w < 16:
+                return
+
+            isolated = bgr
+            masked_any = False
+
+            # 1. Pixel-level bystander suppression via Apple Vision person-instances idMap
+            if isinstance(instance_masks, dict) and instance_masks.get("idMapBase64"):
+                mw = int(instance_masks.get("width") or 0)
+                mh = int(instance_masks.get("height") or 0)
+                raw = base64.b64decode(str(instance_masks["idMapBase64"]))
+                if mw > 0 and mh > 0 and len(raw) >= mw * mh:
+                    id_map = np.frombuffer(raw[: mw * mh], dtype=np.uint8).reshape((mh, mw))
+                    bystander_ids: set[int] = set()
+                    instances = instance_masks.get("instances") or []
+                    for inst in instances:
+                        if not isinstance(inst, dict) or inst.get("kind") != "person":
+                            continue
+                        iid = int(inst.get("instanceId") or 0)
+                        if iid <= 0:
+                            continue
+                        if primary_inst_id is not None:
+                            if iid != int(primary_inst_id):
+                                bystander_ids.add(iid)
+                        elif primary_bbox is not None and isinstance(inst.get("bbox"), dict):
+                            ib = inst["bbox"]
+                            x1 = max(float(primary_bbox["x"]), float(ib.get("x", 0.0)))
+                            y1 = max(float(primary_bbox["y"]), float(ib.get("y", 0.0)))
+                            x2 = min(
+                                float(primary_bbox["x"]) + float(primary_bbox["w"]),
+                                float(ib.get("x", 0.0)) + float(ib.get("w", 0.0)),
+                            )
+                            y2 = min(
+                                float(primary_bbox["y"]) + float(primary_bbox["h"]),
+                                float(ib.get("y", 0.0)) + float(ib.get("h", 0.0)),
+                            )
+                            inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+                            i_area = max(1e-6, float(ib.get("w", 0.0)) * float(ib.get("h", 0.0)))
+                            if inter / i_area < 0.25:
+                                bystander_ids.add(iid)
+
+                    if bystander_ids:
+                        bystander_mask = np.isin(id_map, list(bystander_ids)).astype(np.uint8)
+                        if int(bystander_mask.sum()) > 0:
+                            full_mask = cv2.resize(bystander_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+                            kernel = np.ones((5, 5), dtype=np.uint8)
+                            full_mask = cv2.dilate(full_mask, kernel, iterations=1)
+                            # Never erase pixels belonging to the primary operator mask itself
+                            if primary_inst_id is not None:
+                                op_mask = (id_map == int(primary_inst_id)).astype(np.uint8)
+                                op_full = cv2.resize(op_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+                                full_mask = np.where(op_full > 0, 0, full_mask)
+                            isolated = bgr.copy()
+                            isolated[full_mask > 0] = (20, 22, 26)
+                            masked_any = True
+
+            if masked_any:
+                ctx.operator_isolated_bgr = isolated
+                enc_src = cv2.flip(isolated, 1) if ctx.mirror_x else isolated
+                ok_enc, enc_buf = cv2.imencode(".jpg", enc_src, [int(cv2.IMWRITE_JPEG_QUALITY), 84])
+                if ok_enc:
+                    ctx.operator_isolated_jpeg = enc_buf.tobytes()
+
+            # 2. Adaptive hands ROI crop + upscale when operator is distant / standing up
+            if primary_bbox is not None:
+                bx = max(0.0, min(0.95, float(primary_bbox.get("x", 0.0))))
+                by = max(0.0, min(0.95, float(primary_bbox.get("y", 0.0))))
+                bw = max(0.08, min(1.0 - bx, float(primary_bbox.get("w", 1.0))))
+                bh = max(0.10, min(1.0 - by, float(primary_bbox.get("h", 1.0))))
+                if bw < 0.72 or bh < 0.82:
+                    x0 = max(0, min(w - 64, int(round(bx * w))))
+                    y0 = max(0, min(h - 64, int(round(by * h))))
+                    x1 = max(x0 + 64, min(w, int(round((bx + bw) * w))))
+                    y1 = max(y0 + 64, min(h, int(round((by + bh) * h))))
+                    crop_bgr = isolated[y0:y1, x0:x1]
+                    ch, cw = crop_bgr.shape[:2]
+                    if ch >= 32 and cw >= 32:
+                        # Upscale distant operators so MediaPipe Hands gets crisp finger pixels
+                        longest = max(cw, ch)
+                        if longest < 512:
+                            scale = min(2.4, 544.0 / float(longest))
+                            crop_bgr = cv2.resize(
+                                crop_bgr,
+                                (max(64, int(round(cw * scale))), max(64, int(round(ch * scale)))),
+                                interpolation=cv2.INTER_LINEAR,
+                            )
+                        ctx.operator_hands_crop_bgr = crop_bgr
+                        ctx.operator_hands_crop_rect = (
+                            float(x0) / float(w),
+                            float(y0) / float(h),
+                            float(x1 - x0) / float(w),
+                            float(y1 - y0) / float(h),
+                        )
+                        enc_crop = cv2.flip(crop_bgr, 1) if ctx.mirror_x else crop_bgr
+                        ok_c, buf_c = cv2.imencode(".jpg", enc_crop, [int(cv2.IMWRITE_JPEG_QUALITY), 86])
+                        if ok_c:
+                            ctx.operator_hands_crop_jpeg = buf_c.tobytes()
+        except Exception:
+            pass
+
+    def _run_stage0_operator_isolation(
+        self,
+        ctx: InferContext,
+        patch: dict[str, Any],
+        routing_snap: dict[str, Any],
+        eff_model_params: dict[str, Any],
+    ) -> list[str]:
+        """Stage-0: Run ANE person-instances + body2d first, identify single operator, mask bystanders."""
+        subj_slot = routing_snap.get("subjects") or {}
+        subjects_active = bool(subj_slot.get("enabled")) or ("subjects" in ctx.req_tasks)
+        if not subjects_active or not self._apple_vision.available():
+            return []
+        with self._sg_lock:
+            if self._scene_graph.operator_lock_mode == "multi-user":
+                return []
+
+        # Only run Stage-0 if a person-centric Stage-1 modality is active
+        person_mods = ("hands", "face", "pose", "subjects")
+        has_person_work = any(
+            bool((routing_snap.get(m) or {}).get("enabled")) or (m in ctx.req_tasks)
+            for m in person_mods
+        )
+        if not has_person_work:
+            return []
+
+        stage0_tasks = ["person-instances", "body2d"]
+        t0 = time.perf_counter()
+        av_res = self._apple_vision.infer(
+            ctx.infer_jpeg,
+            stage0_tasks,
+            ctx.mirror_x,
+        )
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        if not av_res:
+            return []
+
+        # Apply Stage-0 ANE detections into patch
+        self._apply_apple_vision_result(av_res, dt_ms, patch, stage0_tasks)
+        ctx.stage0_ane_done.update(stage0_tasks)
+
+        # Determine which Stage-0 categories are internal helpers (not explicitly enabled by user)
+        helper_cats: list[str] = []
+        seg_slot = routing_snap.get("segmentation") or {}
+        if not seg_slot.get("enabled") and "segmentation" not in ctx.req_tasks and "person-instances" not in ctx.req_tasks:
+            helper_cats.append("segmentation")
+        pose_slot = routing_snap.get("pose") or {}
+        pose_primary = str(pose_slot.get("primaryEngineId") or "")
+        if not pose_slot.get("enabled") and "pose" not in ctx.req_tasks and "body2d" not in ctx.req_tasks:
+            helper_cats.append("pose")
+        elif pose_slot.get("enabled") and pose_primary and pose_primary != "backend:apple-vision-body2d":
+            # Keep Stage-0 body2d purely for bbox discovery; Stage-1 pose engine (e.g. rtmw3d) owns patch["pose"]
+            patch.get("activeEngines", {}).pop("pose", None)
+
+        # Identify primary operator (read-only against scene_graph tracks so velocity isn't double-stepped)
+        poses = patch.get("poses") or ([patch["pose"]] if patch.get("pose") else [])
+        inst_masks = patch.get("instanceMasks")
+        with self._sg_lock:
+            subj_eng_req = str(subj_slot.get("primaryEngineId") or "backend:botsort")
+            subj_params = dict(eff_model_params.get("subjects") or {})
+            subj_params.update(eff_model_params.get(subj_eng_req) or {})
+            if isinstance(subj_params.get("operatorPriority"), str):
+                self._scene_graph.operator_priority = str(subj_params["operatorPriority"])
+            iso = self._scene_graph.identify_stage0_operator(
+                poses=poses,
+                instance_masks=inst_masks,
+                img_bgr=ctx.get_bgr(),
+            )
+
+        self._build_operator_isolated_frame(
+            ctx,
+            iso.get("primaryOperatorBbox"),
+            iso.get("primaryInstanceId"),
+            inst_masks,
+        )
+        return helper_cats
+
+    def warmup_engines(self, engines: list[str] | None = None) -> dict[str, Any]:
+        """Pre-warm ANE worker, CoreML depth, and Python MediaPipe Hands so first user frame is instant."""
+        t_start = time.perf_counter()
+        warmed: list[dict[str, Any]] = []
+        skipped: list[str] = []
+
+        # Create a small valid synthetic JPEG in memory (zero camera dependency)
+        dummy_jpeg: bytes | None = None
+        if self._has_cv2 and self._has_numpy:
+            try:
+                import cv2
+                import numpy as np
+
+                img = np.full((180, 320, 3), 36, dtype=np.uint8)
+                cv2.circle(img, (160, 90), 34, (140, 120, 110), -1)
+                ok_enc, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                if ok_enc:
+                    dummy_jpeg = buf.tobytes()
+            except Exception:
+                dummy_jpeg = None
+
+        if dummy_jpeg is None:
+            return {
+                "ok": True,
+                "warmed": [],
+                "skipped": ["no-cv2-jpeg-encoder"],
+                "totalMs": round((time.perf_counter() - t_start) * 1000.0, 1),
+            }
+
+        req_set = {str(e).strip() for e in (engines or []) if str(e).strip()}
+
+        # 1. Warm Apple Vision ANE worker + CoreML depth in one batched IPC call
+        if self._apple_vision.available():
+            ane_tasks: list[str] = []
+            if not req_set:
+                ane_tasks = ["person-instances", "body2d", "face"]
+                da2_plug = self.registry.get("backend:da2-coreml")
+                if da2_plug and da2_plug.is_available():
+                    ane_tasks.append("coreml-depth")
+            else:
+                ane_map = {
+                    "backend:apple-vision-person-instances": "person-instances",
+                    "backend:apple-vision-body2d": "body2d",
+                    "backend:apple-vision-face": "face",
+                    "backend:apple-vision-hands": "hands",
+                    "backend:da2-coreml": "coreml-depth",
+                    "backend:da2-coreml-small": "coreml-depth-small",
+                }
+                for eid in req_set:
+                    if eid in ane_map and ane_map[eid] not in ane_tasks:
+                        ane_tasks.append(ane_map[eid])
+            if ane_tasks:
+                t0 = time.perf_counter()
+                try:
+                    res = self._apple_vision.infer(dummy_jpeg, ane_tasks, True)
+                    dt = round((time.perf_counter() - t0) * 1000.0, 1)
+                    warmed.append({"engine": "apple-vision-ane", "tasks": ane_tasks, "ms": dt, "ok": bool(res)})
+                except Exception as exc:
+                    skipped.append(f"apple-vision-ane:{exc}")
+        else:
+            skipped.append("apple-vision-ane:unavailable")
+
+        # 2. Warm Python 3D MediaPipe Hands (in subprocess worker or in-process)
+        want_mp_hands = (not req_set) or ("backend:mediapipe-hands" in req_set)
+        mp_plug = self.registry.get("backend:mediapipe-hands")
+        if want_mp_hands and mp_plug is not None and mp_plug.is_available():
+            t0 = time.perf_counter()
+            try:
+                dummy_ctx = InferContext(
+                    raw_jpeg=dummy_jpeg,
+                    infer_jpeg=dummy_jpeg,
+                    mirror_x=True,
+                    edge_threshold=90,
+                    dark_room_boost=False,
+                    open_vocab_prompts=[],
+                    vlm_prompt="",
+                    routing_snap={},
+                    req_tasks={"hands"},
+                    model_params={},
+                    requested_signals=set(),
+                )
+                if (
+                    self._ml_supervisor is not None
+                    and mp_plug.worker_pool in ("worker-onnx", "worker-heavy")
+                ):
+                    self._exec_plugin_in_worker(mp_plug, dummy_ctx)
+                elif mp_plug.infer_fn is not None:
+                    mp_plug.infer_fn(dummy_ctx, {})
+                dt = round((time.perf_counter() - t0) * 1000.0, 1)
+                warmed.append({"engine": "backend:mediapipe-hands", "ms": dt, "ok": True})
+            except Exception as exc:
+                skipped.append(f"backend:mediapipe-hands:{exc}")
+        elif want_mp_hands:
+            skipped.append("backend:mediapipe-hands:unavailable")
+
+        return {
+            "ok": True,
+            "warmed": warmed,
+            "skipped": skipped,
+            "totalMs": round((time.perf_counter() - t_start) * 1000.0, 1),
+        }
+
+    # ------------------------------------------------------------------
     # Pluggable Inference Dispatch (Zero Hardcoded if/elif!)
     # ------------------------------------------------------------------
     def _run_apple_vision_batch(self, av_tasks: list[str], ctx: InferContext, patch: dict[str, Any]) -> float | None:
@@ -2110,43 +2442,69 @@ class PerceptionRouter:
         seg_p = ctx.params_for("backend:apple-vision-seg", "segmentation")
         depth_primary = str((ctx.routing_snap.get("depth") or {}).get("primaryEngineId") or "backend:da2-coreml")
         depth_p = ctx.params_for(depth_primary, "depth")
-        t0 = time.perf_counter()
-        av_res = self._apple_vision.infer(
-            ctx.infer_jpeg,
-            av_tasks,
-            ctx.mirror_x,
-            max_hands=int(hands_p["maxHands"]) if isinstance(hands_p.get("maxHands"), (int, float)) else None,
-            ocr_level=str(ocr_p["ocrLevel"]) if isinstance(ocr_p.get("ocrLevel"), str) else None,
-            ocr_lang_correction=(
-                bool(ocr_p["ocrLangCorrection"]) if isinstance(ocr_p.get("ocrLangCorrection"), bool) else None
-            ),
-            seg_quality=str(seg_p["segQuality"]) if isinstance(seg_p.get("segQuality"), str) else None,
-            requested_signals=sorted(ctx.requested_signals) if ctx.requested_signals else None,
-            depth_temporal_alpha=(
-                float(depth_p["temporalAlpha"]) if isinstance(depth_p.get("temporalAlpha"), (int, float)) else None
-            ),
-            depth_near_percentile=(
-                float(depth_p["nearPercentile"]) if isinstance(depth_p.get("nearPercentile"), (int, float)) else None
-            ),
-            depth_far_percentile=(
-                float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
-            ),
-        )
-        dt_ms = (time.perf_counter() - t0) * 1000.0
-        if av_res:
-            self._apply_apple_vision_result(av_res, dt_ms, patch, av_tasks)
-            if av_res.get("depth") is not None:
-                patch.setdefault("_auditMeta", {})["depth"] = {
-                    "appliedParams": {
-                        "temporalAlpha": float(depth_p.get("temporalAlpha", 0.36)),
-                        "nearPercentile": float(depth_p.get("nearPercentile", 2.0)),
-                        "farPercentile": float(depth_p.get("farPercentile", 98.0)),
-                        "aneTask": next((t for t in av_tasks if t.startswith("coreml-depth")), "coreml-depth"),
-                    },
-                    "ignoredParams": [],
-                }
-            return dt_ms
-        return None
+
+        def _invoke(jpeg_payload: bytes, task_subset: list[str]) -> float | None:
+            if not task_subset:
+                return None
+            t0 = time.perf_counter()
+            av_res = self._apple_vision.infer(
+                jpeg_payload,
+                task_subset,
+                ctx.mirror_x,
+                max_hands=int(hands_p["maxHands"]) if isinstance(hands_p.get("maxHands"), (int, float)) else None,
+                ocr_level=str(ocr_p["ocrLevel"]) if isinstance(ocr_p.get("ocrLevel"), str) else None,
+                ocr_lang_correction=(
+                    bool(ocr_p["ocrLangCorrection"]) if isinstance(ocr_p.get("ocrLangCorrection"), bool) else None
+                ),
+                seg_quality=str(seg_p["segQuality"]) if isinstance(seg_p.get("segQuality"), str) else None,
+                requested_signals=sorted(ctx.requested_signals) if ctx.requested_signals else None,
+                depth_temporal_alpha=(
+                    float(depth_p["temporalAlpha"]) if isinstance(depth_p.get("temporalAlpha"), (int, float)) else None
+                ),
+                depth_near_percentile=(
+                    float(depth_p["nearPercentile"]) if isinstance(depth_p.get("nearPercentile"), (int, float)) else None
+                ),
+                depth_far_percentile=(
+                    float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
+                ),
+            )
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            if av_res:
+                self._apply_apple_vision_result(av_res, dt_ms, patch, task_subset)
+                if av_res.get("depth") is not None:
+                    patch.setdefault("_auditMeta", {})["depth"] = {
+                        "appliedParams": {
+                            "temporalAlpha": float(depth_p.get("temporalAlpha", 0.36)),
+                            "nearPercentile": float(depth_p.get("nearPercentile", 2.0)),
+                            "farPercentile": float(depth_p.get("farPercentile", 98.0)),
+                            "aneTask": next((t for t in task_subset if t.startswith("coreml-depth")), "coreml-depth"),
+                        },
+                        "ignoredParams": [],
+                    }
+                return dt_ms
+            return None
+
+        # When Stage-0 masked out bystanders, run operator-centric ANE tasks (face/hands/body)
+        # on the bystander-masked image and keep scene-level tasks (CoreML depth, flow, OCR) on full frame.
+        if ctx.operator_isolated_jpeg is not None:
+            iso_task_names = {"face", "hands", "body2d", "body3d"}
+            iso_tasks = [t for t in av_tasks if t in iso_task_names]
+            scene_tasks = [t for t in av_tasks if t not in iso_task_names]
+            total_dt = 0.0
+            got_any = False
+            if scene_tasks:
+                d1 = _invoke(ctx.infer_jpeg, scene_tasks)
+                if d1 is not None:
+                    total_dt += d1
+                    got_any = True
+            if iso_tasks:
+                d2 = _invoke(ctx.operator_isolated_jpeg, iso_tasks)
+                if d2 is not None:
+                    total_dt += d2
+                    got_any = True
+            return total_dt if got_any else None
+
+        return _invoke(ctx.infer_jpeg, av_tasks)
 
     def _run_preprocess_inproc(
         self,
@@ -2381,7 +2739,7 @@ class PerceptionRouter:
                 )
                 self._record_latency(actual_pre_eng, float(pre_meta["addedLatencyMs"]))
 
-        # 1. Dispatch all active registered plugins
+        # 1. Stage-0 upstream operator isolation (runs ANE person-instances + body2d FIRST, masks bystanders!)
         ctx = InferContext(
             raw_jpeg=jpeg_bytes,
             infer_jpeg=infer_bytes,
@@ -2395,6 +2753,13 @@ class PerceptionRouter:
             model_params=eff_model_params,
             requested_signals=eff_requested_signals,
         )
+        stage0_internal_helpers = self._run_stage0_operator_isolation(
+            ctx,
+            patch,
+            routing_snap,
+            eff_model_params,
+        )
+        # 1b. Dispatch remaining active Stage-1 registered plugins
         self.registry.dispatch_infer(
             ctx,
             patch,
@@ -2432,12 +2797,17 @@ class PerceptionRouter:
                 patch,
                 force_subjects=force_subjects,
                 routing_snap=routing_snap,
+                img_bgr=ctx._bgr_image,
             )
 
         # Strip internal helper-only categories from response status/overlays so disabled user
         # categories stay clean while consumer models (like Solo People Lock) get rich detections.
-        if helper_modalities:
-            helper_set = {str(m).strip() for m in helper_modalities if isinstance(m, str) and m.strip()}
+        all_helpers = list(helper_modalities or [])
+        for sh in stage0_internal_helpers:
+            if sh not in all_helpers:
+                all_helpers.append(sh)
+        if all_helpers:
+            helper_set = {str(m).strip() for m in all_helpers if isinstance(m, str) and m.strip()}
             for hm in helper_set:
                 patch["activeEngines"].pop(hm, None)
                 patch["routingStatus"].pop(hm, None)
