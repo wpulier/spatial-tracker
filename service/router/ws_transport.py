@@ -178,14 +178,6 @@ class WsTransport:
             if ctrl_q is not None:
                 self._control_queues[websocket] = ctrl_q
 
-            if wants_control and self._on_control_connect_cb is not None and ctrl_q is not None:
-                try:
-                    snap = await asyncio.to_thread(self._on_control_connect_cb)
-                    if isinstance(snap, dict):
-                        ctrl_q.put_nowait(json.dumps(snap))
-                except Exception:
-                    pass
-
             async def _drain_queue(q: asyncio.Queue[str]) -> None:
                 try:
                     while not self._stop_event.is_set():
@@ -217,14 +209,25 @@ class WsTransport:
                 except Exception:
                     pass
 
-            tasks: set[asyncio.Task[Any]] = {asyncio.create_task(_receiver())}
-            if frame_q is not None:
-                tasks.add(asyncio.create_task(_drain_queue(frame_q)))
-            if ctrl_q is not None:
-                tasks.add(asyncio.create_task(_drain_queue(ctrl_q)))
-
+            tasks: set[asyncio.Task[Any]] = set()
             try:
+                # Guarantee hub.snapshot is ALWAYS delivered as frame #1 before draining
+                # any updates queued in ctrl_q during snapshot construction (preventing a
+                # late snapshot from ever overwriting newer state).
+                if wants_control and self._on_control_connect_cb is not None:
+                    snap = await asyncio.to_thread(self._on_control_connect_cb)
+                    if isinstance(snap, dict):
+                        await websocket.send(json.dumps(snap))
+
+                tasks.add(asyncio.create_task(_receiver()))
+                if frame_q is not None:
+                    tasks.add(asyncio.create_task(_drain_queue(frame_q)))
+                if ctrl_q is not None:
+                    tasks.add(asyncio.create_task(_drain_queue(ctrl_q)))
+
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            except Exception:
+                pass
             finally:
                 for t in tasks:
                     t.cancel()

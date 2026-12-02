@@ -1777,7 +1777,14 @@ export function SpatialTrackerProvider({
         }
       },
     });
-    controlClient.connect({ wsPort: serviceHealthRef.current?.wsPort ?? null });
+    const curHealth = serviceHealthRef.current;
+    const controlWsSupported = curHealth
+      ? Boolean(curHealth.controlWsChannel === "control" || curHealth.ws?.controlChannel === "control")
+      : undefined;
+    controlClient.connect({
+      wsPort: curHealth?.wsPort ?? null,
+      controlWsSupported,
+    });
 
     const heartbeatTimer =
       project && typeof window !== "undefined"

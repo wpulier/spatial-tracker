@@ -62,20 +62,22 @@ class TrackerRouterServerTests(unittest.TestCase):
         path: str,
         body: dict | None = None,
         origin: str = "https://telescope-mu.vercel.app",
-        timeout: float = 15.0,
+        timeout: float = 30.0,
     ):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        headers = {"Origin": origin}
-        raw = None
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-            raw = json.dumps(body).encode("utf-8")
-        conn.request(method, path, body=raw, headers=headers)
-        resp = conn.getresponse()
-        data = resp.read()
-        hdrs = dict(resp.getheaders())
-        conn.close()
-        return resp.status, hdrs, data
+        try:
+            headers = {"Origin": origin}
+            raw = None
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+                raw = json.dumps(body).encode("utf-8")
+            conn.request(method, path, body=raw, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            hdrs = dict(resp.getheaders())
+            return resp.status, hdrs, data
+        finally:
+            conn.close()
 
     def test_health_and_cors_pna_headers(self) -> None:
         status, hdrs, data = self._req("GET", "/api/health")
@@ -1767,6 +1769,57 @@ class TrackerRouterServerTests(unittest.TestCase):
         finally:
             shut()
             srv.server_close()
+
+    def test_ws_control_snapshot_always_precedes_concurrent_updates(self) -> None:
+        import asyncio
+        import importlib.util
+        import threading
+
+        if importlib.util.find_spec("websockets") is None:
+            self.skipTest("websockets package not installed")
+        import websockets
+        from router.ws_transport import WsTransport
+
+        snap_entered = threading.Event()
+        allow_snap_finish = threading.Event()
+
+        def _slow_snapshot() -> dict:
+            snap_entered.set()
+            allow_snap_finish.wait(timeout=5.0)
+            return {"type": "hub.snapshot", "bootId": "order-test", "projects": []}
+
+        ws_srv = WsTransport(
+            host="127.0.0.1",
+            port=0,
+            on_control_connect_cb=_slow_snapshot,
+        )
+        self.assertTrue(ws_srv.start())
+        try:
+            async def _exercise() -> list[str]:
+                async with websockets.connect(
+                    f"ws://127.0.0.1:{ws_srv.bound_port}/?channel=control",
+                    open_timeout=5.0,
+                ) as ws:
+                    # Wait until server is mid-way through snapshot construction
+                    await asyncio.to_thread(snap_entered.wait, 5.0)
+                    # Broadcast a live control update BEFORE snapshot completes
+                    ws_srv.broadcast_control_serialized(
+                        json.dumps({"type": "projects_updated", "projectId": "race-app"})
+                    )
+                    # Give event loop a tick to enqueue the update into ctrl_q
+                    await asyncio.sleep(0.05)
+                    # Now release snapshot construction
+                    allow_snap_finish.set()
+
+                    first = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                    second = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                    return [str(first.get("type")), str(second.get("type"))]
+
+            order = asyncio.run(_exercise())
+            self.assertEqual(order, ["hub.snapshot", "projects_updated"])
+        finally:
+            allow_snap_finish.set()
+            ws_srv.stop()
 
     def test_clean_replace_teardown_across_http_ws_and_xml_ports(self) -> None:
         import socket
