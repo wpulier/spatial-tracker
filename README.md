@@ -1,19 +1,24 @@
 # Spatial Tracker (`@spatial-tracker/sdk` + Local Perception Hub `:8770`)
 
-Standalone, domain-agnostic real-time spatial perception hub and React/TypeScript SDK powering any independent web application — hand & 3D finger tracking, face/blendshapes/eye gaze, whole-body 3D mocap, monocular metric depth, segmentation, edges & lines, and Blackmagic SRT camera ingest.
+Standalone, domain-agnostic real-time spatial perception Hub and portable TypeScript/React SDK powering any independent web, desktop, or robotics application — hand & 3D finger tracking, face/52-blendshapes/eye gaze, whole-body 3D mocap, monocular metric depth, hair-alpha matting, open-vocab objects, audio/STT, and ultra-low-latency Blackmagic SRT camera ingest.
+
+See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the full system topology, process-isolation model, and step-by-step extension playbook (adding models, categories, frameworks, stacks, and apps).
 
 - **Local Perception Hub (`service/` on `:8770`)**:
   - Hosts the standalone **Spatial Tracker Studio** directly at `http://127.0.0.1:8770/studio/` (`Gym`, `Sandbox`, `Compare`, `Defaults`, `Powering`).
-  - Persists machine-wide defaults and connected projects in `~/.spatial-tracker/` (`tracker-defaults.json`, `tracker-projects.json`), independent of any project folder.
-  - Runs macOS native **Apple Vision ANE** (`VNDetectHumanBodyPose3DRequest`, `VNDetectHumanHandPoseRequest`, Face, 4-Person Segmentation), Python **ONNX CoreML / MLX / OpenCV** SOTA plugins, and isolated Blackmagic SRT ingest (`UDP :9720`, XML `:8772`).
-  - Streams live project/model/gesture updates over control-plane SSE (`GET /api/events`) so downstream apps reflect changes immediately on the next frame.
-- **Portable SDK (`@spatial-tracker/sdk`)**:
-  - Lightweight subpath entrypoints so apps only bundle what they use:
-    - `@spatial-tracker/sdk/provider` — `<SpatialTrackerProvider />`, `useSpatialTracker()`, `SpatialProjectManifest`, frame channel & kinematics.
+  - Persists machine-wide defaults and per-project overrides in `~/.spatial-tracker/` (`tracker-defaults.json`, `tracker-projects.json`), independent of any project folder.
+  - Keeps the `:8770` Hub parent lightweight (~40–65 MB RAM) by isolating heavy ML runtimes into split multiplexed subprocess pools (`realtime` for ONNX/MediaPipe/RTMLib/RVM/YOLOE/Silero/Zero-DCE++/YAMNet and `heavy` for MLX VLMs/STT/Grounding & PyTorch MPS) alongside the native macOS **Apple Vision ANE** worker (`service/native/`) and Blackmagic SRT ingest (`UDP :9720`, XML `:8772`, VMC OSC `:39539`).
+  - Pushes live project, default, and Blackmagic status updates over `:8771/?channel=control` WebSocket (origin-guarded, `hub.snapshot`-first) with automatic `/api/events` SSE fallback.
+- **Canonical Cross-Language Manifest (`manifest/`)**:
+  - Single source of truth (`manifest/spatial-tracker-manifest.json` + generated `src/core/generated-manifest.ts`) unifying Python plugins, worker pool routing, download keys, and TypeScript capabilities (`make manifest-sync` / `make manifest-check`).
+- **Portable, Zero-Bloat SDK (`@spatial-tracker/sdk`)**:
+  - Backed by a headless, zero-React `TrackerStore` (`src/runtime/tracker-store.ts`) + thin SSR-safe React 19 `useSyncExternalStore` provider (~143 LOC) with lazy-loaded Lab/Benchmark code (`LabBenchmarkController`).
+  - Lightweight subpath entrypoints guarded by a TypeScript AST transitive bundle check (`src/boundary.test.ts`):
+    - `@spatial-tracker/sdk/provider` — `<SpatialTrackerProvider />`, `useSpatialTracker()`, `useSpatialTrackerActions()`, headless `TrackerStore`, `SpatialProjectManifest`, frame channel & kinematics.
     - `@spatial-tracker/sdk/overlay` — `<TrackerServiceBadge />`, `<ProjectGestureBar />`, `<SpatialOverlayCanvas />`, `<HandOrthoTriViewCanvas />`, `<ActiveGesturePill />`.
     - `@spatial-tracker/sdk/phone` — `<SpatialTrackerPhoneSender />` (WebRTC mobile camera sender).
     - `@spatial-tracker/sdk/avatar` — `<AvatarMirror3DStage />` (optional Three.js / VRM stage).
-  - **Graceful Online / Offline Awareness**: When `http://127.0.0.1:8770` is live, apps automatically use local ANE/CoreML/Blackmagic quality and sync with `~/.spatial-tracker/`. When `:8770` is offline (e.g. deployed on Vercel or without the local hub running), apps seamlessly run on-device in the browser via MediaPipe/WebGPU and surface a calm `"On-Device"` / `"Not Live"` status pill.
+  - **Graceful Online / Offline Awareness**: Automatically uses local ANE/CoreML/MLX/Blackmagic when `:8770` is live, and falls back seamlessly to on-device browser MediaPipe/WebGPU when offline.
 
 ---
 
@@ -79,11 +84,15 @@ export function Root({ children }: { children: React.ReactNode }) {
 
 ```tsx
 import { useEffect } from "react";
-import { useSpatialTracker } from "@spatial-tracker/sdk/provider";
+import {
+  useSpatialTracker,
+  useSpatialTrackerActions,
+} from "@spatial-tracker/sdk/provider";
 import { TrackerServiceBadge } from "@spatial-tracker/sdk/overlay";
 
 export function Workspace() {
   const tracker = useSpatialTracker();
+  const actions = useSpatialTrackerActions(); // Referentially stable; never re-renders on telemetry ticks
 
   useEffect(() => {
     return tracker.channel.subscribe((frame) => {
@@ -94,12 +103,27 @@ export function Workspace() {
   return (
     <header>
       <TrackerServiceBadge projectId="my-app" theme="light" minimal />
+      <button type="button" onClick={() => void actions.smartStart()}>
+        Start
+      </button>
     </header>
   );
 }
 ```
 
-### 3. Tailwind CSS v4 scanning
+### 3. Headless (Non-React) Usage
+
+```ts
+import { TrackerStore } from "@spatial-tracker/sdk/provider";
+
+const store = new TrackerStore({ project: MY_PROJECT });
+store.mount();
+const unsub = store.channel.subscribe((frame) => {
+  /* handle 30-60 fps SpatialFrame */
+});
+```
+
+### 4. Tailwind CSS v4 Scanning
 
 Add `@source` in your app's CSS so Tailwind compiles utility classes used by SDK components:
 
@@ -110,8 +134,11 @@ Add `@source` in your app's CSS so Tailwind compiles utility classes used by SDK
 
 ---
 
-## Verification
+## Verification & Maintenance
 
 ```bash
-make check
+make check          # Manifest drift + tsc --noEmit + Vitest (incl. AST bundle guard) + Studio build + Python tests
+make manifest-sync  # Regenerate manifest/spatial-tracker-manifest.json & src/core/generated-manifest.ts
+make audit          # Hardware contract audit across all local backend models
+make stress         # Live HTTP/1.1 parity + 3-lane contention + --replace recovery benchmark
 ```
