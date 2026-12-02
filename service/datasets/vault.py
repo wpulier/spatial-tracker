@@ -26,6 +26,7 @@ from router.engine_router import resolve_tracker_data_dir
 
 from .clip_status import clip_status
 from .rubric import evaluate_rubric
+from .context import CLIP_FIELDS, clip_context, save_clip_context
 from .runs import ensure_as_recorded_run
 from .studies import (
     append_log,
@@ -645,15 +646,30 @@ class DatasetVault:
                 }
                 study_d = study_dir(self.root, study_ref["projectId"], study_ref["surface"], study_ref["id"])
                 if load_study(study_d) is None:
+                    labels = sm.get("studyLabels") if isinstance(sm.get("studyLabels"), dict) else None
                     create_study(
                         self.root,
                         {
                             **study_ref,
                             "title": sm.get("studyTitle"),
                             "question": sm.get("studyQuestion") or "Not written yet: what should this footage answer?",
+                            **({"labels": labels} if labels else {}),
+                            **({"defaultsTarget": sm["defaultsTarget"]} if isinstance(sm.get("defaultsTarget"), dict) else {}),
                         },
                         by=str(sm.get("recordedBy") or "recorder"),
                     )
+                else:
+                    # A study started from a goal (no recording yet) learns where its defaults live from
+                    # its first Gym recording; an existing target is never replaced.
+                    from .scenario_defaults import valid_target
+                    from .studies import _write_study_doc
+
+                    existing = load_study(study_d) or {}
+                    target = valid_target(sm.get("defaultsTarget"))
+                    if target and not existing.get("defaultsTarget"):
+                        existing["defaultsTarget"] = target
+                        _write_study_doc(study_d, existing)
+                        append_log(study_d, "definition_updated", fields="defaultsTarget", by=str(sm.get("recordedBy") or "recorder"))
                 wanted = str(sm.get("studyRequest") or "").strip()
                 request_counts = None
                 for r in (load_study(study_d) or {}).get("requests") or []:
@@ -765,6 +781,9 @@ class DatasetVault:
             )
             if study_d is not None:
                 attach_clip(study_d, cid, request_id=request_id, by=str(sm.get("recordedBy") or ""))
+            # What the person was trying to do and what felt wrong, if they said; absent stays absent.
+            if isinstance(meta_doc.get("context"), dict):
+                save_clip_context(target, meta_doc["context"], by=str(sm.get("recordedBy") or "recorder"))
             ensure_as_recorded_run(target)
             _start_playback_copy(target, raw_dest, "playback.mp4")
             if ov_dest is not None:
@@ -1194,6 +1213,25 @@ class DatasetVault:
                 "timeline": tl,
                 "rubricReport": rubric,
             }
+
+    def get_context(self, dataset_id: str) -> dict[str, Any]:
+        found = self.find_dataset(dataset_id)
+        if not found:
+            return {"ok": False, "error": f"Dataset '{dataset_id}' not found"}
+        return {"ok": True, "datasetId": dataset_id, "context": clip_context(found[1])}
+
+    def set_context(self, dataset_id: str, patch: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+        """The person's own words about a recording: what they were trying to do, what felt wrong."""
+        if not isinstance(patch, dict) or not any(k in patch for k in CLIP_FIELDS):
+            return {"ok": False, "error": f"Send one or more of: {', '.join(CLIP_FIELDS)}"}
+        with self._lock:
+            found = self.find_dataset(dataset_id)
+            if not found:
+                return {"ok": False, "error": f"Dataset '{dataset_id}' not found"}
+            stage, d = found
+            ctx = save_clip_context(d, patch, by=by)
+            self._changed(d, stage)
+            return {"ok": True, "datasetId": dataset_id, "context": ctx}
 
     def update_meta(self, dataset_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         """Update dataset metadata (`title`, `description`, `tags`, `datasetSplit`, `evalDefaults`)."""

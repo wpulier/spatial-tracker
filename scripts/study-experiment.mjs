@@ -10,6 +10,10 @@
  *
  *   node scripts/study-experiment.mjs --study <ref> --promote-run <runId> --goal <goal.json> [--force]
  *        writes a winning run's settings into the app's defaults file and syncs the hub project
+ *   node scripts/study-experiment.mjs --study tracker/gym/<scenario|stack> --promote-run <runId> [--force]
+ *        Gym studies: into that scenario's or stack's saved defaults, through the hub
+ *   node scripts/study-experiment.mjs --study <app ref> --promote-run <runId> --goal <goal.json> --propose-upstream [--stack <id>]
+ *        a project's win, proposed back to the Gym stack it's built on as a ready-to-run experiment
  *
  * Replay: offline full-stack replay of each config through eval-footage (settings and gesture
  * remaps replay from the landmark cache; a model swap needs the hub once per model). The hub grades
@@ -53,6 +57,8 @@ function parseArgs(argv) {
     else if (a === "--allow-dirty") o.allowDirty = true;
     else if (a === "--promote-run") o.promoteRun = next();
     else if (a === "--force") o.force = true;
+    else if (a === "--propose-upstream") o.proposeUpstream = true;
+    else if (a === "--stack") o.upstreamStack = next();
     else if (a === "--json") o.json = true;
   }
   if (!o.study) throw new Error("--study <project/surface/study> is required");
@@ -73,6 +79,12 @@ function loadGoal(goalPath) {
     baselineRecipe: baselineRecipePath ? JSON.parse(fs.readFileSync(baselineRecipePath, "utf8")) : {},
     adapterPath: rel(goal.replay?.adapter),
   };
+}
+
+/** Same rule as service/datasets/context.py is_placeholder: a recording-made study has no goal until a person writes one. */
+function isPlaceholderQuestion(q) {
+  const s = String(q ?? "").trim();
+  return !s || s.startsWith("Not written yet");
 }
 
 const runIdFor = (expId, configId, prefix = "exp") =>
@@ -98,7 +110,7 @@ function replayClip(clip, config, ctx) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "study-exp-"));
   const recipeFile = path.join(tmp, "recipe.json");
   fs.writeFileSync(recipeFile, JSON.stringify(config.recipe, null, 2));
-  const replay = ctx.goal?.goal?.replay || {};
+  const replay = ctx.goal?.goal?.replay || ctx.studyReplay || {};
   const args = [
     path.join(REPO_ROOT, "scripts", "eval-footage.mjs"),
     clip.dir,
@@ -146,8 +158,24 @@ async function runExperiment(o) {
   fs.mkdirSync(path.join(studyDir, "experiments"), { recursive: true });
   fs.writeFileSync(path.join(studyDir, "experiments", `${spec.id}.json`), JSON.stringify(spec, null, 2));
 
+  // No goal, no experiment: results against an unstated goal can't say what got better.
+  if (isPlaceholderQuestion(study.question)) {
+    throw new Error(
+      `Study ${o.study} has no goal yet ("${study.question}"). Ask the person what it should find out and save it (POST /api/studies/${o.study}/definition {"question", "success"}) before experimenting.`,
+    );
+  }
   const goal = loadGoal(o.goalPath);
-  const baselineRecipe = o.recipePath ? JSON.parse(fs.readFileSync(o.recipePath, "utf8")) : goal?.baselineRecipe || {};
+  let baselineRecipe = o.recipePath ? JSON.parse(fs.readFileSync(o.recipePath, "utf8")) : goal?.baselineRecipe || null;
+  let baselineSha = null;
+  // Gym studies: the baseline is the scenario's saved defaults, read live from the hub.
+  if (!baselineRecipe && study.defaultsTarget) {
+    const cur = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/defaults`);
+    baselineRecipe = cur.recipe;
+    baselineSha = cur.sha || null;
+  }
+  if (!baselineRecipe) {
+    throw new Error("No baseline: pass --goal <app>/qa/<surface>.goal.json (its baselineRecipe) or --recipe <defaults.json>.");
+  }
   const repoState = getGitRepoState(REPO_ROOT);
   const consumerState = goal ? getGitRepoState(goal.goalDir) : null;
   const reproducibility = repoState.dirty || consumerState?.dirty ? "UNREPRODUCIBLE_DIRTY" : "CLEAN_COMMIT";
@@ -172,7 +200,7 @@ async function runExperiment(o) {
   if (!clips.length) throw new Error(`Study ${o.study} has no gold (VALID) footage yet; experiments only run on gold.`);
 
   const configs = expandExperiment(spec, baselineRecipe);
-  const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty };
+  const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty, studyReplay: study.replay || null };
   const scores = {}; // configId -> clipId -> score.json
   for (const config of configs) {
     scores[config.id] = {};
@@ -281,6 +309,7 @@ async function runExperiment(o) {
         summary: [r.summary, ...(r.notes || [])].filter(Boolean).join(" · ") || null,
         hypothesis: spec.hypothesis || null,
         goal: o.goalPath || null,
+        baselineSha,
         reproducibility,
         scorerVersion: SCORER_VERSION,
         tool: "study-experiment (offline replay)",
@@ -347,7 +376,113 @@ async function runExperiment(o) {
   return result;
 }
 
+/** Gym studies promote through the hub, into the scenario's saved defaults (scenario_defaults.py). */
+async function promoteThroughHub(o) {
+  const res = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/promote`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ runId: o.promoteRun, force: Boolean(o.force), by: "study-experiment" }),
+  });
+  console.log(`Promoted ${o.promoteRun} into ${res.label}:\n- ${(res.changes || []).map((c) => `${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("\n- ")}`);
+  if (res.forcedPast?.length) console.log(`Forced past: ${res.forcedPast.join("; ")}`);
+  console.log("Studio picks it up live (the hub broadcasts defaults_updated); the Gym scenario now runs with it.");
+}
+
+/**
+ * A project's win, proposed back to the tracker (docs/QA_STUDIES.md §14). The changes a winning app run
+ * made to its defaults become a ready-to-run experiment in the Gym study of the stack the app is built on
+ * (tracker/gym/<stackId>), with a note in both studies and a footage request. Nothing changes in the
+ * stack until that experiment wins on the stack's own gold footage and is promoted there.
+ */
+async function proposeUpstream(o) {
+  const goal = loadGoal(o.goalPath);
+  if (!goal?.baselineRecipe) throw new Error("--propose-upstream needs --goal <app>/qa/<surface>.goal.json (its baselineRecipe is what the run changed)");
+  const refs = listVaultDatasets({ study: o.study });
+  const run = refs.map((r) => readJson(path.join(r.dir, "runs", o.promoteRun, "run.json"))).find(Boolean);
+  if (!run?.config?.recipe) throw new Error(`No run '${o.promoteRun}' with a recipe in study ${o.study}`);
+  const source = readJson(path.join(studyDirFor(o.study), "study.json")) || {};
+  const log = fs.existsSync(path.join(studyDirFor(o.study), "log.jsonl"))
+    ? fs.readFileSync(path.join(studyDirFor(o.study), "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    : [];
+  const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
+  if (!entry?.promotable && !o.force) {
+    throw new Error(`Run ${o.promoteRun} isn't a promotable winner in ${o.study} (verdict: ${entry?.verdict || "not logged"}). Only proven wins are proposed upstream (--force overrides).`);
+  }
+  const stackId = o.upstreamStack || run.config.recipe.activeStackId || goal.baselineRecipe.activeStackId;
+  if (!stackId) throw new Error("Which Gym stack is this app built on? Its defaults name no activeStackId; pass --stack <stackId>.");
+  const { changes } = promotedDefaults(goal.baselineRecipe, run.config.recipe);
+  const portable = changes.filter((c) => c.path !== "calibrationOverrides.mirrorX" && c.path !== "activeStackId");
+  if (!portable.length) throw new Error("That run changed nothing a Gym stack holds.");
+  const axes = { settings: {}, bindings: {} };
+  for (const c of portable) {
+    const m = /^actionBindings\.([^.]+)\.primitiveId$/.exec(c.path);
+    if (m) axes.bindings[m[1]] = [c.to];
+    else axes.settings[c.path] = [c.to];
+  }
+  const project = String(o.study).split("/")[0];
+  const what = portable.map((c) => `${c.path} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("; ");
+  const gymRef = `tracker/gym/${stackId}`;
+  const hub = o.trackerUrl;
+  // The Gym scenario that stack plays in (sky-navigation → stack-sky-nav), from the saved defaults if known.
+  const hubDefaults = await fetch(`${hub}/api/defaults`).then((r) => r.json()).catch(() => ({}));
+  const stackScenario = (hubDefaults?.defaults?.stacks || []).find((s) => s?.id === stackId)?.gymScenarioId || "";
+  const exists = await fetch(`${hub}/api/studies/${gymRef}/record.json`).then((r) => r.ok).catch(() => false);
+  if (!exists) {
+    await hubJson(`${hub}/api/studies`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        projectId: "tracker",
+        surface: "gym",
+        id: stackId,
+        title: `Gym stack · ${stackId}`,
+        question: `Does ${project}'s winning change (${what}) also improve the ${stackId} stack on the Gym's own footage?`,
+        success: `It wins on this stack's gold footage under the same gate it passed in ${o.study}, so it can ship in the stack (and to every app built on it).`,
+        labels: source.labels ? { kinds: source.labels.kinds, mode: source.labels.mode } : undefined,
+        scorer: source.scorer,
+        defaultsTarget: { kind: "gym-stack", stackId, scenarioId: stackScenario },
+        by: "study-experiment",
+      }),
+    });
+  }
+  const specId = `upstream-${project}-${o.promoteRun}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 80);
+  const spec = {
+    id: specId,
+    hypothesis: `From ${o.study} run ${o.promoteRun} (${entry?.verdict || "forced"}): ${what}. It should help ${stackId} too.`,
+    mode: "grid",
+    axes: Object.fromEntries(Object.entries(axes).filter(([, v]) => Object.keys(v).length)),
+    source: { study: o.study, runId: o.promoteRun, verdict: entry?.verdict || null },
+  };
+  const expDir = path.join(studyDirFor(gymRef), "experiments");
+  fs.mkdirSync(expDir, { recursive: true });
+  fs.writeFileSync(path.join(expDir, `${specId}.json`), JSON.stringify(spec, null, 2));
+  const post = (ref, body) =>
+    hubJson(`${hub}/api/studies/${ref}/log`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ by: "study-experiment", ...body }) });
+  await post(gymRef, { event: "note", text: `Upstream proposal from ${o.study} (run ${o.promoteRun}, ${entry?.verdict || "forced"}): ${what}. Experiment ready: experiments/${specId}.json.` });
+  await post(o.study, { event: "note", text: `Proposed upstream to Gym stack ${stackId} (${gymRef}): ${what}.` });
+  await hubJson(`${hub}/api/studies/${gymRef}/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ask: `In the Gym, on the ${stackId} stack: the same moves as ${o.study}'s footage (${(source.labels?.kinds || []).join(", ") || "its label kinds"}), plus stretches where nothing should fire.`,
+      why: `Validate ${project}'s change on this stack's own footage before it ships in the stack.`,
+      by: "study-experiment",
+    }),
+  }).catch(() => {});
+  console.log(`Proposed upstream to ${gymRef}: ${what}`);
+  console.log(`Run it once that study has gold footage:\n  node scripts/study-experiment.mjs --study ${gymRef} --experiment ${specId}`);
+  console.log(`A win there promotes into the stack:\n  node scripts/study-experiment.mjs --study ${gymRef} --promote-run <runId>`);
+}
+
 async function promoteRun(o) {
+  if (o.proposeUpstream) return proposeUpstream(o);
+  const study = readJson(path.join(studyDirFor(o.study), "study.json")) || {};
+  if (study.defaultsTarget && !o.goalPath) return promoteThroughHub(o);
+  // An app study promotes into the app's defaults file, and only from a good arena.
+  const rec = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/record.json`).catch(() => null);
+  if (rec && !rec.readiness?.arenaReady && !o.force) {
+    throw new Error(`Study ${o.study} isn't a good arena yet (${(rec.readiness?.missing || []).join("; ")}). Pass --force to promote anyway.`);
+  }
   const goal = loadGoal(o.goalPath);
   if (!goal?.baselineRecipePath) throw new Error("--promote-run needs --goal <goal.json> (its baselineRecipe is the defaults file to update)");
   const refs = listVaultDatasets({ study: o.study });

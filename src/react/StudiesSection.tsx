@@ -7,7 +7,7 @@
  * and a link to its review page. Expanding a row lists the footage (with each clip's gold state and
  * labelling link), lets you add footage recorded outside the app, and shows the baseline command.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ExternalLink, Plus, Upload } from "lucide-react";
 import { useSpatialTracker } from "./provider";
 import {
@@ -23,6 +23,7 @@ import {
 } from "./datasets/studies-api";
 
 const READINESS_STYLE: Record<StudyReadinessState, string> = {
+  "needs-context": "bg-rose-500/12 text-rose-300",
   ready: "bg-emerald-500/12 text-emerald-300",
   "needs-baseline": "bg-sky-500/12 text-sky-300",
   "needs-gold": "bg-amber-500/12 text-amber-300",
@@ -120,11 +121,32 @@ function AddFootage({ study, serviceUrl, onDone }: { study: StudySummary; servic
   );
 }
 
-function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: string; surfaces: string[]; serviceUrl: string; onDone: () => void }) {
+/** What a new study starts with when it's created from a particular place (e.g. the Gym's current scenario). */
+export interface NewStudyDefaults {
+  surface?: string;
+  kinds?: string[];
+  defaultsTarget?: Record<string, string>;
+  /** Shown above the form: what the new study will be tied to. */
+  note?: string;
+}
+
+function NewStudyForm({
+  projectId,
+  surfaces,
+  serviceUrl,
+  onDone,
+  defaults,
+}: {
+  projectId: string;
+  surfaces: string[];
+  serviceUrl: string;
+  onDone: (id: string) => void;
+  defaults?: NewStudyDefaults;
+}) {
   const [title, setTitle] = useState("");
   const [question, setQuestion] = useState("");
-  const [surface, setSurface] = useState(surfaces[0] ?? "app");
-  const [kinds, setKinds] = useState("select, dismiss");
+  const [surface, setSurface] = useState(defaults?.surface ?? surfaces[0] ?? "app");
+  const [kinds, setKinds] = useState((defaults?.kinds?.length ? defaults.kinds : ["select", "dismiss"]).join(", "));
   const [mode, setMode] = useState<"event_windows" | "frame_exact">("event_windows");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,16 +162,18 @@ function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: 
       title: title.trim(),
       question: question.trim(),
       labels: { mode, kinds: kinds.split(",").map((k) => k.trim().toLowerCase().replace(/\s+/g, "_")).filter(Boolean) },
+      ...(defaults?.defaultsTarget ? { defaultsTarget: defaults.defaultsTarget } : {}),
       by: "Studio",
     });
     setBusy(false);
-    if (res.ok) onDone();
+    if (res.ok) onDone(id);
     else setError(res.error || "Couldn't create the study");
   };
 
   return (
     <div className="space-y-2.5 rounded-[20px] border border-white/[0.08] bg-white/[0.025] p-4">
       <div className="text-[13px] font-medium text-white">New study</div>
+      {defaults?.note && <div className="text-[11.5px] text-white/50">{defaults.note}</div>}
       <div className="grid gap-2 sm:grid-cols-2">
         <input aria-label="Study title" placeholder="Title, e.g. Two hands, one cursor" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
         <input aria-label="Screen" placeholder="Screen, e.g. motor" value={surface} onChange={(e) => setSurface(e.target.value)} className={inputCls} />
@@ -176,7 +200,25 @@ function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: 
   );
 }
 
-export function StudiesSection({ projectId }: { projectId: string }) {
+export function StudiesSection({
+  projectId,
+  title = "QA Studies",
+  blurb = "One question per study, answered with real footage. A recording counts once a person locks its gold labels.",
+  newStudyDefaults,
+  onCreated,
+  filter,
+  rowExtra,
+}: {
+  projectId: string;
+  title?: string;
+  blurb?: string;
+  newStudyDefaults?: NewStudyDefaults;
+  onCreated?: (studyId: string) => void;
+  /** Show only some studies (e.g. the Gym zone: the ones for the scenario on stage). */
+  filter?: (s: StudySummary) => boolean;
+  /** Extra controls at the end of a row (e.g. "Record here"). */
+  rowExtra?: (s: StudySummary) => ReactNode;
+}) {
   const tracker = useSpatialTracker();
   const [studies, setStudies] = useState<StudySummary[] | null | "unsupported">(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -194,17 +236,15 @@ export function StudiesSection({ projectId }: { projectId: string }) {
     };
   }, [projectId, tracker.serviceConnected, tracker.serviceUrl, tracker.qaRevision, reload]);
 
-  const list = Array.isArray(studies) ? studies : [];
+  const list = (Array.isArray(studies) ? studies : []).filter((s) => !filter || filter(s));
   const surfaces = [...new Set(list.map((s) => s.surface))];
 
   return (
     <div className="space-y-2.5" data-testid="studies-section">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div>
-          <div className="text-[12px] font-medium text-white/55">QA Studies</div>
-          <div className="text-[11px] text-white/38">
-            One question per study, answered with real footage. A recording counts once a person locks its gold labels.
-          </div>
+          <div className="text-[12px] font-medium text-white/55">{title}</div>
+          <div className="text-[11px] text-white/38">{blurb}</div>
         </div>
         {tracker.serviceConnected && studies !== "unsupported" && (
           <button type="button" onClick={() => setCreating((v) => !v)} className={buttonCls}>
@@ -228,9 +268,11 @@ export function StudiesSection({ projectId }: { projectId: string }) {
               projectId={projectId}
               surfaces={surfaces}
               serviceUrl={tracker.serviceUrl}
-              onDone={() => {
+              defaults={newStudyDefaults}
+              onDone={(id) => {
                 setCreating(false);
                 setReload((n) => n + 1);
+                onCreated?.(id);
               }}
             />
           )}
@@ -265,6 +307,7 @@ export function StudiesSection({ projectId }: { projectId: string }) {
                       </div>
                     </button>
                     <div className="flex items-center gap-2">
+                      {rowExtra?.(s)}
                       <a
                         href={studyPageUrl(tracker.serviceUrl, s)}
                         target="_blank"
@@ -286,6 +329,22 @@ export function StudiesSection({ projectId }: { projectId: string }) {
                   {isOpen && (
                     <div className="space-y-3 px-4 pb-4">
                       {s.readiness?.next && <div className="text-[11.5px] text-white/55">Next: {s.readiness.next}</div>}
+                      {(s.arena || []).length > 0 && (
+                        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2" data-testid={`study-arena-${s.id}`}>
+                          <div className="mb-1 text-[11.5px] font-medium text-white/70">
+                            {s.readiness?.arenaReady ? "A good arena for QA" : "Not a good arena for QA yet"}
+                          </div>
+                          {(s.arena || []).map((i) => (
+                            <div key={i.id} className="flex gap-2 text-[11.5px]">
+                              <span className={i.ok ? "text-emerald-300" : i.required ? "text-rose-300" : "text-amber-300"}>{i.ok ? "✓" : i.required ? "✗" : "!"}</span>
+                              <span className={i.ok ? "text-white/55" : "text-white/80"}>
+                                {i.label}
+                                {!i.ok && i.next ? <span className="text-white/45"> · {i.next}</span> : null}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <div className="space-y-1.5">
                         {(s.clips || []).length === 0 && <div className="text-[11.5px] text-white/40">No footage in this study yet.</div>}
                         {(s.clips || []).map((c) => (
@@ -293,6 +352,9 @@ export function StudiesSection({ projectId }: { projectId: string }) {
                             <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${CHIP_STYLE[c.chip]}`}>{c.chip}</span>
                             <span className="min-w-0 truncate text-white/80">{c.title}</span>
                             {c.asRecordedGrade && <span className="text-white/45">as recorded {c.asRecordedGrade}</span>}
+                            {(c.contextMissing || []).length > 0 && (
+                              <span className="text-[11px] text-rose-300/90">not said: {(c.contextMissing || []).map((k) => (k === "goal" ? "what you were trying" : "what felt wrong")).join(", ")}</span>
+                            )}
                             <span className="ml-auto flex gap-3 text-[11.5px]">
                               {c.chip !== "GOLD" && c.chip !== "INVALID" && (
                                 <a className="text-sky-300/90 hover:text-sky-200" href={clipPageUrl(tracker.serviceUrl, c.id).replace(/\/page$/, "/label")} target="_blank" rel="noreferrer">

@@ -8,8 +8,9 @@
 import * as aimHand from "./aim-hand.mjs";
 import * as gestureEvents from "./gesture-events.mjs";
 import * as holdStability from "./hold-stability.mjs";
+import * as readout from "./readout.mjs";
 
-const SCORERS = new Map([gestureEvents, holdStability, aimHand].map((m) => [m.id, m]));
+const SCORERS = new Map([gestureEvents, holdStability, aimHand, readout].map((m) => [m.id, m]));
 
 export function getScorer(name) {
   const key = String(name || gestureEvents.id);

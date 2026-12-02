@@ -5,3 +5,5 @@ opencv-python-headless>=4.10
 onnxruntime>=1.19
 mediapipe>=0.10.18
 websockets>=14.0
+# Frame sheets for drafting QA benchmarks (service/datasets/frame_sheets.py)
+pillow>=10.0

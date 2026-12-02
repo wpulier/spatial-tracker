@@ -368,6 +368,8 @@ export interface TrackerStoreActions {
     opts?: { loop?: boolean; playbackRate?: 0.5 | 1 | 1.5; autoPlay?: boolean },
   ) => Promise<void>;
   captureWebcamVideoClip: (durationMs?: number) => Promise<void>;
+  /** The loaded clip's current playback time (s), read per frame: sim-live traces stamp rows with it. */
+  getPlaybackTimeSec: () => number;
 
   selectAbcSuite: (suiteId: AbcSuiteId, autoLoadScenario?: boolean) => void;
   selectDynamicCompareSuite: (kind: "solo" | "stacked", targetId: string, dimensionId?: string) => void;

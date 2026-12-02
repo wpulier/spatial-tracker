@@ -1,15 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { Check, Circle, Flag, FolderOpen, Loader2, Square } from "lucide-react";
+import { Check, Circle, ExternalLink, Flag, FolderOpen, Loader2, Square } from "lucide-react";
+import { getGymRecordTarget, gymContextKey, gymStudyStamp, savedScenarioRecipe, type GymStudyStamp } from "../../core/gym-study";
+import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder } from "./dual-session-recorder";
+import { saveClipContext, studyPageUrl } from "./studies-api";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
 export interface SessionRecordControlProps {
   origin: "gym-capture" | "sandbox-capture";
   scenarioId?: string | null;
+  /** Shown as the Gym study's title when this recording creates it. */
+  scenarioTitle?: string | null;
   schemaId?: string;
   overlayCaptureRefs: MutableRefObject<SpatialOverlayCaptureRefs | null>;
   stageCanvasRef?: MutableRefObject<HTMLCanvasElement | null>;
@@ -29,6 +34,7 @@ function fmtElapsed(ms: number): string {
 export function SessionRecordControl({
   origin,
   scenarioId = null,
+  scenarioTitle = null,
   schemaId = "hand-4state-v1",
   overlayCaptureRefs,
   stageCanvasRef,
@@ -45,8 +51,12 @@ export function SessionRecordControl({
   const [traceCount, setTraceCount] = useState(0);
   const [flagCount, setFlagCount] = useState(0);
   const [flagFlash, setFlagFlash] = useState(false);
-  const [savedToast, setSavedToast] = useState<{ id: string; frames: number } | null>(null);
+  const [savedToast, setSavedToast] = useState<{ id: string; frames: number; study: GymStudyStamp | null } | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const studyRef = useRef<GymStudyStamp | null>(null);
+  // After a Gym recording: ask what the person was trying to do and what felt wrong (skippable;
+  // skipped answers stay explicitly "not given" and the study keeps asking).
+  const [ask, setAsk] = useState<{ id: string; goal: string; feelsWrong: string; state: "open" | "saving" | "saved" | "skipped" } | null>(null);
 
   useEffect(() => {
     mirrorRef.current = tracker.config.calibration.mirrorX;
@@ -89,6 +99,7 @@ export function SessionRecordControl({
   const handleStart = () => {
     setErrMsg(null);
     setSavedToast(null);
+    setAsk(null);
     const activeModels: Record<string, string> = {};
     for (const [cat, slot] of Object.entries(tracker.config.router)) {
       if (slot?.enabled && slot.primaryEngineId) {
@@ -96,6 +107,19 @@ export function SessionRecordControl({
       }
     }
     const labelBase = scenarioId ? `${origin === "gym-capture" ? "gym" : "sandbox"}-${scenarioId}` : origin;
+    // Gym recordings file into the study for what was running (tracker/gym/<scenario | stack>),
+    // with the full live settings so a winning experiment can be promoted back into them.
+    const stamp =
+      origin === "gym-capture" && scenarioId
+        ? gymStudyStamp(tracker.session, {
+            scenarioId,
+            scenarioTitle,
+            stackName: tracker.defaults.stacks.find((s) => s.id === tracker.session.activeStackId)?.name ?? null,
+            // The Gym zone's "Record into" choice for this scenario (a study started from a goal), if any.
+            studyId: getGymRecordTarget(gymContextKey(tracker.session, scenarioId)),
+          })
+        : null;
+    studyRef.current = stamp;
     const rec = new DualSessionRecorder({
       channel: tracker.channel,
       getOverlayRefs: () => overlayCaptureRefs.current,
@@ -115,6 +139,27 @@ export function SessionRecordControl({
           operatorLockMode: tracker.config.calibration.operatorLockMode,
         },
         tags: [origin === "gym-capture" ? "gym" : "sandbox", ...(scenarioId ? [scenarioId] : [])],
+        ...(stamp
+          ? {
+              projectId: stamp.projectId,
+              surface: stamp.surface,
+              study: stamp.study,
+              studyTitle: stamp.studyTitle,
+              studyLabels: stamp.studyLabels,
+              defaultsTarget: stamp.defaultsTarget,
+              recipe: stamp.recipe as unknown as Record<string, unknown>,
+              // What the scenario runs with on a fresh entry: the baseline, apart from anything tuned live.
+              savedRecipe: (savedScenarioRecipe(
+                tracker.session,
+                tracker.defaults,
+                scenarioId as string,
+                getOrFallbackGymScenario(scenarioId as string).soloActionBindings as never,
+              ) ?? undefined) as unknown as Record<string, unknown> | undefined,
+              performed: stamp.performed,
+              gym: stamp.gym,
+              recordedFrom: String(tracker.config.sourceKind ?? "camera"),
+            }
+          : {}),
       },
       onTick: (ms, frames, flags) => {
         setElapsedMs(ms);
@@ -147,7 +192,8 @@ export function SessionRecordControl({
       if (!uploaded.ok || !uploaded.datasetId) {
         throw new Error(uploaded.error || "Hub :8770 upload failed");
       }
-      setSavedToast({ id: uploaded.datasetId, frames: result.frameCount });
+      setSavedToast({ id: uploaded.datasetId, frames: result.frameCount, study: studyRef.current });
+      if (studyRef.current) setAsk({ id: uploaded.datasetId, goal: "", feelsWrong: "", state: "open" });
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to save dual capture");
     } finally {
@@ -170,7 +216,7 @@ export function SessionRecordControl({
         <button
           type="button"
           onClick={() => void handleStop()}
-          title="Stop recording and save Raw + Overlay + Live Trace to Untagged Datasets"
+          title={origin === "gym-capture" ? "Stop and save the original video, overlay and live trace into this scenario's QA study" : "Stop recording and save Raw + Overlay + Live Trace to Untagged Datasets"}
           className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-rose-100 hover:bg-rose-500/35"
         >
           <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
@@ -195,14 +241,16 @@ export function SessionRecordControl({
   }
 
   return (
-    <div className="inline-flex items-center gap-1.5">
+    <div className="relative inline-flex items-center gap-1.5">
       <button
         type="button"
         disabled={!tracker.running}
         onClick={handleStart}
         title={
           tracker.running
-            ? "Record Raw Original + Vision Overlay + Live Trace straight to Untagged Datasets"
+            ? origin === "gym-capture"
+              ? "Record the original video, overlay and live trace into this scenario's QA study (the zone under the stage picks which)"
+              : "Record Raw Original + Vision Overlay + Live Trace straight to Untagged Datasets"
             : "Start camera first to record a test session"
         }
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-medium transition ${
@@ -229,6 +277,86 @@ export function SessionRecordControl({
           <FolderOpen size={10} />
           Open →
         </button>
+      )}
+
+      {savedToast?.study && (
+        <a
+          href={studyPageUrl(tracker.serviceUrl, { projectId: savedToast.study.projectId, surface: savedToast.study.surface, id: savedToast.study.study })}
+          target="_blank"
+          rel="noreferrer"
+          title="This recording's QA study: its goal, gold status and what it still needs"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10.5px] text-white/75 hover:bg-white/[0.1]"
+        >
+          Study {savedToast.study.study} <ExternalLink size={10} />
+        </a>
+      )}
+
+      {ask && ask.state !== "skipped" && (
+        <div
+          data-testid="gym-context-ask"
+          className="absolute right-0 top-full z-40 mt-2 w-[320px] space-y-2 rounded-xl border border-white/15 bg-[#0b0e14]/95 p-3 text-[11.5px] text-white/85 shadow-xl"
+        >
+          {ask.state === "saved" ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-emerald-300">Saved with the recording.</span>
+              <button type="button" className="text-white/50 hover:text-white" onClick={() => setAsk(null)}>
+                Close
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="font-medium">In your words (agents read this; nothing is guessed)</div>
+              <label className="block space-y-1">
+                <span className="text-white/60">What were you trying to do?</span>
+                <textarea
+                  rows={2}
+                  value={ask.goal}
+                  onChange={(e) => setAsk({ ...ask, goal: e.target.value })}
+                  className="w-full rounded-md border border-white/15 bg-white/[0.05] px-2 py-1 text-white outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-white/60">What felt wrong? (&quot;nothing&quot; is a fine answer)</span>
+                <textarea
+                  rows={2}
+                  value={ask.feelsWrong}
+                  onChange={(e) => setAsk({ ...ask, feelsWrong: e.target.value })}
+                  className="w-full rounded-md border border-white/15 bg-white/[0.05] px-2 py-1 text-white outline-none"
+                />
+              </label>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  title="Leave them empty: the study will say they weren't given and keep asking"
+                  className="rounded-md px-2 py-1 text-white/55 hover:text-white"
+                  onClick={() => setAsk({ ...ask, state: "skipped" })}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  disabled={ask.state === "saving" || (!ask.goal.trim() && !ask.feelsWrong.trim())}
+                  className="rounded-md bg-white px-2.5 py-1 font-semibold text-[#07090F] disabled:opacity-40"
+                  onClick={async () => {
+                    setAsk({ ...ask, state: "saving" });
+                    const res = await saveClipContext(tracker.serviceUrl, ask.id, {
+                      ...(ask.goal.trim() ? { goal: ask.goal.trim() } : {}),
+                      ...(ask.feelsWrong.trim() ? { feelsWrong: ask.feelsWrong.trim() } : {}),
+                      by: "person (Studio Gym)",
+                    });
+                    if (res.ok) setAsk({ ...ask, state: "saved" });
+                    else {
+                      setErrMsg(res.error || "Couldn't save your notes");
+                      setAsk({ ...ask, state: "open" });
+                    }
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       {errMsg && (

@@ -27,3 +27,10 @@ test("explicit replay.tasks win, and tasks replay can't run are refused", () => 
   assert.deepEqual(buildInferSpec("h", true, telescope, ["face"]).tasks, ["hands", "face"]);
   assert.throws(() => buildInferSpec("h", true, telescope, ["pose"]), /sim-live/);
 });
+
+test("browser models replay as their backend build, marked as a stand-in", async () => {
+  const { replayEngine } = await import("./infer-spec.mjs");
+  assert.deepEqual(replayEngine("browser:mediapipe-hands"), { engine: "backend:mediapipe-hands", standIn: true });
+  assert.deepEqual(replayEngine("backend:apple-vision-hands"), { engine: "backend:apple-vision-hands", standIn: false });
+  assert.deepEqual(buildInferSpec("browser:mediapipe-hands", false).engines, { hands: "backend:mediapipe-hands" });
+});

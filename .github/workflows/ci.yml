@@ -35,6 +35,6 @@ jobs:
 
       - name: Verify canonical cross-language manifest parity & Python Perception Router tests
         run: |
-          python3 -m pip install --quiet numpy opencv-python-headless websockets
+          python3 -m pip install --quiet numpy opencv-python-headless websockets pillow
           python3 service/scripts/export_manifest.py --check
           python3 -m unittest discover -s service/tests -v

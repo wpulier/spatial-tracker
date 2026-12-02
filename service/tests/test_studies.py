@@ -101,6 +101,7 @@ class TestQaStudies(unittest.TestCase):
         self.assertEqual(js["status"], expect, js["reasons"])
         self.assertEqual(py["reasons"], js["reasons"])
         self.assertEqual(py["labelsSha256"], js["labelsSha256"])
+        self.assertEqual(py["labelsLocked"], js["labelsLocked"])
         return py
 
     def test_study_clip_walks_from_recording_to_gold_and_back_to_invalid(self) -> None:

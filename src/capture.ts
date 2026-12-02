@@ -33,3 +33,18 @@ export {
   type StudySummary,
 } from "./react/datasets/studies-api";
 export type { SpatialOverlayCaptureRefs } from "./react/SpatialOverlayCanvas";
+// Readouts: an app's own per-frame verdicts and limits, printed live and recorded into every trace.
+export {
+  checkPasses,
+  createReadout,
+  formatReadoutLine,
+  freshReadouts,
+  getReadoutBus,
+  type Readout,
+  type ReadoutCheck,
+  type ReadoutFrame,
+  type ReadoutInput,
+  type ReadoutLimit,
+  type ReadoutOptions,
+  type ReadoutSubject,
+} from "./core/readout";

@@ -720,6 +720,7 @@ export class TrackerStore {
       loadUploadedVideoFile: (file) => cam.loadUploadedVideoFile(file),
       loadVideoUrl: (url, name, opts) => cam.loadVideoUrl(url, name, opts),
       captureWebcamVideoClip: (durationMs) => cam.captureWebcamVideoClip(durationMs),
+      getPlaybackTimeSec: () => this.getPipeline().playbackTimeSec,
 
       // Lazy Lab / A/B/C Comparison
       selectAbcSuite: (suiteId, autoLoadScenario) => {

@@ -534,7 +534,13 @@ class PerceptionRouter:
         if not isinstance(payload, dict):
             return {"ok": False, "error": "Defaults payload must be a JSON object"}
         with self._lock:
-            self._defaults_state = dict(payload)
+            incoming = dict(payload)
+            # QA promotions write per-scenario Gym overrides on the hub. A client that predates them (an
+            # older Studio tab, an app on an older SDK) saves the whole document without that key: keep it.
+            prev = self._defaults_state or {}
+            if "gymScenarioOverrides" not in incoming and isinstance(prev.get("gymScenarioOverrides"), dict):
+                incoming["gymScenarioOverrides"] = prev["gymScenarioOverrides"]
+            self._defaults_state = incoming
             try:
                 self._defaults_path.parent.mkdir(parents=True, exist_ok=True)
                 self._defaults_path.write_text(json.dumps(self._defaults_state, indent=2), encoding="utf-8")
@@ -543,6 +549,29 @@ class PerceptionRouter:
             saved = dict(self._defaults_state)
         self.broadcast_control_event({"type": "defaults_updated", "updatedAtMs": int(time.time() * 1000)})
         return {"ok": True, "defaults": saved}
+
+    def update_defaults(self, mutate: Any) -> dict[str, Any]:
+        """Change the saved defaults in place (read, change, write under one lock), then tell every client.
+
+        `mutate(doc)` gets a copy of the current document and returns {"ok": True, "defaults": new_doc, ...}
+        or an error dict; nothing is written unless it says ok. Used by QA promotion, so a promoted
+        setting and a Studio save can't overwrite each other halfway.
+        """
+        with self._lock:
+            # No saved document yet means Studio runs on its factory defaults: start from an empty one.
+            # Studio lays a partial document over its factory defaults when it loads it.
+            current = json.loads(json.dumps(self._defaults_state)) if self._defaults_state else {"schemaVersion": 4}
+            res = mutate(current)
+            if not isinstance(res, dict) or not res.get("ok") or not isinstance(res.get("defaults"), dict):
+                return res if isinstance(res, dict) else {"ok": False, "error": "Defaults change failed"}
+            self._defaults_state = dict(res["defaults"])
+            try:
+                self._defaults_path.parent.mkdir(parents=True, exist_ok=True)
+                self._defaults_path.write_text(json.dumps(self._defaults_state, indent=2), encoding="utf-8")
+            except OSError as exc:
+                return {"ok": False, "error": f"Couldn't write the defaults file: {exc}"}
+        self.broadcast_control_event({"type": "defaults_updated", "updatedAtMs": int(time.time() * 1000)})
+        return res
 
     # ------------------------------------------------------------------
     # Control-Plane SSE Subscribers (Zero video frames; works in webcam mode!)
