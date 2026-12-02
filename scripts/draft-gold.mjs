@@ -130,7 +130,13 @@ function normalizeDraft(raw, by, rawFile) {
     const endSec = Number(w.endSec);
     if (!kind || !(endSec > startSec)) throw new Error(`Window ${i + 1} needs kind, startSec < endSec`);
     if (w.confirmed) throw new Error("An agent can't confirm windows; drafts are saved unconfirmed and a person confirms them.");
-    return { kind, startSec: Number(startSec.toFixed(3)), endSec: Number(endSec.toFixed(3)), confirmed: false, draftedBy: by, ...(w.note ? { note: String(w.note) } : {}) };
+    // Extra attributes the study's scorer reads (e.g. "hand", "nearFace") ride along; confirmation never does.
+    const extra = Object.fromEntries(
+      Object.entries(w).filter(
+        ([k, v]) => !["kind", "startSec", "endSec", "confirmed", "confirmedBy", "draftedBy", "agentCheck"].includes(k) && ["string", "number", "boolean"].includes(typeof v),
+      ),
+    );
+    return { kind, startSec: Number(startSec.toFixed(3)), endSec: Number(endSec.toFixed(3)), ...extra, confirmed: false, draftedBy: by };
   });
 }
 

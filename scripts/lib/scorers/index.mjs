@@ -6,11 +6,12 @@
  *   toWorkstation(result, traceRows, {eventsJson})    -> { lanes[], ticks[], curves[], rows[] }
  */
 import * as aimHand from "./aim-hand.mjs";
+import * as drag from "./drag.mjs";
 import * as gestureEvents from "./gesture-events.mjs";
 import * as holdStability from "./hold-stability.mjs";
 import * as readout from "./readout.mjs";
 
-const SCORERS = new Map([gestureEvents, holdStability, aimHand, readout].map((m) => [m.id, m]));
+const SCORERS = new Map([gestureEvents, holdStability, aimHand, readout, drag].map((m) => [m.id, m]));
 
 export function getScorer(name) {
   const key = String(name || gestureEvents.id);
