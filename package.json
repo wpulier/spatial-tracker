@@ -17,7 +17,8 @@
     "./provider": "./src/provider.ts",
     "./overlay": "./src/overlay.ts",
     "./avatar": "./src/avatar.ts",
-    "./phone": "./src/phone.ts"
+    "./phone": "./src/phone.ts",
+    "./capture": "./src/capture.ts"
   },
   "scripts": {
     "studio": "vite --config studio/vite.config.mjs",

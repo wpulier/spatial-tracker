@@ -1,0 +1,495 @@
+/**
+ * Studio-only Simultaneous Dual-Stream Session Recorder:
+ * Captures 3 time-locked streams from any live Gym or Sandbox session:
+ *   1. `raw.webm`         — Clean untouched camera footage (unmirrored, zero overlays)
+ *   2. `overlay.webm`     — Exact composited Vision + Gym/Sandbox overlay video
+ *   3. `live_trace.jsonl` — Synchronized per-frame SpatialFrame + gesture/controls telemetry
+ *
+ * Works across ALL Spatial Tracker sources (Webcam, Blackmagic SRT MJPEG, Apple ANE,
+ * Phone QR WebRTC, and Recorded Clips) with zero leaks on unmount/disposal.
+ */
+import type { SpatialStreamChannel } from "../../channel";
+import type { SpatialFrame } from "../../protocol";
+import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
+
+export interface DualCaptureFlag {
+  tMs: number;
+  frameSeq: number;
+  gesture: string;
+  note: string;
+}
+
+export interface DualCaptureResult {
+  rawBlob: Blob;
+  overlayBlob: Blob;
+  liveTraceJsonl: string;
+  frameCount: number;
+  durationMs: number;
+  width: number;
+  height: number;
+  flags: DualCaptureFlag[];
+  meta: Record<string, unknown>;
+}
+
+export interface DualSessionRecorderOptions {
+  channel: SpatialStreamChannel;
+  getOverlayRefs: () => SpatialOverlayCaptureRefs | null;
+  getPreviewSource: () => HTMLVideoElement | HTMLCanvasElement | null;
+  getStageCanvas?: () => HTMLCanvasElement | null;
+  getMirrorX: () => boolean;
+  /** Metadata attached to session_meta.json (kept beside the original video, never used to draft labels) */
+  meta: {
+    title?: string;
+    /** "app-capture" = recorded inside an app that consumes the tracker (e.g. Telescope /motor). */
+    origin: "gym-capture" | "sandbox-capture" | "app-capture";
+    schemaId: string;
+    scenarioId?: string | null;
+    activeModels?: Record<string, string>;
+    calibration?: Record<string, unknown>;
+    tags?: string[];
+    /** Vault id to file the clip under, e.g. the goal's clip id (`select-dismiss-desk`). */
+    datasetId?: string;
+    /** Capture-script clip this recording performs (docs/CAPTURE_PROTOCOL.md). */
+    scriptId?: string;
+    /** Vault split; holdout clips are never used for tuning. */
+    datasetSplit?: "train" | "holdout";
+    /** Tracker project the consuming app registered (manifest id). */
+    projectId?: string;
+    /** The consuming app and the code it ran (commit, dirty tree, bundled tracker SDK build). */
+    app?: { name: string; commit?: string | null; dirty?: boolean | null; sdk?: string | null };
+    /** Snapshot of the project defaults the app ran with during the recording. */
+    recipe?: Record<string, unknown>;
+    /** Camera source the live session used (webcam, blackmagic, phone, recorded file...). */
+    recordedFrom?: string;
+  };
+  fps?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  onTick?: (elapsedMs: number, traceFrames: number, flagCount: number) => void;
+}
+
+function pickRecorderMimeType(): string {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "video/webm";
+  }
+  const candidates = [
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm;codecs=h264",
+    "video/webm",
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c)) return c;
+  }
+  return "video/webm";
+}
+
+function getSourceDims(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null): { w: number; h: number } {
+  if (!el) return { w: 0, h: 0 };
+  if (typeof HTMLVideoElement !== "undefined" && el instanceof HTMLVideoElement) {
+    return { w: el.videoWidth, h: el.videoHeight };
+  }
+  if (typeof HTMLImageElement !== "undefined" && el instanceof HTMLImageElement) {
+    return { w: el.naturalWidth || el.width, h: el.naturalHeight || el.height };
+  }
+  return { w: (el as HTMLCanvasElement).width || 0, h: (el as HTMLCanvasElement).height || 0 };
+}
+
+function isDrawableReady(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null): boolean {
+  if (!el) return false;
+  if (typeof HTMLVideoElement !== "undefined" && el instanceof HTMLVideoElement) {
+    return el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0;
+  }
+  if (typeof HTMLImageElement !== "undefined" && el instanceof HTMLImageElement) {
+    return el.complete && (el.naturalWidth || el.width) > 0;
+  }
+  return (el as HTMLCanvasElement).width > 0 && (el as HTMLCanvasElement).height > 0;
+}
+
+function drawCover(
+  ctx: CanvasRenderingContext2D,
+  el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
+  w: number,
+  h: number,
+  mirrorX: boolean,
+): void {
+  const { w: sw, h: sh } = getSourceDims(el);
+  if (sw <= 0 || sh <= 0) return;
+  const scale = Math.max(w / sw, h / sh);
+  const dw = sw * scale;
+  const dh = sh * scale;
+  const dx = (w - dw) * 0.5;
+  const dy = (h - dh) * 0.5;
+  ctx.save();
+  if (mirrorX) {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(el, dx, dy, dw, dh);
+  ctx.restore();
+}
+
+export function serializeFrameToTraceRow(
+  frame: SpatialFrame,
+  tMs: number,
+  flagged: boolean,
+  uniqueHandsTick?: number,
+): Record<string, unknown> {
+  const hands = (frame.hands ?? []).map((h) => ({
+    id: h.id,
+    handedness: h.handedness,
+    score: Number((h.score ?? 0).toFixed(3)),
+    cx: Number((h.palmCenter?.x ?? 0.5).toFixed(4)),
+    cy: Number((h.palmCenter?.y ?? 0.5).toFixed(4)),
+    pinchDistance: Number((h.pinchDistance ?? 0).toFixed(4)),
+    pinchRatio:
+      h.pinchRatio != null
+        ? Number(h.pinchRatio.toFixed(4))
+        : h.scaleNorm > 0.005
+          ? Number(((h.pinchDistance ?? 0) / h.scaleNorm).toFixed(4))
+          : null,
+    openness: Number((h.openness ?? 0).toFixed(3)),
+    inRestZone: h.inEngagementZone === false,
+  }));
+
+  const controls = frame.controls;
+  const activeChannel =
+    controls?.diagnostics?.activeChannel ?? controls?.connection?.channel ?? null;
+  const pinchActive = Boolean(
+    controls?.grabActive ||
+      controls?.gesture === "grab-pan" ||
+      controls?.gesture === "pinch-tap" ||
+      activeChannel === "pan",
+  );
+  const twoHandScaleActive = Boolean(
+    controls?.gesture === "two-hand-scale" || activeChannel === "zoom",
+  );
+
+  return {
+    seq: frame.frameSeq,
+    tMs: Number(tMs.toFixed(1)),
+    videoTimeSec: Number((tMs / 1000).toFixed(4)),
+    fps: frame.source?.fps ?? 0,
+    gesture: controls?.gesture ?? "idle",
+    activeChannel,
+    handsCount: hands.length,
+    uniqueHandsTick: uniqueHandsTick ?? frame.frameSeq,
+    subjectsCount: frame.subjects?.length ?? 0,
+    primarySubjectId: frame.primarySubjectId ?? null,
+    selectSeq: controls?.primaryTapSeq ?? 0,
+    deselectSeq: controls?.dismissSeq ?? 0,
+    connectionLabel: controls?.connection?.label ?? null,
+    connectionPhase: controls?.connection?.phase ?? null,
+    blockReason: controls?.diagnostics?.blockReason ?? null,
+    bimanualGraceActive: Boolean(controls?.diagnostics?.bimanualGraceActive),
+    pointerNorm: controls?.pointer
+      ? {
+          x: Number(controls.pointer.x.toFixed(4)),
+          y: Number(controls.pointer.y.toFixed(4)),
+        }
+      : null,
+    scaleDeltaLog: Number((controls?.scaleDeltaLog ?? 0).toFixed(5)),
+    activeEngines: frame.activeEngines ?? {},
+    hands,
+    controls: controls
+      ? {
+          gesture: controls.gesture,
+          activeChannel,
+          pinchActive,
+          twoHandScaleActive,
+          pointerX: Number((controls.pointer?.x ?? 0.5).toFixed(4)),
+          pointerY: Number((controls.pointer?.y ?? 0.5).toFixed(4)),
+          pinchStrength: Number((controls.pinchStrength ?? 0).toFixed(3)),
+        }
+      : null,
+    flagged,
+  };
+}
+
+export class DualSessionRecorder {
+  private recording = false;
+  private disposed = false;
+  private t0PerfMs = 0;
+  private t0EpochMs = 0;
+  private width = 1280;
+  private height = 720;
+
+  private rawCanvas: HTMLCanvasElement | null = null;
+  private ovCanvas: HTMLCanvasElement | null = null;
+  private rawRecorder: MediaRecorder | null = null;
+  private ovRecorder: MediaRecorder | null = null;
+  private rawChunks: Blob[] = [];
+  private ovChunks: Blob[] = [];
+  private traceLines: string[] = [];
+  private flags: DualCaptureFlag[] = [];
+  private pendingFlag = false;
+  private lastSeq = -1;
+  private lastFrame: SpatialFrame | null = null;
+  private rafId: number | null = null;
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubChannel: (() => void) | null = null;
+
+  constructor(private readonly opts: DualSessionRecorderOptions) {}
+
+  get isRecording(): boolean {
+    return this.recording;
+  }
+
+  private resolvePrimaryCameraEl(): HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null {
+    const preview = this.opts.getPreviewSource();
+    if (isDrawableReady(preview)) return preview;
+    const refs = this.opts.getOverlayRefs();
+    if (refs?.videoEl && isDrawableReady(refs.videoEl)) return refs.videoEl;
+    if (refs?.mjpegImgEl && isDrawableReady(refs.mjpegImgEl)) return refs.mjpegImgEl;
+    return null;
+  }
+
+  start(): void {
+    if (this.recording || this.disposed) return;
+    if (typeof document === "undefined" || typeof MediaRecorder === "undefined") {
+      throw new Error("Dual-stream session recording requires a browser with MediaRecorder.");
+    }
+
+    const camEl = this.resolvePrimaryCameraEl();
+    const { w: sw, h: sh } = getSourceDims(camEl);
+    const maxW = this.opts.maxWidth ?? 1280;
+    const maxH = this.opts.maxHeight ?? 720;
+    if (sw > 0 && sh > 0) {
+      const scale = Math.min(1, maxW / sw, maxH / sh);
+      this.width = Math.max(320, Math.round((sw * scale) / 2) * 2);
+      this.height = Math.max(180, Math.round((sh * scale) / 2) * 2);
+    } else {
+      this.width = maxW;
+      this.height = maxH;
+    }
+
+    const fps = this.opts.fps ?? 30;
+    this.rawCanvas = document.createElement("canvas");
+    this.rawCanvas.width = this.width;
+    this.rawCanvas.height = this.height;
+
+    this.ovCanvas = document.createElement("canvas");
+    this.ovCanvas.width = this.width;
+    this.ovCanvas.height = this.height;
+
+    const rawStream = this.rawCanvas.captureStream(fps);
+    const ovStream = this.ovCanvas.captureStream(fps);
+    const mimeType = pickRecorderMimeType();
+
+    this.rawChunks = [];
+    this.ovChunks = [];
+    this.traceLines = [];
+    this.flags = [];
+    this.pendingFlag = false;
+    this.lastSeq = -1;
+    this.lastFrame = this.opts.channel.getLatestFrame();
+    this.t0PerfMs = performance.now();
+    this.t0EpochMs = Date.now();
+
+    const recOpts: MediaRecorderOptions = {
+      mimeType,
+      videoBitsPerSecond: 4_500_000,
+    };
+    this.rawRecorder = new MediaRecorder(rawStream, recOpts);
+    this.ovRecorder = new MediaRecorder(ovStream, recOpts);
+
+    this.rawRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) this.rawChunks.push(ev.data);
+    };
+    this.ovRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) this.ovChunks.push(ev.data);
+    };
+
+    // Draw initial frame synchronously before start() so Frame 0 is never black
+    this.drawDualFrame();
+
+    this.rawRecorder.start(250);
+    this.ovRecorder.start(250);
+    this.recording = true;
+
+    // Subscribe directly to SpatialStreamChannel for zero-re-render per-frame trace capture
+    let uniqueHandsTick = 0;
+    let prevHandsSig = "";
+    this.unsubChannel = this.opts.channel.subscribe((frame) => {
+      if (!this.recording) return;
+      this.lastFrame = frame;
+      if (frame.frameSeq === this.lastSeq) return;
+      this.lastSeq = frame.frameSeq;
+      const sig = (frame.hands ?? [])
+        .map((h) => `${h.palmCenter?.x?.toFixed(4) ?? ""},${h.palmCenter?.y?.toFixed(4) ?? ""},${h.pinchDistance?.toFixed(4) ?? ""}`)
+        .join("|");
+      if (sig && sig !== prevHandsSig) {
+        uniqueHandsTick++;
+        prevHandsSig = sig;
+      }
+      const tMs = Math.max(0, performance.now() - this.t0PerfMs);
+      const row = serializeFrameToTraceRow(frame, tMs, this.pendingFlag, uniqueHandsTick);
+      this.pendingFlag = false;
+      this.traceLines.push(JSON.stringify(row));
+    });
+
+    const loop = () => {
+      if (!this.recording) return;
+      this.drawDualFrame();
+      this.rafId = requestAnimationFrame(loop);
+    };
+    this.rafId = requestAnimationFrame(loop);
+
+    this.tickTimer = setInterval(() => {
+      if (!this.recording) return;
+      this.opts.onTick?.(performance.now() - this.t0PerfMs, this.traceLines.length, this.flags.length);
+    }, 200);
+  }
+
+  private drawDualFrame(): void {
+    const rawCtx = this.rawCanvas?.getContext("2d");
+    const ovCtx = this.ovCanvas?.getContext("2d");
+    if (!rawCtx || !ovCtx) return;
+
+    const w = this.width;
+    const h = this.height;
+    const camEl = this.resolvePrimaryCameraEl();
+    const refs = this.opts.getOverlayRefs();
+    const stageEl = this.opts.getStageCanvas?.() ?? null;
+    const mirrorX = this.opts.getMirrorX();
+
+    // 1. RAW STREAM: Clean, unmirrored, zero-overlay original camera image
+    rawCtx.fillStyle = "#000000";
+    rawCtx.fillRect(0, 0, w, h);
+    if (camEl) {
+      try {
+        drawCover(rawCtx, camEl, w, h, false);
+      } catch {
+        // Ignore transient CORS/not-ready frames
+      }
+    }
+
+    // 2. OVERLAY STREAM: Exact composited Vision + Gym/Sandbox canvas
+    ovCtx.fillStyle = "#05070D";
+    ovCtx.fillRect(0, 0, w, h);
+    if (camEl) {
+      try {
+        drawCover(ovCtx, camEl, w, h, mirrorX);
+      } catch {
+        // ignore
+      }
+    }
+    if (refs?.overlayCanvasEl && refs.overlayCanvasEl.width > 0 && refs.overlayCanvasEl.height > 0) {
+      try {
+        ovCtx.drawImage(refs.overlayCanvasEl, 0, 0, w, h);
+      } catch {
+        // ignore
+      }
+    }
+    if (stageEl && stageEl.width > 0 && stageEl.height > 0) {
+      try {
+        ovCtx.drawImage(stageEl, 0, 0, w, h);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Subtle top-right HUD telemetry strip inside overlay recording for instant diff orientation
+    const tSec = Math.max(0, (performance.now() - this.t0PerfMs) / 1000);
+    const gest = this.lastFrame?.controls?.gesture ?? "idle";
+    const ch =
+      this.lastFrame?.controls?.diagnostics?.activeChannel ??
+      this.lastFrame?.controls?.connection?.channel ??
+      "";
+    const label = `OVERLAY · ${tSec.toFixed(2)}s · ${gest}${ch ? ` (${ch})` : ""}`;
+    ovCtx.save();
+    ovCtx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const tw = ovCtx.measureText(label).width;
+    ovCtx.fillStyle = "rgba(6, 8, 14, 0.78)";
+    ovCtx.fillRect(w - tw - 24, 12, tw + 14, 24);
+    ovCtx.fillStyle = "#6ee7b7";
+    ovCtx.fillText(label, w - tw - 17, 28);
+    ovCtx.restore();
+  }
+
+  flagMoment(note = "flagged glitch"): DualCaptureFlag {
+    const tMs = this.recording ? Math.max(0, performance.now() - this.t0PerfMs) : 0;
+    const flag: DualCaptureFlag = {
+      tMs: Number(tMs.toFixed(1)),
+      frameSeq: Math.max(0, this.lastSeq),
+      gesture: this.lastFrame?.controls?.gesture ?? "idle",
+      note,
+    };
+    this.flags.push(flag);
+    this.pendingFlag = true;
+    this.opts.onTick?.(tMs, this.traceLines.length, this.flags.length);
+    return flag;
+  }
+
+  async stop(): Promise<DualCaptureResult> {
+    if (!this.recording) {
+      throw new Error("Recorder is not active.");
+    }
+    this.recording = false;
+    const durationMs = Math.max(0, performance.now() - this.t0PerfMs);
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+    this.unsubChannel?.();
+    this.unsubChannel = null;
+
+    const stopOne = (rec: MediaRecorder | null): Promise<void> =>
+      new Promise((resolve) => {
+        if (!rec || rec.state === "inactive") {
+          resolve();
+          return;
+        }
+        rec.onstop = () => resolve();
+        rec.onerror = () => resolve();
+        try {
+          rec.stop();
+        } catch {
+          resolve();
+        }
+      });
+
+    await Promise.all([stopOne(this.rawRecorder), stopOne(this.ovRecorder)]);
+    const mime = this.rawRecorder?.mimeType || "video/webm";
+    const rawBlob = new Blob(this.rawChunks, { type: mime });
+    const overlayBlob = new Blob(this.ovChunks, { type: mime });
+
+    this.rawRecorder = null;
+    this.ovRecorder = null;
+    this.rawCanvas = null;
+    this.ovCanvas = null;
+
+    return {
+      rawBlob,
+      overlayBlob,
+      liveTraceJsonl: this.traceLines.join("\n") + (this.traceLines.length ? "\n" : ""),
+      frameCount: this.traceLines.length,
+      durationMs: Math.round(durationMs),
+      width: this.width,
+      height: this.height,
+      flags: [...this.flags],
+      meta: {
+        ...this.opts.meta,
+        t0EpochMs: this.t0EpochMs,
+        durationMs: Math.round(durationMs),
+        width: this.width,
+        height: this.height,
+        mirrorX: this.opts.getMirrorX(),
+        traceFrames: this.traceLines.length,
+        userFlags: [...this.flags],
+      },
+    };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.recording) {
+      void this.stop().catch(() => {});
+    }
+  }
+}

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := tracker
-.PHONY: tracker studio studio-build stop status logs setup setup-apple setup-sota setup-all manifest-sync manifest-check bench audit stress test check help
+.PHONY: tracker studio studio-build stop status logs setup setup-apple setup-sota setup-all manifest-sync manifest-check bench eval-footage audit stress test check dataset-list dataset-forge dataset-verify dataset-eval dataset-seed-img7850 help
 
 TRACKER_PY := $(shell [ -x .venv-tracker/bin/python3 ] && echo .venv-tracker/bin/python3 || echo python3)
 SETUP_PY := $(shell command -v /opt/homebrew/bin/python3.12 || command -v /opt/homebrew/bin/python3.11 || command -v python3.12 || command -v python3.11 || command -v python3)
@@ -87,6 +87,14 @@ manifest-check:
 bench:
 	@$(TRACKER_PY) service/scripts/benchmark_suite.py --runs 4
 
+## Full-stack footage replay & layer-attributed diagnostics (pass DATASET=/path/to/dataset)
+eval-footage:
+	@if [ -z "$(DATASET)" ]; then \
+		echo "Usage: make eval-footage DATASET=/path/to/dataset [ENGINE=backend:mediapipe-hands,backend:apple-vision-hands]"; \
+		exit 1; \
+	fi
+	@node scripts/eval-footage.mjs "$(DATASET)" $(if $(ENGINE),--engine "$(ENGINE)",) $(ARGS)
+
 ## Hardware model availability & contract audit
 audit:
 	@$(TRACKER_PY) service/scripts/audit_models.py
@@ -106,6 +114,30 @@ check:
 	@npm run check
 	@npm run studio:build
 	@$(TRACKER_PY) -m unittest discover -s service/tests -v
+
+## List all Ground-Truth Datasets across untagged / staging / verified
+dataset-list:
+	@$(TRACKER_PY) service/datasets/cli.py list
+
+## Run A-Z Ground-Truth Forge on a dataset (usage: make dataset-forge ID=<id>)
+dataset-forge:
+	@$(TRACKER_PY) service/datasets/cli.py forge "$(ID)"
+
+## Run Quality Rubric gate & promote dataset to verified (usage: make dataset-verify ID=<id>)
+dataset-verify:
+	@$(TRACKER_PY) service/datasets/cli.py verify "$(ID)"
+
+## Score Truth vs Actual trace (usage: make dataset-eval ID=<id> [TRACE=/path/to/trace.json])
+dataset-eval:
+	@$(TRACKER_PY) service/datasets/cli.py eval "$(ID)" $(if $(TRACE),--trace "$(TRACE)",) $(if $(SOURCE),--source "$(SOURCE)",)
+
+## Non-destructively seed the 3.5x verified IMG_7850 benchmark into ~/.spatial-tracker/datasets/verified/
+dataset-seed-img7850:
+	@$(TRACKER_PY) service/datasets/cli.py seed-ref --dir /Users/willpulier/Desktop/telescopemotorref --id telescope-hand-gestures-01 --title "IMG_7850 — Hand Gestures Golden Benchmark #1"
+
+## Open the blind 50-frame human spot-checker for a frame-exact dataset (usage: make dataset-spotcheck ID=telescope-hand-gestures-01)
+dataset-spotcheck:
+	@$(TRACKER_PY) service/datasets/spotcheck_cli.py "$(or $(ID),telescope-hand-gestures-01)"
 
 help:
 	@echo "Spatial Tracker — Standalone Real-Time Perception Hub (:8770) & @spatial-tracker/sdk"

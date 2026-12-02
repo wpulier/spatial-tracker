@@ -53,7 +53,8 @@ import { getHumanEngineNameById } from "./human-labels";
 import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
 import { drawGestureConnection } from "./overlays/gesture-connection-overlay";
 import { useSpatialTracker } from "./provider";
-import { SpatialOverlayCanvas } from "./SpatialOverlayCanvas";
+import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialOverlayCanvas";
+import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
 export interface VerdictRedFlashMap {
   [gesture: string]: { kind: "red-false" | "red-hijacked"; detail: string } | undefined;
@@ -87,6 +88,8 @@ export interface ValidationHeroStageProps {
   viewBanner?: ReactNode;
   /** Optional embedded stage footer attached seamlessly inside the same card */
   footer?: ReactNode;
+  /** Optional jump callback when a dual-stream test capture finishes saving to Untagged */
+  onOpenDataset?: (datasetId: string) => void;
 }
 
 /**
@@ -106,9 +109,11 @@ export function ValidationHeroStage({
   viewTabs,
   viewBanner,
   footer,
+  onOpenDataset,
 }: ValidationHeroStageProps) {
   const tracker = useSpatialTracker();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCaptureRefs = useRef<SpatialOverlayCaptureRefs | null>(null);
   const [pipHidden, setPipHidden] = useState(false);
   const [tableLocked, setTableLocked] = useState(false);
   const [mattingBackdrop, setMattingBackdrop] = useState<MattingBackdropMode>("live-tint");
@@ -444,12 +449,14 @@ export function ValidationHeroStage({
     plugin.id === "solo-subjects" || plugin.id === "solo-subjects-radar";
   const pluginDrawsObjects =
     plugin.id === "solo-objects" || plugin.id === "solo-objects-6dof-wand";
+  const pluginDrawsMotionPoints = plugin.id === "solo-motion-physics";
   const arBackdropLayers = {
     ...cleanStageLayers,
     reticle: false,
     gestureConnections: false,
     ...(pluginDrawsSubjects ? { subjects: false } : {}),
     ...(pluginDrawsObjects ? { objects: false } : {}),
+    ...(pluginDrawsMotionPoints ? { points: false } : {}),
   };
 
   const relevantCats =
@@ -832,6 +839,14 @@ export function ValidationHeroStage({
             </button>
           )}
 
+          <SessionRecordControl
+            origin="gym-capture"
+            scenarioId={plugin.id}
+            overlayCaptureRefs={overlayCaptureRefs}
+            stageCanvasRef={canvasRef}
+            onOpenDataset={onOpenDataset}
+          />
+
           <button
             type="button"
             onClick={() => setLocalResetTick((n) => n + 1)}
@@ -1168,6 +1183,7 @@ export function ValidationHeroStage({
               splitWipeEnabled={tracker.splitWipeEnabled}
               splitWipeX={tracker.splitWipeX}
               onChangeSplitWipeX={tracker.setSplitWipeX}
+              captureRefs={overlayCaptureRefs}
               className="h-full w-full"
             />
           </div>
@@ -1300,6 +1316,7 @@ export function ValidationHeroStage({
                 layers={cleanStageLayers}
                 mirrorX={tracker.config.calibration.mirrorX}
                 compact
+                captureRefs={overlayCaptureRefs}
                 className="h-full w-full"
               />
               {showHandComfortBox && (

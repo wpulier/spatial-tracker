@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { CategoryId } from "../protocol";
 import { CompareView } from "./CompareView";
 import { DefaultsHubView } from "./DefaultsHubView";
@@ -10,6 +10,11 @@ import { PoweringView } from "./PoweringView";
 import { useSpatialTracker } from "./provider";
 import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
+import { fetchDatasetCatalog } from "./datasets/dataset-api";
+
+const LazyDatasetsView = lazy(() =>
+  import("./datasets/DatasetsView").then((m) => ({ default: m.DatasetsView })),
+);
 
 export interface SpatialTrackerStudioProps {
   /** Human-readable name of the host app consuming Spatial Tracker defaults (defaults to "Active App") */
@@ -26,6 +31,7 @@ const VALID_TABS: ReadonlySet<StudioTabId> = new Set([
   "gym",
   "sandbox",
   "compare",
+  "datasets",
   "defaults",
   "powering",
 ]);
@@ -79,7 +85,23 @@ export function SpatialTrackerStudio({
     kind: "solo" | "stacked";
     targetId: string;
   }>({ kind: "solo", targetId: "hands" });
+  const [focusedDatasetId, setFocusedDatasetId] = useState<string | null>(null);
+  const [untaggedDatasetsCount, setUntaggedDatasetsCount] = useState(0);
   const [hardwareModalOpen, setHardwareModalOpen] = useState(false);
+
+  // Probe untagged dataset count lazily on mount when Hub is live
+  useEffect(() => {
+    if (!tracker.serviceConnected) return;
+    let alive = true;
+    void fetchDatasetCatalog(tracker.serviceUrl)
+      .then((cat) => {
+        if (alive) setUntaggedDatasetsCount(cat.counts.untagged ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tracker.serviceConnected, tracker.serviceUrl]);
 
   // Enter non-destructive Solo Gym on mount; restore insulated consumer stack on unmount
   useEffect(() => {
@@ -136,12 +158,31 @@ export function SpatialTrackerStudio({
     setActiveTab("sandbox");
   };
 
+  const handleOpenDataset = (datasetId: string) => {
+    setFocusedDatasetId(datasetId);
+    setActiveTab("datasets");
+  };
+
+  const handleLoadDatasetInGym = (videoUrl: string, title: string) => {
+    tracker.enterSoloGym("hands");
+    setGymTarget((prev) => ({ ...prev, mode: "solo", categoryId: "hands" }));
+    setActiveTab("gym");
+    void tracker.loadVideoUrl(videoUrl, title, { loop: true, playbackRate: 1, autoPlay: true });
+  };
+
+  const handleLoadDatasetInSandbox = (videoUrl: string, title: string) => {
+    tracker.enterSandbox();
+    setActiveTab("sandbox");
+    void tracker.loadVideoUrl(videoUrl, title, { loop: true, playbackRate: 1, autoPlay: true });
+  };
+
   return (
     <div className="min-h-screen bg-[#06080E] text-white selection:bg-emerald-400/30 selection:text-white">
       <StudioTopBar
         activeTab={activeTab}
         onChangeTab={handleTabChange}
         onOpenHardwareModal={() => setHardwareModalOpen(true)}
+        untaggedDatasetsCount={untaggedDatasetsCount}
         consumerAction={consumerAction}
       />
 
@@ -155,6 +196,7 @@ export function SpatialTrackerStudio({
             onGymTargetChange={setGymTarget}
             onJumpToCompare={handleJumpToCompare}
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
+            onOpenDataset={handleOpenDataset}
           />
         )}
 
@@ -170,6 +212,7 @@ export function SpatialTrackerStudio({
             }}
             onCompareStack={() => handleJumpToCompare("stacked", "__sandbox__")}
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
+            onOpenDataset={handleOpenDataset}
           />
         )}
 
@@ -179,6 +222,23 @@ export function SpatialTrackerStudio({
             initialKind={compareTarget.kind}
             initialTargetId={compareTarget.targetId}
           />
+        )}
+
+        {activeTab === "datasets" && (
+          <Suspense
+            fallback={
+              <div className="grid min-h-[320px] place-items-center rounded-2xl border border-white/[0.08] bg-[#0B0F18] text-xs text-white/60">
+                Loading Ground-Truth Datasets Workbench…
+              </div>
+            }
+          >
+            <LazyDatasetsView
+              initialDatasetId={focusedDatasetId}
+              onLoadIntoGym={handleLoadDatasetInGym}
+              onLoadIntoSandbox={handleLoadDatasetInSandbox}
+              onUntaggedCountChange={setUntaggedDatasetsCount}
+            />
+          </Suspense>
         )}
 
         {activeTab === "defaults" && (

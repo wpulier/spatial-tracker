@@ -2,7 +2,7 @@
 
 Standalone, domain-agnostic real-time spatial perception Hub and portable TypeScript/React SDK powering any independent web, desktop, or robotics application — hand & 3D finger tracking, face/52-blendshapes/eye gaze, whole-body 3D mocap, monocular metric depth, hair-alpha matting, open-vocab objects, audio/STT, and ultra-low-latency Blackmagic SRT camera ingest.
 
-See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the full system topology, process-isolation model, and step-by-step extension playbook (adding models, categories, frameworks, stacks, and apps).
+See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the full system topology, process-isolation model, and step-by-step extension playbook (adding models, categories, frameworks, stacks, and apps), and **[docs/FOOTAGE_EVAL_AND_INSIGHTS.md](./docs/FOOTAGE_EVAL_AND_INSIGHTS.md)** for the footage-driven evaluation, 4-layer diagnostics, and model-selection QA workflow.
 
 - **Local Perception Hub (`service/` on `:8770`)**:
   - Hosts the standalone **Spatial Tracker Studio** directly at `http://127.0.0.1:8770/studio/` (`Gym`, `Sandbox`, `Compare`, `Defaults`, `Powering`).
@@ -138,6 +138,7 @@ Add `@source` in your app's CSS so Tailwind compiles utility classes used by SDK
 
 ```bash
 make check          # Manifest drift + tsc --noEmit + Vitest (incl. AST bundle guard) + Studio build + Python tests
+make eval-footage DATASET=/path/to/dataset  # Full-stack footage replay, 4-layer diagnostics & plateau sweep
 make manifest-sync  # Regenerate manifest/spatial-tracker-manifest.json & src/core/generated-manifest.ts
 make audit          # Hardware contract audit across all local backend models
 make stress         # Live HTTP/1.1 parity + 3-lane contention + --replace recovery benchmark

@@ -1,10 +1,16 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import type { SpatialStreamChannel } from "../channel";
 import { getOverlayRenderers } from "../core/registry";
 import type { SpatialFrame, SpatialLayerVisibility } from "../protocol";
 import { ensureDefaultOverlaysRegistered } from "./overlays";
+
+export interface SpatialOverlayCaptureRefs {
+  videoEl: HTMLVideoElement | null;
+  mjpegImgEl: HTMLImageElement | null;
+  overlayCanvasEl: HTMLCanvasElement | null;
+}
 
 export interface SpatialOverlayCanvasProps {
   channel: SpatialStreamChannel;
@@ -21,6 +27,8 @@ export interface SpatialOverlayCanvasProps {
   splitWipeEnabled?: boolean;
   splitWipeX?: number;
   onChangeSplitWipeX?: (nextX: number) => void;
+  /** Optional Studio-only ref bridge for synchronized Raw + Overlay session recording */
+  captureRefs?: MutableRefObject<SpatialOverlayCaptureRefs | null>;
   className?: string;
 }
 
@@ -41,10 +49,12 @@ export function SpatialOverlayCanvas({
   splitWipeEnabled = false,
   splitWipeX = 0.5,
   onChangeSplitWipeX,
+  captureRefs,
   className = "",
 }: SpatialOverlayCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mjpegImgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const layersRef = useRef(layers);
   const compactRef = useRef(compact);
@@ -217,6 +227,20 @@ export function SpatialOverlayCanvas({
   const showMjpeg = layers.camera && !videoStream && !previewSource && Boolean(mjpegUrl);
   const hasExplicitPosition = /\b(absolute|fixed|sticky)\b/.test(className);
 
+  useEffect(() => {
+    if (!captureRefs) return;
+    captureRefs.current = {
+      videoEl: videoRef.current,
+      mjpegImgEl: showMjpeg ? mjpegImgRef.current : null,
+      overlayCanvasEl: canvasRef.current,
+    };
+    return () => {
+      if (captureRefs.current?.overlayCanvasEl === canvasRef.current) {
+        captureRefs.current = null;
+      }
+    };
+  }, [captureRefs, showMjpeg, showVideo]);
+
   return (
     <div
       ref={containerRef}
@@ -233,6 +257,7 @@ export function SpatialOverlayCanvas({
       />
       {showMjpeg && mjpegUrl && (
         <img
+          ref={mjpegImgRef}
           src={mjpegUrl}
           onError={onMjpegError}
           alt="Spatial Tracker live Blackmagic feed"

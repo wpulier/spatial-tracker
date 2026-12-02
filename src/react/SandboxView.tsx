@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Check,
@@ -37,12 +37,14 @@ import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
 import { useSpatialTracker } from "./provider";
 import { ServingTuneDrawer } from "./ServingTuneDrawer";
 import { SessionDirtyBar } from "./SessionDirtyBar";
-import { SpatialOverlayCanvas } from "./SpatialOverlayCanvas";
+import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialOverlayCanvas";
+import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
 export interface SandboxViewProps {
   onTestStackInGym: () => void;
   onCompareStack: () => void;
   onOpenHardwareModal: () => void;
+  onOpenDataset?: (datasetId: string) => void;
 }
 
 const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: string }> = [
@@ -72,8 +74,10 @@ export function SandboxView({
   onTestStackInGym,
   onCompareStack,
   onOpenHardwareModal,
+  onOpenDataset,
 }: SandboxViewProps) {
   const tracker = useSpatialTracker();
+  const overlayCaptureRefs = useRef<SpatialOverlayCaptureRefs | null>(null);
   const [layersOpen, setLayersOpen] = useState(false);
   const [tuneCategory, setTuneCategory] = useState<CategoryId | null>(null);
   const [tuneOpen, setTuneOpen] = useState(false);
@@ -222,6 +226,13 @@ export function SandboxView({
                 )}
               </button>
 
+              <SessionRecordControl
+                origin="sandbox-capture"
+                scenarioId={tracker.session.activeStackId ?? "custom-stack"}
+                overlayCaptureRefs={overlayCaptureRefs}
+                onOpenDataset={onOpenDataset}
+              />
+
               <button
                 type="button"
                 onClick={onCompareStack}
@@ -317,6 +328,7 @@ export function SandboxView({
               previewSource={tracker.previewSource}
               layers={tracker.config.layers}
               mirrorX={tracker.config.calibration.mirrorX}
+              captureRefs={overlayCaptureRefs}
               className="h-full w-full"
             />
             <ActiveGesturePill
