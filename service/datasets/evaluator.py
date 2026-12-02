@@ -280,11 +280,20 @@ def run_and_save_eval(
             notes=notes,
         )
 
+    # Which labels (and what kind of clip) this score stood on, so pages can mark it official,
+    # exploratory, or superseded once the labels change.
+    from .clip_status import clip_status
+
+    st = clip_status(d, stage)
+    eval_doc.setdefault("labelsSha256", st["labelsSha256"])
+    eval_doc.setdefault("clipStatusAtScore", st["status"])
+
     evals_dir = d / "evals"
     evals_dir.mkdir(parents=True, exist_ok=True)
     safe_id = str(eval_doc.get("id") or "eval").replace("/", "_").replace("..", "_")
     eval_doc["id"] = safe_id
     (evals_dir / f"{safe_id}.json").write_text(json.dumps(eval_doc, indent=2), encoding="utf-8")
+    vault._changed(d, stage, "scored", source=eval_doc.get("source"), evalId=safe_id, clipStatus=st["status"], labelsSha256=st["labelsSha256"])
 
     title = d.name
     if (d / "manifest.json").is_file():

@@ -33,6 +33,48 @@ function readJsonSafe(filePath) {
   }
 }
 
+// QA studies keep recordings in <vault>/projects/<project>/<surface>/<study>/footage/<clip>/ (docs/QA_STUDIES.md).
+function listStudyClipDirs(vaultDir, studyRef = null) {
+  const root = path.join(vaultDir, "projects");
+  if (!fs.existsSync(root)) return [];
+  const want = studyRef ? String(studyRef).split("/").filter(Boolean) : null;
+  if (want && want.length !== 3) throw new Error(`--study takes <project>/<surface>/<study> (got '${studyRef}')`);
+  const subdirs = (d) =>
+    fs.existsSync(d)
+      ? fs
+          .readdirSync(d, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+          .map((e) => e.name)
+          .sort()
+      : [];
+  const out = [];
+  for (const p of want ? [want[0]] : subdirs(root)) {
+    for (const s of want ? [want[1]] : subdirs(path.join(root, p))) {
+      for (const st of want ? [want[2]] : subdirs(path.join(root, p, s))) {
+        const footage = path.join(root, p, s, st, "footage");
+        for (const c of subdirs(footage)) out.push(path.join(footage, c));
+      }
+    }
+  }
+  return out;
+}
+
+/** The study a clip folder belongs to, from its location. */
+function studyOfDir(dir, vaultDir) {
+  const rel = path.relative(path.join(vaultDir, "projects"), dir);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const parts = rel.split(path.sep);
+  return parts.length === 5 && parts[3] === "footage" ? { projectId: parts[0], surface: parts[1], id: parts[2] } : null;
+}
+
+export function studyDirFor(studyRef, opts = {}) {
+  const parts = String(studyRef || "").split("/").filter(Boolean);
+  if (parts.length !== 3 || !parts.every((x) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(x))) {
+    throw new Error(`A study is <project>/<surface>/<study> in lowercase (got '${studyRef}')`);
+  }
+  return path.join(resolveVaultDir(opts.vaultDir), "projects", ...parts);
+}
+
 function detectVideoInDir(dir) {
   for (const name of ["playback.mp4", "raw.mp4", "raw.mov", "raw.webm", "_playback.mp4"]) {
     const p = path.join(dir, name);
@@ -71,7 +113,11 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
       }
     }
     if (!dir) {
-      throw new Error(`Vault dataset '${vaultId}' not found under ${vaultDir}/{verified,staging,untagged}`);
+      const inStudy = listStudyClipDirs(vaultDir).find((d) => path.basename(d) === vaultId);
+      if (inStudy) dir = inStudy;
+    }
+    if (!dir) {
+      throw new Error(`Vault dataset '${vaultId}' not found under ${vaultDir}/{verified,staging,untagged} or any study's footage/`);
     }
   } else {
     const abs = path.resolve(raw);
@@ -109,6 +155,11 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
   }
 
   const manifest = readJsonSafe(path.join(dir, "manifest.json")) || {};
+  const study = studyOfDir(dir, vaultDir);
+  if (study) {
+    // Study clips never move between stage folders; the manifest records the stage.
+    stage = ["untagged", "staging", "verified"].includes(manifest.stage) ? manifest.stage : "untagged";
+  }
   const spotcheck = readJsonSafe(path.join(dir, "audit", "human_spotcheck.json"));
   const eventsDoc = readJsonSafe(eventsPath);
   const id = manifest.id || path.basename(dir);
@@ -125,7 +176,18 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
   // A person must have checked the labels that are actually scored: the frame spot-check covers
   // timeline.json, and event windows are confirmed one by one.
   let humanVerified = false;
-  if (labelMode === "frame_exact" && spotcheck && spotcheck.passed && Number(spotcheck.agreementPct) >= 90 && spotcheck.reviewedBy) {
+  const isPerson = (name) => {
+    const rev = String(name || "").trim();
+    return Boolean(rev) && !["agent", "auto", "ai"].includes(rev.toLowerCase());
+  };
+  if (
+    labelMode === "frame_exact" &&
+    spotcheck &&
+    spotcheck.passed &&
+    Number(spotcheck.agreementPct) >= 90 &&
+    Number(spotcheck.totalChecked) > 0 &&
+    isPerson(spotcheck.reviewedBy)
+  ) {
     humanVerified = true;
   } else if (labelMode === "event_windows" && eventsDoc && Array.isArray(eventsDoc.windows) && eventsDoc.windows.length > 0) {
     const docRev = String(eventsDoc.confirmedBy || "").trim();
@@ -140,6 +202,7 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
     stage,
     dir,
     title: manifest.title || id,
+    study,
     labelMode,
     datasetSplit,
     evalDefaults,
@@ -270,6 +333,17 @@ export function listVaultDatasets(opts = {}) {
   const vaultDir = resolveVaultDir(opts.vaultDir);
   const stages = opts.stage ? [opts.stage] : STAGES;
   const out = [];
+  for (const dir of listStudyClipDirs(vaultDir, opts.study || null)) {
+    try {
+      const ref = resolveDatasetRef(dir, { vaultDir });
+      if (opts.stage && ref.stage !== opts.stage) continue;
+      if (opts.split && ref.datasetSplit !== opts.split) continue;
+      out.push(ref);
+    } catch {
+      // Ignore broken folders
+    }
+  }
+  if (opts.study) return out;
   for (const st of stages) {
     const stDir = path.join(vaultDir, st);
     if (!fs.existsSync(stDir)) continue;

@@ -4,6 +4,9 @@ Organizes all test footage across three explicit lifecycle stages:
   - untagged/  : Fresh Gym/Sandbox dual-captures (raw + overlay + live_trace) & dropped clips
   - staging/   : Forged (1:1 frames + oracle telemetry + microscope audit sheets + draft timeline)
   - verified/  : Quality-rubric-gated Golden Benchmark Test Sets (versioned, immutable audit trail)
+
+QA studies (docs/QA_STUDIES.md) keep their recordings in `projects/<project>/<surface>/<study>/footage/<clip>/`
+instead; those clips never move, and their stage is the manifest's `stage` field.
 """
 from __future__ import annotations
 
@@ -21,7 +24,21 @@ from typing import Any
 
 from router.engine_router import resolve_tracker_data_dir
 
+from .clip_status import clip_status
 from .rubric import evaluate_rubric
+from .studies import (
+    append_log,
+    attach_clip,
+    clip_stage,
+    create_study,
+    find_study_clip,
+    iter_study_clip_dirs,
+    load_study,
+    slug,
+    study_dir,
+    study_of_clip,
+)
+from .study_pages import refresh_for_clip, refresh_study
 from .schemas import derive_hand4_state, get_schema, list_schemas, state_meta_map
 
 STAGES = ("untagged", "staging", "verified")
@@ -122,6 +139,46 @@ def sha256_file(path: Path, max_bytes: int = 8_000_000) -> str:
     return h.hexdigest()[:16]
 
 
+def _status_summary(d: Path, stage: str) -> dict[str, Any]:
+    try:
+        st = clip_status(d, stage)
+    except Exception as exc:  # an unreadable clip must still list
+        return {"status": "INCOMPLETE", "reasons": [f"status unavailable: {exc}"], "blockers": [], "labelsSha256": None, "labelsLocked": False}
+    return {k: st[k] for k in ("status", "reasons", "blockers", "notes", "labelMode", "labelsFile", "labelsSha256", "labelsLocked")}
+
+
+def _start_playback_copy(d: Path, raw: Path) -> None:
+    """Browser recordings (WebM) often can't be seeked frame by frame. Make a seekable playback.mp4 of
+    the same footage (no overlay) in the background, keeping the original timestamps; Forge may redo it."""
+    if raw.suffix.lower() != ".webm" or (d / "playback.mp4").exists():
+        return
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return
+
+    def run() -> None:
+        tmp = d / "playback.tmp.mp4"
+        try:
+            import subprocess
+
+            res = subprocess.run(
+                [ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-an", "-fps_mode", "passthrough",
+                 "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-g", "15", "-bf", "0",
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
+                capture_output=True,
+                timeout=600,
+            )
+            if res.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0 and not (d / "playback.mp4").exists():
+                tmp.replace(d / "playback.mp4")
+        except Exception:
+            pass
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    threading.Thread(target=run, name=f"playback-copy-{d.name}", daemon=True).start()
+
+
 class DatasetVault:
     """Thread-safe manager for ~/.spatial-tracker/datasets/."""
 
@@ -153,7 +210,19 @@ class DatasetVault:
                 cand = self.root / st / cid
                 if cand.is_dir():
                     return st, cand
+            in_study = find_study_clip(self.root, cid)
+            if in_study is not None:
+                return clip_stage(in_study), in_study
         return None
+
+    def _changed(self, d: Path, stage: str, event: str | None = None, **fields: Any) -> None:
+        """Log a change to the clip's gold history and rebuild its pages (and its study's)."""
+        try:
+            if event:
+                append_log(d, event, **fields)
+            refresh_for_clip(self.root, d, stage)
+        except Exception:
+            pass
 
     def _detect_media_files(self, d: Path) -> dict[str, str | None]:
         raw_file = None
@@ -414,6 +483,9 @@ class DatasetVault:
             "bestEval": best_eval,
             "userFlagsCount": len(session_meta.get("userFlags") or []),
             "dirPath": str(d),
+            "clipStatus": _status_summary(d, stage),
+            "study": manifest.get("study") if isinstance(manifest.get("study"), dict) else None,
+            "pageUrl": f"/api/datasets/{cid}/page",
         }
 
     def list_datasets(self) -> dict[str, Any]:
@@ -430,6 +502,11 @@ class DatasetVault:
                     item = self._summarize_dir(st, d)
                     by_stage[st].append(item)
                     all_items.append(item)
+            for d in iter_study_clip_dirs(self.root):
+                st = clip_stage(d)
+                item = self._summarize_dir(st, d)
+                by_stage[st].append(item)
+                all_items.append(item)
             catalog = {
                 "ok": True,
                 "vaultDir": str(self.root),
@@ -511,16 +588,48 @@ class DatasetVault:
     ) -> dict[str, Any]:
         with self._lock:
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            sm = session_meta or {}
+            # Recorded into a QA study: the clip lives in that study's footage/ folder for good.
+            study_d: Path | None = None
+            study_ref: dict[str, str] | None = None
+            request_counts: dict[str, int] | None = None
+            request_id: str | None = None
+            request_text: str | None = None
+            if sm.get("study"):
+                study_ref = {
+                    "projectId": slug(sm.get("projectId"), "projectId"),
+                    "surface": slug(sm.get("surface"), "surface"),
+                    "id": slug(sm.get("study"), "study"),
+                }
+                study_d = study_dir(self.root, study_ref["projectId"], study_ref["surface"], study_ref["id"])
+                if load_study(study_d) is None:
+                    create_study(
+                        self.root,
+                        {
+                            **study_ref,
+                            "title": sm.get("studyTitle"),
+                            "question": sm.get("studyQuestion") or "Not written yet: what should this footage answer?",
+                        },
+                        by=str(sm.get("recordedBy") or "recorder"),
+                    )
+                wanted = str(sm.get("studyRequest") or "").strip()
+                request_counts = None
+                for r in (load_study(study_d) or {}).get("requests") or []:
+                    if wanted and r.get("id") == wanted:
+                        request_id, request_text = wanted, f"{wanted}: {r.get('ask')}"
+                        request_counts = r.get("expectedCounts")
             base_slug = sanitize_slug(dataset_id or title or source_origin, "session")
             if dataset_id:
                 cid = validate_dataset_id(sanitize_slug(dataset_id))
+            elif study_ref:
+                cid = validate_dataset_id(f"{study_ref['id']}-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
             else:
                 cid = f"{ts}_{base_slug}"
             # Avoid collision across all stages
             if self.find_dataset(cid) is not None:
                 cid = f"{cid}_{int(time.time() * 1000) % 10000:04d}"
 
-            target = self.root / "untagged" / cid
+            target = (study_d / "footage" / cid) if study_d is not None else (self.root / "untagged" / cid)
             target.mkdir(parents=True, exist_ok=True)
 
             raw_ext_clean = raw_ext if raw_ext.startswith(".") else f".{raw_ext}"
@@ -583,15 +692,34 @@ class DatasetVault:
                 manifest["evalDefaults"] = {"mirror": 1 if mirror_x else 0, "mirrorSource": "recorded"}
             capture = {
                 k: meta_doc.get(k)
-                for k in ("projectId", "app", "scriptId", "recipe", "trackerHub", "recordedFrom")
+                for k in ("projectId", "surface", "study", "app", "scriptId", "recipe", "trackerHub", "recordedFrom")
                 if meta_doc.get(k) is not None
             }
             if capture:
                 manifest["capture"] = capture
+            if study_ref:
+                manifest["study"] = study_ref
+            if request_text:
+                manifest["studyRequest"] = request_text
+                if study_ref and request_counts:
+                    manifest["studyRequestCounts"] = request_counts
             split = str(meta_doc.get("datasetSplit") or "").lower()
             if split in ("train", "holdout"):
                 manifest["datasetSplit"] = split
             (target / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            append_log(
+                target,
+                "recorded",
+                origin=source_origin,
+                rawFile=raw_dest.name,
+                rawSha256Full=manifest["rawSha256Full"],
+                useData=[n for n in ("overlay" + (ov_dest.suffix if ov_dest else ""), "live_trace.jsonl", "session_meta.json") if (target / n).is_file()],
+                request=request_id,
+            )
+            if study_d is not None:
+                attach_clip(study_d, cid, request_id=request_id, by=str(sm.get("recordedBy") or ""))
+            _start_playback_copy(target, raw_dest)
+            self._changed(target, "untagged")
             return self._summarize_dir("untagged", target)
 
     def move_stage(self, dataset_id: str, dest_stage: str) -> Path:
@@ -602,11 +730,14 @@ class DatasetVault:
             if not found:
                 raise FileNotFoundError(f"Dataset not found: {dataset_id}")
             cur_stage, cur_dir = found
-            dest_dir = self.root / dest_stage / cur_dir.name
-            if cur_stage != dest_stage:
-                if dest_dir.exists():
-                    raise FileExistsError(f"Target already exists: {dest_dir}")
-                shutil.move(str(cur_dir), str(dest_dir))
+            if study_of_clip(cur_dir, self.root):
+                dest_dir = cur_dir  # study clips stay in their study; only the recorded stage changes
+            else:
+                dest_dir = self.root / dest_stage / cur_dir.name
+                if cur_stage != dest_stage:
+                    if dest_dir.exists():
+                        raise FileExistsError(f"Target already exists: {dest_dir}")
+                    shutil.move(str(cur_dir), str(dest_dir))
             manifest_path = dest_dir / "manifest.json"
             manifest = {}
             if manifest_path.is_file():
@@ -614,7 +745,37 @@ class DatasetVault:
             manifest["stage"] = dest_stage
             manifest["updatedAt"] = utc_now_iso()
             manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            if cur_stage != dest_stage:
+                self._changed(dest_dir, dest_stage, "stage_changed", fromStage=cur_stage, toStage=dest_stage)
             return dest_dir
+
+    def adopt_into_study(self, dataset_id: str, study_d: Path, *, by: str = "") -> dict[str, Any]:
+        """Move an existing vault clip into a study's footage/ folder (e.g. footage recorded before studies)."""
+        with self._lock:
+            found = self.find_dataset(dataset_id)
+            if not found:
+                raise FileNotFoundError(f"Dataset '{dataset_id}' not found")
+            stage, d = found
+            if study_of_clip(d, self.root):
+                raise ValueError(f"'{dataset_id}' already belongs to a study")
+            doc = load_study(study_d)
+            if doc is None:
+                raise FileNotFoundError(f"No study at {study_d}")
+            dest = study_d / "footage" / d.name
+            if dest.exists():
+                raise FileExistsError(f"{dest} already exists")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(d), str(dest))
+            manifest_path = dest / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {"id": dest.name}
+            manifest["stage"] = stage
+            manifest["study"] = {"projectId": doc["projectId"], "surface": doc["surface"], "id": doc["id"]}
+            manifest["updatedAt"] = utc_now_iso()
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            append_log(dest, "adopted_into_study", fromStage=stage, study=f"{doc['projectId']}/{doc['surface']}/{doc['id']}", by=by or None)
+            attach_clip(study_d, dest.name, by=by)
+            self._changed(dest, stage)
+            return self._summarize_dir(stage, dest)
 
     def delete_dataset(self, dataset_id: str) -> bool:
         with self._lock:
@@ -622,7 +783,11 @@ class DatasetVault:
             if not found:
                 return False
             _, d = found
+            in_study = study_of_clip(d, self.root)
             shutil.rmtree(d)
+            if in_study:
+                append_log(d.parent.parent, "footage_removed", clip=d.name)
+                refresh_study(self.root, d.parent.parent)
             return True
 
     def promote_to_verified(self, dataset_id: str, *, force: bool = False) -> dict[str, Any]:
@@ -637,6 +802,8 @@ class DatasetVault:
                 require_all_candidates_reviewed=not force,
             )
             if not report["passed"]:
+                failed = [c.get("id") for c in report.get("checks") or [] if isinstance(c, dict) and c.get("passed") is False]
+                self._changed(d, stage, "promote_refused", failedChecks=", ".join(str(f) for f in failed) or None)
                 return {
                     "ok": False,
                     "error": "Quality Rubric Gate failed — review failing checks before promoting to Verified.",
@@ -644,21 +811,7 @@ class DatasetVault:
                 }
             if stage != "verified":
                 d = self.move_stage(dataset_id, "verified")
-            # Append promotion event to audit changelog
-            audit_dir = d / "audit"
-            audit_dir.mkdir(parents=True, exist_ok=True)
-            with (audit_dir / "changelog.jsonl").open("a", encoding="utf-8") as logf:
-                logf.write(
-                    json.dumps(
-                        {
-                            "at": utc_now_iso(),
-                            "event": "promoted_verified",
-                            "fromStage": stage,
-                            "score": report["score"],
-                        }
-                    )
-                    + "\n"
-                )
+            self._changed(d, "verified", "promoted_verified", fromStage=stage, score=report["score"])
             return {
                 "ok": True,
                 "summary": self._summarize_dir("verified", d),
@@ -978,6 +1131,7 @@ class DatasetVault:
             if regenerate_inspector:
                 generate_inspector_html(d)
             rubric = evaluate_rubric(d, schemas_dir=self.schemas_dir)
+            self._changed(d, stage)
             return {
                 "ok": True,
                 "summary": self._summarize_dir(stage, d),
@@ -1020,6 +1174,8 @@ class DatasetVault:
                 manifest["evalDefaults"] = cur_ed
             manifest["updatedAt"] = utc_now_iso()
             manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            changed = ", ".join(k for k in ("title", "description", "tags", "datasetSplit", "evalDefaults") if k in patch)
+            self._changed(d, stage, "meta_changed", fields=changed or None, evalDefaults=json.dumps(manifest.get("evalDefaults")) if "evalDefaults" in patch else None)
             return {"ok": True, "summary": self._summarize_dir(stage, d)}
 
     def save_events(self, dataset_id: str, events_doc: dict[str, Any]) -> dict[str, Any]:
@@ -1034,8 +1190,15 @@ class DatasetVault:
             doc = dict(events_doc)
             doc.setdefault("schemaVersion", "1.0")
             doc.setdefault("labelMode", "event_windows")
-            doc["updatedAt"] = utc_now_iso()
-            (d / "events.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            # Re-saving identical labels keeps identical bytes (and fingerprint), so results scored
+            # against them aren't marked superseded for nothing.
+            prev = _json_or_none(d / "events.json")
+            strip = lambda x: {k: v for k, v in x.items() if k != "updatedAt"}  # noqa: E731
+            if isinstance(prev, dict) and prev.get("updatedAt") and strip(prev) == strip(doc):
+                doc["updatedAt"] = prev["updatedAt"]
+            else:
+                doc["updatedAt"] = utc_now_iso()
+            (d / "events.json").write_text(json.dumps(doc, indent=2, sort_keys=True), encoding="utf-8")
 
             manifest_path = d / "manifest.json"
             manifest = (
@@ -1051,6 +1214,7 @@ class DatasetVault:
 
             # Lock the exact bytes a person confirmed; any later edit shows up as INVALID until re-confirmed.
             lock_path = d / "audit" / "labels_lock.json"
+            was_locked = lock_path.is_file()
             if events_confirmed_by_person(doc):
                 reviewers = sorted(
                     {str(w.get("confirmedBy") or doc.get("confirmedBy") or "").strip() for w in doc["windows"] if isinstance(w, dict)}
@@ -1071,6 +1235,18 @@ class DatasetVault:
             elif lock_path.is_file():
                 lock_path.unlink()
             rubric = evaluate_rubric(d, schemas_dir=self.schemas_dir)
+            wins = [w for w in doc["windows"] if isinstance(w, dict)]
+            confirmed = events_confirmed_by_person(doc)
+            self._changed(
+                d,
+                stage,
+                "labels_locked" if confirmed else ("labels_unlocked" if was_locked else "labels_saved"),
+                windows=len(wins),
+                confirmed=sum(1 for w in wins if w.get("confirmed")),
+                by=str(doc.get("confirmedBy") or "") or None,
+                draftedFrom=", ".join(str(x) for x in (doc.get("draftedFrom") if isinstance(doc.get("draftedFrom"), list) else [doc.get("draftedFrom")] if doc.get("draftedFrom") else [])) or None,
+                labelsSha256=sha256_full(d / "events.json"),
+            )
             return {
                 "ok": True,
                 "summary": self._summarize_dir(stage, d),

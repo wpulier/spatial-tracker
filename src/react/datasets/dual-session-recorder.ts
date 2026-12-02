@@ -61,6 +61,19 @@ export interface DualSessionRecorderOptions {
     recipe?: Record<string, unknown>;
     /** Camera source the live session used (webcam, blackmagic, phone, recorded file...). */
     recordedFrom?: string;
+    /**
+     * QA study to file the recording under (docs/QA_STUDIES.md): with projectId, the clip lands in
+     * `projects/<projectId>/<surface>/<study>/footage/`. A study that doesn't exist yet is created.
+     */
+    surface?: string;
+    study?: string;
+    /** The study's footage request this recording answers (e.g. "r2"). */
+    studyRequest?: string;
+    /** Used only when the study is created by this recording. */
+    studyTitle?: string;
+    studyQuestion?: string;
+    /** Who is on camera / pressed Record (a person's name, never an agent). */
+    recordedBy?: string;
   };
   fps?: number;
   maxWidth?: number;

@@ -4,6 +4,8 @@ Welcome! This repository houses the standalone **Spatial Tracker Perception Hub 
 
 Read [ARCHITECTURE.md](./ARCHITECTURE.md) before changing transport, store controllers, manifest definitions, or worker pools.
 
+QA with real footage is organized as studies, one question each, per app screen: read [docs/QA_STUDIES.md](./docs/QA_STUDIES.md) before labelling footage, running experiments or reporting results. Gold labels come from the original video only, and results on clips that aren't VALID are exploratory.
+
 ---
 
 ## Core Guardrails
