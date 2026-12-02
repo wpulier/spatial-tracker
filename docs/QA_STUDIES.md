@@ -86,9 +86,27 @@ footage/<clip>/runs/<runId>/
 - **Grades.** `A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F` on the scorer's composite. A grade is a headline ("As recorded: 40 · F" vs. "Best: B"). Promotion verdicts still come from the goal gate.
 - **When scoring happens.** When a person locks or promotes a clip's labels, the hub scores every run on it in the background. Runs added later are scored as they arrive (`POST /api/datasets/<clip>/runs/score` rescores on demand). Scores against labels that changed since read **superseded**.
 - **Scorers.** A study names its scorer in `study.json` (`scorer`, default `gesture-events`; see `scripts/lib/scorers/`). Each scorer exports `score()`, `pool()` (pooled metrics the goal gate can judge) and `toWorkstation()` (lanes, ticks and rows for the review page), so studies that aren't about gestures get their own measures.
+- **The review page.** Study and clip pages are the review workstation (`scripts/lib/review-workstation.html`, shared with consumer runners like telescope's `sim-suite`). It shows the original footage synced with each run's recording, gold vs. each run's lanes, the IN/OUT Gantt chart, the IN/OUT table and the leaderboard. A clip whose labels aren't locked shows only its original footage.
 - **Baselines for footage without a run.** `node scripts/eval-footage.mjs --study <p/s/study> --baseline [--goal <app goal.json> | --recipe <defaults.json>]` extracts frames where needed (never drafting model labels), replays each clip with the project's current defaults and stores run `replay-defaults`. It works before the footage is labelled; the run is graded when gold locks.
 - **What replay asks the hub for** follows the project: `replay.tasks` in the goal file if set, otherwise hands plus every category the recipe names a model for (`scripts/lib/infer-spec.mjs`). Pose, browser models and the app's real timing need `sim-live`.
 - **Timebase.** The recorder puts its trace on the original video's clock (0 = the recorder's first encoded frame, `videoStartOffsetMs` in the metadata). The tests hold playback duration to within 150 ms of the trace's end.
+
+### Sim-live: driving footage through the app as if live
+
+Offline replay runs the tracker's gesture engine on hub models, which is fast and good for sweeps. It can't run browser models or pose, or reproduce the app's own timing and responses (telescope's sky). For those, the app drives the footage through itself and stores the result as a `sim-live` run. Each app declares how in its goal file:
+
+```json
+"simLive": {
+  "command": ["node", "scripts/sim-footage.mjs", "--dataset", "{clipId}", "--recipe", "{recipePath}",
+              "--study-run", "{clipId}", "--run-id", "{runId}", "--no-review"]
+}
+```
+
+`scripts/lib/sim-live.mjs` fills `{clipId}`, `{recipePath}`, `{runId}` and `{study}`, and runs it from the app repo without a shell. Experiments hand their top configs to it. To make a new app sim-live capable:
+
+1. Accept a clip from the hub in the app (telescope: `/motor?simDataset=<clip>` calls `tracker.loadVideoUrl(...)` on `/api/datasets/<clip>/files/playback.mp4`), so the footage runs through the same pipeline as the camera.
+2. Tap the trace (the same row fields the recorder writes) and record the screen.
+3. Post the result with `POST /api/datasets/<clip>/runs` (multipart `run`, `trace`, `overlay`). Telescope's `sim-footage.mjs --study-run` is the reference implementation.
 
 ### Study readiness
 

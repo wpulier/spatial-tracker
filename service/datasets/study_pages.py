@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .clip_status import read_json
 from .studies import (
     clip_record,
     list_studies,
@@ -28,6 +29,7 @@ from .studies import (
 
 # Absolute links on pages opened from disk point at the hub (override when it runs elsewhere).
 HUB = os.environ.get("SPATIAL_TRACKER_URL", "http://127.0.0.1:8770").rstrip("/")
+WORKSTATION_TEMPLATE = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "review-workstation.html"
 STATUS_COLORS = {"VALID": "#1f9d6b", "INCOMPLETE": "#c98a06", "INVALID": "#d64545"}
 STATUS_WORDS = {
     "VALID": "Gold: counts for QA",
@@ -170,6 +172,155 @@ def _thesis_text(ex: dict[str, Any]) -> str:
     return str(t or "")
 
 
+# ── review workstation (shared with consumer QA runners: scripts/lib/review-workstation.html) ─────
+
+
+def render_workstation(data: dict[str, Any], header_html: str) -> str:
+    template = WORKSTATION_TEMPLATE.read_text(encoding="utf-8")
+    payload = json.dumps(data, default=str).replace("<", "\\u003c")
+    return template.replace("/*__WORKSTATION_DATA__*/null", payload, 1).replace("<!--__WORKSTATION_HEADER__-->", header_html, 1)
+
+
+def _gold_segments(clip_dir: Path, label_mode: str) -> list[dict[str, Any]]:
+    from .clip_status import read_json as _rj
+
+    if label_mode == "event_windows":
+        doc = _rj(clip_dir / "events.json") or {}
+        return [
+            {"state": str(w.get("kind")), "idealInSec": float(w["startSec"]), "idealOutSec": float(w["endSec"])}
+            for w in doc.get("windows") or []
+            if isinstance(w, dict) and isinstance(w.get("startSec"), (int, float)) and isinstance(w.get("endSec"), (int, float))
+        ]
+    if label_mode == "frame_exact":
+        doc = _rj(clip_dir / "timeline.json") or {}
+        return [
+            {"state": str(sg.get("state")), "idealInSec": float(sg.get("inSec") or 0), "idealOutSec": float(sg.get("outSec") or 0)}
+            for sg in doc.get("segments") or []
+            if isinstance(sg, dict) and sg.get("intentRole") != "transition_skew"
+        ]
+    return []
+
+
+def _clip_video(clip_dir: Path) -> str | None:
+    for name in ("playback.mp4", "raw.mp4", "raw.webm", "raw.mov", "raw.mkv"):
+        if (clip_dir / name).is_file():
+            return name
+    return None
+
+
+def _run_video(clip_dir: Path, run: dict[str, Any]) -> str | None:
+    if run.get("kind") == "as-recorded":
+        for name in ("overlay_playback.mp4", "overlay.mp4", "overlay.webm", "overlay.mov"):
+            if (clip_dir / name).is_file():
+                return name
+        return None
+    ov = run.get("overlay")
+    if ov and (clip_dir / "runs" / run["id"] / ov).is_file():
+        return f"runs/{run['id']}/{ov}"
+    return None
+
+
+def workstation_scenario(clip: dict[str, Any], base: str) -> dict[str, Any]:
+    """One clip as a workstation scenario. Blind until a person locks its labels."""
+    from .clip_status import read_json as _rj
+
+    d = Path(clip["dir"])
+    st = clip["status"]
+    locked = bool(st.get("labelsLocked"))
+    video = _clip_video(d)
+    manifest = _rj(d / "manifest.json") or {}
+    probe = _rj(d / "probe.json") or {}
+    duration = float(manifest.get("durationSec") or probe.get("durationSec") or 0) or None
+    sc: dict[str, Any] = {
+        "id": clip["id"],
+        "label": clip["title"],
+        "durationSec": duration or 60,
+        "originalVideoRel": base + video if video else None,
+        "gold": {"locked": locked},
+        "idealSegments": [],
+        "runs": [],
+    }
+    if not locked:
+        label_url = HUB + "/api/datasets/" + clip["id"] + "/label"
+        sc["gold"]["noteHtml"] = (
+            "<b>Not gold yet (" + esc(st["status"]) + ").</b> Only the original footage is shown, so the gold pass isn't "
+            "shaped by what the system did. " + esc("; ".join(st["reasons"][:3])) + '. <a href="' + esc(label_url) + '">Labelling page</a>.'
+        )
+        return sc
+    sc["idealSegments"] = _gold_segments(d, st["labelMode"])
+    if not duration and sc["idealSegments"]:
+        sc["durationSec"] = max(x["idealOutSec"] for x in sc["idealSegments"]) + 1
+    runs = []
+    for r in clip.get("runs") or []:
+        score = (r.get("score") or {})
+        ws = read_json(d / "runs" / r["id"] / "score.json") if score else None
+        ws = (ws or {}).get("workstation") or {}
+        superseded = bool(score.get("superseded"))
+        video_rel = _run_video(d, r)
+        runs.append(
+            {
+                "modelId": r.get("label") or r["id"],
+                "recipeSummary": f"{r.get('kind')} · {r['id']}" + (" · superseded: scored against older labels" if superseded else "") + ("" if score else " · not scored yet"),
+                "grade": None if superseded else score.get("grade"),
+                "compositeScore": None if superseded else score.get("composite"),
+                "videoRel": base + video_rel if video_rel else None,
+                "actualSegments": [
+                    {"state": str(x.get("kind")), "actualInSec": x.get("start"), "actualOutSec": x.get("end")}
+                    for lane in (ws.get("lanes") or [])[:1]
+                    for x in lane.get("segments") or []
+                    if x.get("start") is not None and x.get("end") is not None
+                ],
+                "inOutRows": [
+                    {
+                        "segId": row.get("segId"),
+                        "state": row.get("kind"),
+                        "isActiveEvent": True,
+                        "idealInSec": row.get("idealInSec"),
+                        "idealOutSec": row.get("idealOutSec"),
+                        "actualInSec": row.get("actualInSec"),
+                        "actualOutSec": row.get("actualOutSec"),
+                        "inDeltaMs": row.get("inDeltaMs"),
+                        "outDeltaMs": row.get("outDeltaMs"),
+                        "iouOverlap": None,
+                        "flickerCount": None,
+                        "verdict": row.get("verdict"),
+                    }
+                    for row in ws.get("rows") or []
+                ],
+                "spuriousSegments": [],
+                "selectEvents": [],
+                "ticks": ws.get("ticks") or [],
+                "curves": ws.get("curves") or [],
+                "feel": None,
+            }
+        )
+    runs.sort(key=lambda x: -(x["compositeScore"] if x["compositeScore"] is not None else -1))
+    for i, r in enumerate(runs):
+        r["rank"] = i + 1
+    sc["runs"] = runs
+    return sc
+
+
+def workstation_data(title: str, subtitle: str, clips: list[dict[str, Any]], base_for: Any, board: list[dict[str, Any]]) -> dict[str, Any]:
+    scenarios = [workstation_scenario(c, base_for(c)) for c in clips]
+    return {
+        "name": title,
+        "subtitle": subtitle,
+        "generatedAt": utc_now(),
+        "topK": max([len(s["runs"]) for s in scenarios] + [1]),
+        "goldLabel": "GOLD (confirmed by a person)",
+        "overlayLabel": "Run recording",
+        "leaderboardNote": f"{len(board)} run config(s) across gold clips · mean and worst-case floor",
+        "emptyLeaderboardNote": "No scored runs on gold footage yet.",
+        "leaderboard": [
+            {"rank": i + 1, "modelId": r.get("label") or r["runId"], "recipeSummary": f"{r.get('kind')} · {r['runId']} · {r['clipCount']} clip(s)",
+             "grade": r.get("grade"), "meanCompositeScore": r.get("mean"), "minCompositeScore": r.get("floor")}
+            for i, r in enumerate(board)
+        ],
+        "scenarios": scenarios,
+    }
+
+
 # ── clip page ───────────────────────────────────────────────────────────────────────────────────
 
 
@@ -272,25 +423,6 @@ def render_clip_page(
             '<tr><td class="mono">' + esc(ev.get("createdAt")) + "</td><td>" + esc(ev.get("source")) + "</td><td>"
             + esc(lab) + "</td><td>" + nums + "</td></tr>"
         )
-    run_rows = []
-    for r in rec.get("runs") or []:
-        sc = r.get("score") or {}
-        if not locked:
-            cell = HIDDEN
-        elif not sc:
-            cell = dim("not scored yet")
-        elif sc.get("superseded"):
-            cell = dim("superseded: scored against older labels")
-        else:
-            cell = "<b>" + esc(sc.get("grade")) + "</b> " + esc(sc.get("composite")) + "<br>" + fmt_metrics(sc.get("metrics"), 6)
-        run_rows.append(
-            "<tr><td><b>" + esc(r.get("label")) + '</b><div class="mono dim">' + esc(r["id"]) + " · " + esc(r.get("kind")) + "</div></td><td>" + cell + "</td></tr>"
-        )
-    parts.append(
-        '<div class="card"><h2>Runs: what the app did, graded against gold</h2>'
-        + ("<table><tr><th>Run</th><th>Against gold</th></tr>" + "".join(run_rows) + "</table>" if run_rows else '<p class="dim">No runs yet. Footage recorded outside the app gets one from a baseline replay.</p>')
-        + "</div>"
-    )
     qa = '<div class="card"><h2>QA results on this recording</h2>'
     if not runs and not evals:
         qa += '<p class="dim">No experiments have used this recording yet.</p>'
@@ -317,7 +449,33 @@ def render_clip_page(
         '<p class="dim small">Built ' + esc(rec.get("builtAt") or "") + " from the clip's files. Live: "
         + esc(HUB + "/api/datasets/" + cid + "/page") + "</p>"
     )
-    return page(rec["title"], "".join(parts), {"clip": _redact_clip(rec)})
+    parts.append(_record_script({"clip": _redact_clip(rec)}))
+    data = workstation_data(
+        rec["title"],
+        f"{cid} · {st['status']} · the original video beside each run, graded against gold",
+        [rec],
+        lambda c: "",
+        _clip_board(rec),
+    )
+    return render_workstation(data, "".join(parts))
+
+
+def _record_script(obj: Any) -> str:
+    """The same facts as JSON for agents (same blind rules as the page)."""
+    return '<script type="application/json" id="record">' + json.dumps(obj, default=str).replace("</", "<\\/") + "</script>"
+
+
+def _clip_board(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    if rec["status"]["status"] != "VALID":
+        return []
+    out = []
+    for r in rec.get("runs") or []:
+        sc = r.get("score") or {}
+        if sc.get("composite") is None or sc.get("superseded"):
+            continue
+        out.append({"runId": r["id"], "label": r.get("label"), "kind": r.get("kind"), "mean": sc["composite"], "floor": sc["composite"], "grade": sc.get("grade"), "clipCount": 1})
+    out.sort(key=lambda x: -x["mean"])
+    return out
 
 
 def _redact_clip(rec: dict[str, Any]) -> dict[str, Any]:
@@ -372,21 +530,6 @@ def render_study_page(rec: dict[str, Any]) -> str:
     if notes:
         insight_card += '<h2 style="margin-top:12px">Notes</h2><ul>' + notes + "</ul>"
     parts.append(insight_card + "</div>")
-    board_rows = "".join(
-        "<tr><td><b>" + esc(r.get("label") or r["runId"]) + '</b><div class="mono dim">' + esc(r["runId"]) + " · " + esc(r.get("kind")) + "</div></td>"
-        + "<td><b>" + esc(r.get("grade")) + "</b></td><td>" + esc(r.get("mean")) + "</td><td>" + esc(r.get("floor")) + "</td><td>" + esc(r.get("clipCount")) + "</td></tr>"
-        for r in rec.get("leaderboard") or []
-    )
-    parts.append(
-        '<div class="card"><h2>Leaderboard (gold clips only)</h2>'
-        + (
-            "<table><tr><th>Run / config</th><th>Grade</th><th>Mean</th><th>Floor</th><th>Clips</th></tr>" + board_rows + "</table>"
-            if board_rows
-            else '<p class="dim">No scored runs on gold footage yet.</p>'
-        )
-        + "</div>"
-    )
-
     approaches = "".join(
         "<li><b>" + esc(a["label"]) + "</b>" + (" " + dim("(" + str(a["change"]) + ")") if a.get("change") else "")
         + ("<br>" + dim(a["notes"]) if a.get("notes") else "") + "</li>"
@@ -454,7 +597,15 @@ def render_study_page(rec: dict[str, Any]) -> str:
     )
     live = HUB + "/api/studies/" + doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"] + "/index.html"
     parts.append('<p class="dim small">Built ' + esc(rec["generatedAt"]) + " from the study's files. Live: " + esc(live) + "</p>")
-    return page(doc.get("title") or doc["id"], "".join(parts), _redact_study(rec))
+    parts.append(_record_script(_redact_study(rec)))
+    data = workstation_data(
+        doc.get("title") or doc["id"],
+        doc["question"],
+        rec["clips"],
+        lambda c: "footage/" + c["id"] + "/",
+        rec.get("leaderboard") or [],
+    )
+    return render_workstation(data, "".join(parts))
 
 
 def _redact_study(rec: dict[str, Any]) -> dict[str, Any]:

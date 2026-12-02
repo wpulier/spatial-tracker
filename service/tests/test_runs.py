@@ -134,6 +134,18 @@ class TestRuns(unittest.TestCase):
         rec = self._call(port, "GET", f"{STUDY}/record.json")
         self.assertEqual({r["runId"] for r in rec["leaderboard"]}, {"as-recorded", "replay-defaults"})
 
+        # The study page is the review workstation: this gold clip's tab carries both graded runs.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        conn.request("GET", f"{STUDY}/")
+        page_html = conn.getresponse().read().decode()
+        conn.close()
+        data = json.loads(page_html.split("const DATA = ", 1)[1].split(";\nlet curScenarioIdx", 1)[0])
+        scen = next(s for s in data["scenarios"] if s["id"] == cid)
+        self.assertTrue(scen["gold"]["locked"])
+        self.assertEqual(scen["idealSegments"][0]["state"], "select")
+        self.assertEqual({r["modelId"] for r in scen["runs"]}, {"As recorded", "current defaults"})
+        self.assertTrue(all(r["grade"] for r in scen["runs"]))
+
         # Editing the labels behind the hub's back: clip INVALID, scores superseded, leaderboard empty.
         d = self.vault.find_dataset(cid)[1]
         ev = json.loads((d / "events.json").read_text())
@@ -166,6 +178,14 @@ class TestRuns(unittest.TestCase):
         res = self._call(port, "POST", f"/api/datasets/{cid}/runs", raw=body, ctype=ctype)
         self.assertEqual(res["_status"], 201, res)
         self.assertEqual(res["scoring"], "waiting for gold labels")
+        # Before the lock the workstation shows the original footage only: no runs, no lanes.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        conn.request("GET", f"{STUDY}/")
+        page_html = conn.getresponse().read().decode()
+        conn.close()
+        data = json.loads(page_html.split("const DATA = ", 1)[1].split(";\nlet curScenarioIdx", 1)[0])
+        self.assertEqual(data["scenarios"][0]["runs"], [])
+        self.assertFalse(data["scenarios"][0]["gold"]["locked"])
         d = self.vault.find_dataset(cid)[1]
         self.assertTrue((d / "runs" / "sim-live-defaults" / "overlay.mp4").is_file())
 

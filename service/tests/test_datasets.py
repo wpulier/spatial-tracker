@@ -469,7 +469,7 @@ class TestDatasetVaultAndEvaluator(unittest.TestCase):
             [
                 "node",
                 "--test",
-                *(str(repo_root / "scripts" / "lib" / f) for f in ("qa-v4-core.test.mjs", "thesis-check.test.mjs", "clip-status.test.mjs", "infer-spec.test.mjs", "scorers.test.mjs")),
+                *(str(repo_root / "scripts" / "lib" / f) for f in ("qa-v4-core.test.mjs", "thesis-check.test.mjs", "clip-status.test.mjs", "infer-spec.test.mjs", "scorers.test.mjs", "review-workstation.test.mjs", "sim-live.test.mjs")),
             ],
             capture_output=True,
             text=True,
