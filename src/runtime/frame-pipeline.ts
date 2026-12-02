@@ -5,6 +5,7 @@ import {
   type AbcMethodMetrics,
   type AbcMethodProfile,
   type AbcSlotId,
+  type AbcSuiteId,
   type ArenaHitContext,
   type CategoryId,
   type CategoryRoutingStatus,
@@ -25,7 +26,6 @@ import {
 import { getGesturePrimitives, getModelRuntimeTag } from "../core/registry";
 import { resolveEffectiveModelParams } from "../core/serving-controls";
 import type { BrowserPerceptionRouter, BrowserRouterAssetOptions } from "../processors/browser-router";
-import { AbcBenchmarkCollector } from "../processors/abc-benchmark";
 import { SpatialBodyActionEngine } from "../processors/action-engine";
 import { SpatialAvatarSolver } from "../processors/avatar-solver";
 import { SpatialGestureEngine } from "../processors/gesture-engine";
@@ -193,13 +193,25 @@ export function diagnoseFlightSamples(samples: FlightRecorderSample[]): string {
   return `Last state: ${last.fsmState} (${last.gesture}, raw=${last.rawPose}), pinchRatio=${last.pinchRatio ?? "—"}.`;
 }
 
+export interface AbcCollectorLike {
+  setSuite(
+    suiteId: AbcSuiteId,
+    focusCategories?: readonly CategoryId[],
+    dimensionId?: string | null,
+  ): void;
+  getDimensionId(): string | null;
+  reset(slot?: AbcSlotId): void;
+  recordFrame(slot: AbcSlotId, frame: SpatialFrame, procMs: number): void;
+  snapshot(): Record<AbcSlotId, AbcMethodMetrics>;
+}
+
 export interface PipelineTelemetryUpdate {
   summary: SpatialTrackerTelemetrySummary;
   browserStatuses: Record<string, { status: RouterEngineDescriptor["status"]; detail: string; avgLatencyMs: number | null }>;
   playbackTimeSec: number;
   playbackDurationSec: number;
   recordedPhaseLabel: string | null;
-  abcMetrics: Record<AbcSlotId, AbcMethodMetrics>;
+  abcMetrics: Record<AbcSlotId, AbcMethodMetrics> | null;
   testedDomains?: Record<string, DomainCoverageEntry>;
   neutralCalibrating: boolean;
   neutralCalibrated: boolean;
@@ -251,7 +263,7 @@ export class SpatialRuntimePipeline {
   public readonly subjectTracker = new MultiSubjectTracker();
   public readonly backendCache = new BackendModalityCache();
   public readonly switchController = new ModelSwitchController();
-  public readonly abcCollector = new AbcBenchmarkCollector();
+  public abcCollector: AbcCollectorLike | null = null;
   public audioVad: WebAudioVadSource | null = null;
 
   public headlessVideo: HTMLVideoElement | null = null;
@@ -1968,7 +1980,7 @@ export class SpatialRuntimePipeline {
     if (frame) {
       this.attachAvatarAndBodyActions(frame, cfg);
       this.attachCustomGestureActions(frame);
-      this.abcCollector.recordFrame(activeMethodId, frame, frameProcMs);
+      this.abcCollector?.recordFrame(activeMethodId, frame, frameProcMs);
       this.channel.publish(frame);
 
       const diag = frame.controls.diagnostics;
@@ -2535,7 +2547,7 @@ export class SpatialRuntimePipeline {
       playbackTimeSec: Number(this.playbackTimeSec.toFixed(2)),
       playbackDurationSec: Number(this.playbackDurationSec.toFixed(2)),
       recordedPhaseLabel: this.latestRecordedPhase,
-      abcMetrics: this.abcCollector.snapshot(),
+      abcMetrics: this.abcCollector ? this.abcCollector.snapshot() : null,
       testedDomains: tested,
       neutralCalibrating: this.gestureEngine.isCalibratingNeutral(),
       neutralCalibrated: this.gestureEngine.getNeutralBaseline().calibrated,

@@ -10,13 +10,20 @@ export {
   SpatialTrackerProvider,
   useSpatialTracker,
   useOptionalSpatialTracker,
+  useSpatialTrackerActions,
+  useOptionalSpatialTrackerActions,
+  type BackendHardwareBenchResult,
   type HubControlEvent,
   type HubControlTransportKind,
   type ServiceConnectionState,
   type SpatialTrackerContextValue,
   type SpatialTrackerProviderProps,
   type SpatialTrackerTelemetrySummary,
+  type TrackerStoreActions,
+  type TrackerStoreState,
 } from "./react/provider";
+export { TrackerStore } from "./runtime/tracker-store";
+export type { TrackerStoreOptions } from "./runtime/controllers/types";
 export type { TrackerErrorKind, TrackerTransportEvent } from "./sources/backend-client";
 export {
   BUILTIN_CATEGORIES,
