@@ -36,6 +36,8 @@ if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
 from blackmagic import TrackerBlackmagicIngest, TrackerPhoneError
+from datasets.http_api import DatasetHttpApi
+from datasets.vault import DatasetVault
 from qr import svg as render_qr_svg
 from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
 from router.hub_logs import HubLogRing, get_hub_logs, set_hub_logs
@@ -47,6 +49,68 @@ SERVICE_VERSION = 3
 DEFAULT_DATA_DIR = resolve_tracker_data_dir()
 DEFAULT_PID_FILE = DEFAULT_DATA_DIR / "tracker-bridge.pid"
 DEFAULT_PHONE_STATE_FILE = DEFAULT_DATA_DIR / "tracker-blackmagic-phone.json"
+
+
+def _probe_runtime_git_identity() -> dict[str, object]:
+    """Capture the exact repo commit & dirty state of the running :8770 server at boot."""
+    repo_root = SERVICE_DIR.parent
+    info: dict[str, object] = {
+        "gitCommit": None,
+        "gitCommitFull": None,
+        "gitBranch": None,
+        "gitDirty": None,
+        "serviceTreeHash": None,
+        "startedAtIso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    try:
+        r_full = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if r_full.returncode == 0 and r_full.stdout.strip():
+            full_sha = r_full.stdout.strip()
+            info["gitCommitFull"] = full_sha
+            info["gitCommit"] = full_sha[:12]
+        r_branch = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if r_branch.returncode == 0 and r_branch.stdout.strip():
+            info["gitBranch"] = r_branch.stdout.strip()
+        r_tree = subprocess.run(
+            ["git", "rev-parse", "HEAD:service"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if r_tree.returncode == 0 and r_tree.stdout.strip():
+            info["serviceTreeHash"] = r_tree.stdout.strip()[:16]
+        r_stat = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if r_stat.returncode == 0:
+            info["gitDirty"] = bool(r_stat.stdout.strip())
+    except Exception:
+        pass
+    return info
+
+
+RUNTIME_GIT_IDENTITY = _probe_runtime_git_identity()
 
 
 def resolve_studio_dist_dir(override: Path | None = None) -> Path:
@@ -233,6 +297,12 @@ def build_health_payload(
         "ok": True,
         "owner": "tracker",
         "version": SERVICE_VERSION,
+        "gitCommit": RUNTIME_GIT_IDENTITY["gitCommit"],
+        "gitCommitFull": RUNTIME_GIT_IDENTITY["gitCommitFull"],
+        "gitBranch": RUNTIME_GIT_IDENTITY["gitBranch"],
+        "gitDirty": RUNTIME_GIT_IDENTITY["gitDirty"],
+        "serviceTreeHash": RUNTIME_GIT_IDENTITY["serviceTreeHash"],
+        "startedAtIso": RUNTIME_GIT_IDENTITY["startedAtIso"],
         "pid": os.getpid(),
         "bootId": ingest.boot_id,
         "port": port,
@@ -277,9 +347,17 @@ def make_handler(
     ws: WsTransport | None = None,
     studio_dist_dir: Path | None = None,
     hub_logs: HubLogRing | None = None,
+    datasets_dir: Path | None = None,
 ):
     resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
     active_logs = hub_logs or get_hub_logs()
+    datasets_api = DatasetHttpApi(
+        vault=DatasetVault(datasets_dir),
+        broadcast_event=lambda ev, payload: router.broadcast_control_event(
+            {"type": ev, **payload, "updatedAtMs": int(time.time() * 1000)}
+        ),
+        log_event=lambda lvl, src, ev, msg: active_logs.record(lvl, src, ev, msg),
+    )
 
     class TrackerHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -299,8 +377,9 @@ def make_handler(
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
             self.send_header(
                 "Access-Control-Allow-Headers",
-                "Content-Type, X-SpatialTracker, X-Spatial-Params, X-MicroscopeMind",
+                "Content-Type, Range, X-SpatialTracker, X-Spatial-Params, X-MicroscopeMind",
             )
+            self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
             self.send_header("Access-Control-Max-Age", "600")
 
         def send_response(self, code: int, message: str | None = None) -> None:
@@ -412,6 +491,9 @@ def make_handler(
 
             if path == "/api/health":
                 self._send_json(build_health_payload(ingest, router, port, vmc, ws, resolved_studio_dir, active_logs))
+                return
+
+            if datasets_api.handle_get(self, path, query):
                 return
 
             if path == "/api/logs":
@@ -703,6 +785,9 @@ def make_handler(
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
             query = urllib.parse.parse_qs(parsed.query)
+
+            if datasets_api.handle_post(self, path, query):
+                return
 
             # Fast Zero-Base64 Binary JPEG Inference Endpoint (`POST /api/infer-bin`)
             if path == "/api/infer-bin":
@@ -1238,6 +1323,8 @@ def make_handler(
             try:
                 parsed = urllib.parse.urlsplit(self.path)
                 path = parsed.path
+                if datasets_api.handle_delete(self, path):
+                    return
                 if path.startswith("/api/projects/"):
                     pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
                     if pid and "/" not in pid:

@@ -54,6 +54,7 @@ import { VerifiedModelPill } from "./VerifiedModelPill";
 export interface GymViewProps {
   onJumpToCompare: (kind: "solo" | "stacked", targetId: string) => void;
   onOpenHardwareModal: () => void;
+  onOpenDataset?: (datasetId: string) => void;
   consumerName: string;
   initialMode?: "solo" | "stacks";
   initialSoloCategoryId?: CategoryId;
@@ -69,6 +70,7 @@ export interface GymViewProps {
 export function GymView({
   onJumpToCompare,
   onOpenHardwareModal,
+  onOpenDataset,
   consumerName,
   initialMode,
   initialSoloCategoryId,
@@ -1034,6 +1036,7 @@ export function GymView({
               intendedGesture={intendedGesture}
               onTelemetryUpdate={setTelemetry}
               resetSignal={resetSignal}
+              onOpenDataset={onOpenDataset}
               viewTabs={
                 railTab === "solo" && soloDimensions.length > 1 ? (
                   <div className="flex flex-wrap items-center gap-2.5">

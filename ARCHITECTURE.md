@@ -95,6 +95,7 @@ flowchart LR
 ### Adding Stacks, Gestures & Gym Experiments
 - **Stacks & Gestures**: Add declarative definitions in `src/core/defaults-store.ts` and `src/core/registry.ts`. Keep `src/core/dimensions.ts`, `src/core/session-store.ts`, and `src/core/registry.ts` strictly pure (zero static imports of React, Gym scenarios, Canvas overlays, or `abc-benchmark.ts`).
 - **Gym Experiments & Studio UI**: Keep all scenario plugins under `src/gym/scenarios/` and Studio UI under Studio-only components so lightweight consumer entrypoints pay **0 bytes**.
+- **Footage-to-Insights QA & Model Selection**: Follow **[docs/FOOTAGE_EVAL_AND_INSIGHTS.md](./docs/FOOTAGE_EVAL_AND_INSIGHTS.md)** (`scripts/eval-footage.mjs` / `make eval-footage`) to benchmark candidate models and FSM changes against pixel-verified Dataset Vault clips before changing any default model or threshold.
 
 ### Connecting a New Consumer App
 - **React / Next.js / Vite**: Import only `@spatial-tracker/sdk/provider` (`SpatialTrackerProvider`, `useSpatialTracker`, `useSpatialTrackerActions`) and `@spatial-tracker/sdk/overlay`. Pass a `SpatialProjectManifest` so per-project model overrides and gesture bindings isolate cleanly on the Hub (`GET/PATCH /api/projects/<id>`).

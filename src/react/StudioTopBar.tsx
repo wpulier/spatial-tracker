@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronDown,
   Cpu,
+  Database,
   Film,
   FlaskConical,
   GitCompareArrows,
@@ -24,12 +25,13 @@ import type { TrackerSourceKind } from "../protocol";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
 import { useSpatialTracker } from "./provider";
 
-export type StudioTabId = "gym" | "sandbox" | "compare" | "defaults" | "powering";
+export type StudioTabId = "gym" | "sandbox" | "compare" | "datasets" | "defaults" | "powering";
 
 export interface StudioTopBarProps {
   activeTab: StudioTabId;
   onChangeTab: (tab: StudioTabId) => void;
   onOpenHardwareModal: () => void;
+  untaggedDatasetsCount?: number;
   consumerAction?: ReactNode;
 }
 
@@ -41,6 +43,7 @@ const NAV_TABS: ReadonlyArray<{
   { id: "gym", label: "Gym", icon: Sparkles },
   { id: "sandbox", label: "Sandbox", icon: FlaskConical },
   { id: "compare", label: "Compare", icon: GitCompareArrows },
+  { id: "datasets", label: "Datasets", icon: Database },
   { id: "defaults", label: "Defaults", icon: Star },
   { id: "powering", label: "Powering", icon: Plug },
 ];
@@ -67,6 +70,7 @@ export function StudioTopBar({
   activeTab,
   onChangeTab,
   onOpenHardwareModal,
+  untaggedDatasetsCount = 0,
   consumerAction,
 }: StudioTopBarProps) {
   const tracker = useSpatialTracker();
@@ -196,6 +200,17 @@ export function StudioTopBar({
               >
                 <Icon size={13} />
                 <span>{tab.label}</span>
+                {tab.id === "datasets" && untaggedDatasetsCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.25 font-mono text-[9.5px] font-semibold ${
+                      active
+                        ? "bg-amber-500/25 text-amber-900"
+                        : "bg-amber-400/20 text-amber-200"
+                    }`}
+                  >
+                    {untaggedDatasetsCount}
+                  </span>
+                )}
                 {tab.id === "powering" && tracker.projects.length > 0 && (
                   <span
                     className={`rounded-full px-1.5 py-0.25 font-mono text-[9.5px] font-semibold ${
