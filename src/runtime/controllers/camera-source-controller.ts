@@ -102,6 +102,8 @@ export class CameraSourceController {
   private phoneQrReceiver: TrackerPhoneQrReceiver | null = null;
   private uploadedVideoUrl: string | null = null;
   private capturedVideoUrl: string | null = null;
+  private ownedClipStream: MediaStream | null = null;
+  private clipRecordAbort: AbortController | null = null;
   private startSeq = 0;
   private disposed = false;
   private browserStatusesSig = "";
@@ -513,9 +515,10 @@ export class CameraSourceController {
           },
         );
       }
-      await this.phoneQrReceiver.start(false);
-      if (this.disposed || mySeq !== this.startSeq) {
-        this.phoneQrReceiver?.stop(false);
+      const receiver = this.phoneQrReceiver;
+      await receiver.start(false);
+      if (this.disposed || mySeq !== this.startSeq || this.phoneQrReceiver !== receiver) {
+        receiver.dispose();
         return;
       }
       this.sourceLabel = "Phone Camera QR";
@@ -687,9 +690,10 @@ export class CameraSourceController {
         },
       );
     }
-    await this.phoneQrReceiver.start(forceNew);
-    if (this.disposed || mySeq !== this.startSeq) {
-      this.phoneQrReceiver?.stop(false);
+    const receiver = this.phoneQrReceiver;
+    await receiver.start(forceNew);
+    if (this.disposed || mySeq !== this.startSeq || this.phoneQrReceiver !== receiver) {
+      receiver.dispose();
     }
   }
 
@@ -933,24 +937,28 @@ export class CameraSourceController {
   async captureWebcamVideoClip(durationMs = 6000): Promise<void> {
     if (this.disposed) return;
     const mySeq = this.startSeq;
+    // Cancel any previous clip recording before starting a new one
+    this.clipRecordAbort?.abort();
+    const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this.clipRecordAbort = abortCtrl;
     this.capturingVideoClip = true;
     this.error = null;
     this.host.notify();
+    let ownedStream: MediaStream | null = null;
     try {
       let stream = this.videoStream;
-      let owned = false;
       if (!stream) {
         const res = await startWebcamStream(this.selectedWebcamId || undefined);
-        if (this.disposed || mySeq !== this.startSeq) {
+        if (this.disposed || mySeq !== this.startSeq || abortCtrl?.signal.aborted) {
           stopMediaStream(res.stream);
           return;
         }
         stream = res.stream;
-        owned = true;
+        ownedStream = res.stream;
+        this.ownedClipStream = res.stream;
       }
-      const recorded = await recordWebcamVideoClip(stream, durationMs);
-      if (owned) stopMediaStream(stream);
-      if (this.disposed || mySeq !== this.startSeq) {
+      const recorded = await recordWebcamVideoClip(stream, durationMs, abortCtrl?.signal);
+      if (this.disposed || mySeq !== this.startSeq || abortCtrl?.signal.aborted) {
         URL.revokeObjectURL(recorded.url);
         return;
       }
@@ -960,10 +968,20 @@ export class CameraSourceController {
       this.host.notify();
       await this.selectRecordedScenario("captured");
     } catch (err) {
-      if (!this.disposed) {
+      if (!this.disposed && !abortCtrl?.signal.aborted) {
         this.error = err instanceof Error ? err.message : "Could not capture webcam clip.";
       }
     } finally {
+      if (ownedStream) {
+        stopMediaStream(ownedStream);
+        if (this.ownedClipStream === ownedStream) {
+          this.ownedClipStream = null;
+        }
+        ownedStream = null;
+      }
+      if (this.clipRecordAbort === abortCtrl) {
+        this.clipRecordAbort = null;
+      }
       this.capturingVideoClip = false;
       if (!this.disposed) this.host.notify();
     }
@@ -1105,6 +1123,10 @@ export class CameraSourceController {
       void this.host.serviceClient.setBlackmagicActive(false).catch(() => {});
     }
     this.detachHeadlessBlackmagicImage();
+    this.clipRecordAbort?.abort();
+    this.clipRecordAbort = null;
+    stopMediaStream(this.ownedClipStream);
+    this.ownedClipStream = null;
     stopMediaStream(this.videoStream);
     this.videoStream = null;
     this.previewSource = null;

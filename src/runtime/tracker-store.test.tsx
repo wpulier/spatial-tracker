@@ -311,4 +311,150 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
     expect(store3.hasPipelineInstance()).toBe(false);
     store3.dispose();
   });
+
+  it("stops private clip-recording tracks on MediaRecorder failure or unmount (while preserving separate preview streams), and leaves zero phone-QR polling timers on late room response", async () => {
+    // 1. Failed clip recording (MediaRecorder unavailable) must stop the privately acquired camera track
+    const origMediaDevices = navigator.mediaDevices;
+    const origMediaRecorder = (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+
+    const privateStopSpy = vi.fn();
+    const privateStream = {
+      getTracks: () => [{ stop: privateStopSpy }],
+      getVideoTracks: () => [
+        { stop: privateStopSpy, label: "Private Clip Cam", getSettings: () => ({ deviceId: "clip-1" }) },
+      ],
+    } as unknown as MediaStream;
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => privateStream),
+        enumerateDevices: vi.fn(async () => []),
+      },
+    });
+    (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder = undefined;
+
+    const store1 = new TrackerStore();
+    store1.mount();
+    try {
+      await store1.actions.captureWebcamVideoClip(3000);
+      expect(privateStopSpy).toHaveBeenCalledTimes(1);
+      expect(store1.getState().capturingVideoClip).toBe(false);
+      expect(store1.getState().error).toContain("MediaRecorder");
+    } finally {
+      store1.dispose();
+    }
+
+    // 2. Unmounting mid-recording immediately cancels MediaRecorder & stops private track,
+    //    whereas a separate preview stream is NOT stopped when clip recording completes normally
+    const activeStopSpy = vi.fn();
+    const activeStream = {
+      getTracks: () => [{ stop: activeStopSpy }],
+      getVideoTracks: () => [
+        { stop: activeStopSpy, label: "Mid-Rec Cam", getSettings: () => ({ deviceId: "clip-2" }) },
+      ],
+    } as unknown as MediaStream;
+    let recorderStopped = false;
+    class FakeMediaRecorder {
+      static isTypeSupported = () => true;
+      state: "inactive" | "recording" = "inactive";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        recorderStopped = true;
+        this.onstop?.();
+      }
+    }
+    (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder = FakeMediaRecorder;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => activeStream),
+        enumerateDevices: vi.fn(async () => []),
+      },
+    });
+
+    const store2 = new TrackerStore();
+    store2.mount();
+    try {
+      const recPromise = store2.actions.captureWebcamVideoClip(6000);
+      await new Promise((r) => setTimeout(r, 15));
+      store2.unmount();
+      await recPromise;
+      expect(recorderStopped).toBe(true);
+      expect(activeStopSpy).toHaveBeenCalled();
+    } finally {
+      store2.dispose();
+    }
+
+    // 3. Separate preview stream owned by videoStream is preserved when clip recording fails
+    const previewStopSpy = vi.fn();
+    const previewStream = {
+      getTracks: () => [{ stop: previewStopSpy }],
+      getVideoTracks: () => [
+        { stop: previewStopSpy, label: "Preview Cam", getSettings: () => ({ deviceId: "prev-1" }) },
+      ],
+    } as unknown as MediaStream;
+    (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder = undefined;
+    const store3 = new TrackerStore();
+    store3.mount();
+    try {
+      store3.cameraSource.videoStream = previewStream;
+      await store3.actions.captureWebcamVideoClip(2000);
+      expect(previewStopSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMediaDevices,
+      });
+      (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder = origMediaRecorder;
+      store3.dispose();
+    }
+
+    // 4. Delayed phone-QR room creation resolving AFTER unmount must start ZERO polling intervals
+    let resolveRoomFetch!: (res: Response) => void;
+    let markRoomFetchCalled!: () => void;
+    const roomFetchCalled = new Promise<void>((resolve) => {
+      markRoomFetchCalled = resolve;
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/tracker/camera-room")) {
+        markRoomFetchCalled();
+        return new Promise<Response>((resolve) => {
+          resolveRoomFetch = resolve;
+        });
+      }
+      return Promise.resolve({ ok: false, status: 503, json: async () => ({}) } as Response);
+    });
+
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const store4 = new TrackerStore();
+    store4.mount();
+    try {
+      const roomPromise = store4.actions.startPhoneQrRoom(true);
+      await roomFetchCalled;
+      setIntervalSpy.mockClear();
+
+      // Unmount while room creation is still in flight
+      store4.unmount();
+
+      resolveRoomFetch({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, room: { roomCode: "LATE-ROOM" } }),
+      } as Response);
+      await roomPromise;
+
+      const phonePollCalls = setIntervalSpy.mock.calls.filter((c) => c[1] === 750);
+      expect(phonePollCalls).toHaveLength(0);
+    } finally {
+      store4.dispose();
+    }
+  });
 });

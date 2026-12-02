@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -103,29 +104,75 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
       return null;
     };
 
-    const collectStaticValueEdges = (filePath: string): string[] => {
-      const src = fs.readFileSync(filePath, "utf8");
+    const collectStaticValueEdgesFromSource = (filePath: string, src: string): string[] => {
+      const sf = ts.createSourceFile(
+        filePath,
+        src,
+        ts.ScriptTarget.Latest,
+        false,
+        filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
       const edges: string[] = [];
-      const stmtRe = /^\s*(import|export)\s+(?!type\b)([\s\S]*?)from\s+["']([^"']+)["']/gm;
-      let match: RegExpExecArray | null;
-      while ((match = stmtRe.exec(src)) !== null) {
-        const clause = match[2] ?? "";
-        const spec = match[3] ?? "";
-        // Skip statements where every named binding is `type Foo` (e.g. `import { type X } from ...`)
-        const braceMatch = clause.match(/^\s*\{([\s\S]*)\}\s*$/);
-        if (braceMatch) {
-          const items = braceMatch[1]
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-          if (items.length > 0 && items.every((item) => /^type\s+/.test(item))) {
+      for (const stmt of sf.statements) {
+        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+          const clause = stmt.importClause;
+          // Bare side-effect import (`import "./foo"`) is ALWAYS a runtime static edge
+          if (!clause) {
+            edges.push(stmt.moduleSpecifier.text);
             continue;
           }
+          if (clause.isTypeOnly) continue;
+          const hasDefault = Boolean(clause.name);
+          const named = clause.namedBindings;
+          const hasNamespace = Boolean(named && ts.isNamespaceImport(named));
+          const hasValueNamed = Boolean(
+            named &&
+              ts.isNamedImports(named) &&
+              named.elements.some((el) => !el.isTypeOnly),
+          );
+          if (hasDefault || hasNamespace || hasValueNamed) {
+            edges.push(stmt.moduleSpecifier.text);
+          }
+          continue;
         }
-        edges.push(spec);
+        if (
+          ts.isExportDeclaration(stmt) &&
+          stmt.moduleSpecifier &&
+          ts.isStringLiteral(stmt.moduleSpecifier)
+        ) {
+          if (stmt.isTypeOnly) continue;
+          const clause = stmt.exportClause;
+          if (!clause || ts.isNamespaceExport(clause)) {
+            edges.push(stmt.moduleSpecifier.text);
+            continue;
+          }
+          if (ts.isNamedExports(clause) && clause.elements.some((el) => !el.isTypeOnly)) {
+            edges.push(stmt.moduleSpecifier.text);
+          }
+        }
       }
       return edges;
     };
+
+    const collectStaticValueEdges = (filePath: string): string[] =>
+      collectStaticValueEdgesFromSource(filePath, fs.readFileSync(filePath, "utf8"));
+
+    // Self-check AST edge detector covers side-effect imports, value re-exports & ignores type-only forms
+    expect(
+      collectStaticValueEdgesFromSource(
+        "probe.ts",
+        `import "./processors/abc-benchmark";
+export { ABC_SLOTS } from "./processors/abc-benchmark";
+export * from "./runtime/controllers/lab-benchmark-controller";
+import type { AbcSlotId } from "./processors/abc-benchmark";
+import { type DynamicCompareSuite } from "./processors/abc-benchmark";
+export type { AbcSuiteId } from "./processors/abc-benchmark";`,
+      ),
+    ).toEqual([
+      "./processors/abc-benchmark",
+      "./processors/abc-benchmark",
+      "./runtime/controllers/lab-benchmark-controller",
+    ]);
 
     const forbiddenTransitiveTargets = new Set([
       path.join(PKG_SRC, "processors", "abc-benchmark.ts"),
