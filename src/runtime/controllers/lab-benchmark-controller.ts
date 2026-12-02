@@ -86,7 +86,7 @@ export class LabBenchmarkController {
   public activeDynamicSuite: DynamicCompareSuite | null = null;
   public activeMethodId: AbcSlotId = "A";
   public abcMethods: Record<AbcSlotId, AbcMethodProfile> = DEFAULT_ABC_METHODS;
-  public abcMetrics: Record<AbcSlotId, AbcMethodMetrics> = createEmptyMetricsMap();
+  public abcMetrics: Record<AbcSlotId, AbcMethodMetrics> = createEmptyMetricsMap("hands");
   public abcWinner: { winnerId: AbcSlotId; reason: string } | null = null;
   public abcBenchmarkRunning = false;
   public abcBenchmarkStage: AbcSlotId | null = null;

@@ -85,23 +85,76 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
       }
     }
 
-    // Consumer provider & core runtime must keep LabBenchmarkController / abc-benchmark behind dynamic import()
-    const consumerRuntimeFiles = [
-      "provider.ts",
-      "react/provider.tsx",
-      "runtime/tracker-store.ts",
-      "runtime/frame-pipeline.ts",
-      "runtime/controllers/connection-controller.ts",
-      "runtime/controllers/projects-defaults-controller.ts",
-      "runtime/controllers/camera-source-controller.ts",
-    ];
-    const staticValueImportAbc = /^\s*import\s+(?!type\b)[^;]*?from\s+["'][^"']*(?:abc-benchmark|lab-benchmark-controller)["']/m;
-    for (const rel of consumerRuntimeFiles) {
-      const src = fs.readFileSync(path.join(PKG_SRC, rel), "utf8");
-      expect(
-        staticValueImportAbc.test(src),
-        `${rel} must not statically value-import abc-benchmark or lab-benchmark-controller`,
-      ).toBe(false);
+    // Consumer provider, overlay, phone & core runtime must keep LabBenchmarkController / abc-benchmark
+    // behind dynamic import() — checking BOTH static `import` AND `export ... from` value edges
+    // across the entire transitive static dependency graph of lightweight entrypoints!
+    const resolveLocalTs = (fromFile: string, spec: string): string | null => {
+      if (!spec.startsWith(".")) return null;
+      const base = path.resolve(path.dirname(fromFile), spec);
+      for (const cand of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        path.join(base, "index.ts"),
+        path.join(base, "index.tsx"),
+      ]) {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+      }
+      return null;
+    };
+
+    const collectStaticValueEdges = (filePath: string): string[] => {
+      const src = fs.readFileSync(filePath, "utf8");
+      const edges: string[] = [];
+      const stmtRe = /^\s*(import|export)\s+(?!type\b)([\s\S]*?)from\s+["']([^"']+)["']/gm;
+      let match: RegExpExecArray | null;
+      while ((match = stmtRe.exec(src)) !== null) {
+        const clause = match[2] ?? "";
+        const spec = match[3] ?? "";
+        // Skip statements where every named binding is `type Foo` (e.g. `import { type X } from ...`)
+        const braceMatch = clause.match(/^\s*\{([\s\S]*)\}\s*$/);
+        if (braceMatch) {
+          const items = braceMatch[1]
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (items.length > 0 && items.every((item) => /^type\s+/.test(item))) {
+            continue;
+          }
+        }
+        edges.push(spec);
+      }
+      return edges;
+    };
+
+    const forbiddenTransitiveTargets = new Set([
+      path.join(PKG_SRC, "processors", "abc-benchmark.ts"),
+      path.join(PKG_SRC, "runtime", "controllers", "lab-benchmark-controller.ts"),
+    ]);
+
+    for (const entryRel of ["provider.ts", "overlay.ts", "phone.ts"]) {
+      const entryAbs = path.join(PKG_SRC, entryRel);
+      const visited = new Set<string>();
+      const queue: Array<{ file: string; chain: string[] }> = [
+        { file: entryAbs, chain: [entryRel] },
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        if (visited.has(cur.file)) continue;
+        visited.add(cur.file);
+        for (const spec of collectStaticValueEdges(cur.file)) {
+          const target = resolveLocalTs(cur.file, spec);
+          if (!target) continue;
+          const nextChain = [...cur.chain, path.relative(PKG_SRC, target)];
+          expect(
+            forbiddenTransitiveTargets.has(target),
+            `Static value dependency leak from ${entryRel} -> ${nextChain.join(" -> ")}`,
+          ).toBe(false);
+          if (!visited.has(target)) {
+            queue.push({ file: target, chain: nextChain });
+          }
+        }
+      }
     }
   });
 

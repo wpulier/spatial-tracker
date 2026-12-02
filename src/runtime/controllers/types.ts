@@ -5,27 +5,28 @@ import type { LabSessionState, SessionDirtyDiff } from "../../core/session-store
 import type { ActionShapersConfig, ServingQualityPreset } from "../../core/serving-controls";
 import type { DynamicCompareSuite } from "../../processors/abc-benchmark";
 import type { BrowserRouterAssetOptions } from "../../processors/browser-router";
-import type {
-  AbcMethodMetrics,
-  AbcMethodProfile,
-  AbcSlotId,
-  AbcSuiteId,
-  ArenaHitContext,
-  BackendAuditReport,
-  CategoryId,
-  ExperienceActionId,
-  GesturePrimitiveId,
-  ModalityGroupId,
-  OperatorLockMode,
-  RecordedScenarioId,
-  RouterEngineDescriptor,
-  RouterSlotConfig,
-  SpatialCalibrationConfig,
-  SpatialLayerVisibility,
-  SpatialProductProfile,
-  SpatialTrackerConfig,
-  TrackerSourceKind,
-  UxProfileConfig,
+import {
+  createEmptyMetricsMap,
+  type AbcMethodMetrics,
+  type AbcMethodProfile,
+  type AbcSlotId,
+  type AbcSuiteId,
+  type ArenaHitContext,
+  type BackendAuditReport,
+  type CategoryId,
+  type ExperienceActionId,
+  type GesturePrimitiveId,
+  type ModalityGroupId,
+  type OperatorLockMode,
+  type RecordedScenarioId,
+  type RouterEngineDescriptor,
+  type RouterSlotConfig,
+  type SpatialCalibrationConfig,
+  type SpatialLayerVisibility,
+  type SpatialProductProfile,
+  type SpatialTrackerConfig,
+  type TrackerSourceKind,
+  type UxProfileConfig,
 } from "../../protocol";
 import type {
   BackendModelSlot,
@@ -68,24 +69,6 @@ export const EMPTY_PHONE_QR: TrackerPhoneQrSnapshot = Object.freeze({
   error: null,
   stream: null,
 });
-
-function createInitialMethodMetrics(id: AbcSlotId, suiteId: AbcSuiteId = "hands"): AbcMethodMetrics {
-  return Object.freeze({
-    id,
-    suiteId,
-    frames: 0,
-    durationSec: 0,
-    avgFps: 0,
-    avgLatencyMs: 0,
-    p95LatencyMs: 0,
-    pointerJitterPx: 0,
-    detectionRatePct: 0,
-    pinchCount: 0,
-    activeEngineLabel: "—",
-    score: 0,
-    domainMetrics: Object.freeze({}),
-  });
-}
 
 /**
  * Lightweight SSR-safe initial A/B/C defaults (matches `DEFAULT_ABC_METHODS` in `abc-benchmark.ts`)
@@ -159,10 +142,11 @@ export const INITIAL_ABC_METHODS: Record<AbcSlotId, AbcMethodProfile> = Object.f
   }),
 });
 
+const INITIAL_ABC_METRICS_RAW = createEmptyMetricsMap("hands");
 export const INITIAL_ABC_METRICS: Record<AbcSlotId, AbcMethodMetrics> = Object.freeze({
-  A: createInitialMethodMetrics("A"),
-  B: createInitialMethodMetrics("B"),
-  C: createInitialMethodMetrics("C"),
+  A: Object.freeze({ ...INITIAL_ABC_METRICS_RAW.A, domainMetrics: Object.freeze({}) }),
+  B: Object.freeze({ ...INITIAL_ABC_METRICS_RAW.B, domainMetrics: Object.freeze({}) }),
+  C: Object.freeze({ ...INITIAL_ABC_METRICS_RAW.C, domainMetrics: Object.freeze({}) }),
 });
 
 export function deriveBlackmagicSourceLabel(
