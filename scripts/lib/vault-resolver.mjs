@@ -294,6 +294,7 @@ export function computeClipStatus(ref) {
 
   const labelsFile = ref.labelMode === "event_windows" ? ref.eventsPath : ref.labelMode === "frame_exact" ? ref.timelinePath : null;
   const labelsSha256 = labelsFileSha256(labelsFile);
+  let labelsLocked = false;
   if (!labelsFile) {
     incomplete.push("no labels yet");
   } else if (!ref.humanVerified) {
@@ -309,6 +310,7 @@ export function computeClipStatus(ref) {
         : readJsonSafe(path.join(dir, "audit", "human_spotcheck.json"));
     if (!lock?.labelsSha256) incomplete.push("labels were confirmed before confirmations were locked; confirm them again to lock them");
     else if (lock.labelsSha256 !== labelsSha256) invalid.push(`${path.basename(labelsFile)} changed after a person confirmed it; confirm it again`);
+    else labelsLocked = true;
   }
 
   const ed = manifest.evalDefaults;
@@ -338,6 +340,8 @@ export function computeClipStatus(ref) {
     labelMode: ref.labelMode,
     labelsFile: labelsFile ? path.basename(labelsFile) : null,
     labelsSha256,
+    // Same rule as clip_status.py: a person confirmed these exact labels (the approved benchmark).
+    labelsLocked,
   };
 }
 

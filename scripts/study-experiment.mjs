@@ -75,6 +75,12 @@ function loadGoal(goalPath) {
   };
 }
 
+/** Same rule as service/datasets/context.py is_placeholder: a recording-made study has no goal until a person writes one. */
+function isPlaceholderQuestion(q) {
+  const s = String(q ?? "").trim();
+  return !s || s.startsWith("Not written yet");
+}
+
 const runIdFor = (expId, configId, prefix = "exp") =>
   `${prefix}-${expId}-${configId}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
 
@@ -98,7 +104,7 @@ function replayClip(clip, config, ctx) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "study-exp-"));
   const recipeFile = path.join(tmp, "recipe.json");
   fs.writeFileSync(recipeFile, JSON.stringify(config.recipe, null, 2));
-  const replay = ctx.goal?.goal?.replay || {};
+  const replay = ctx.goal?.goal?.replay || ctx.studyReplay || {};
   const args = [
     path.join(REPO_ROOT, "scripts", "eval-footage.mjs"),
     clip.dir,
@@ -146,8 +152,24 @@ async function runExperiment(o) {
   fs.mkdirSync(path.join(studyDir, "experiments"), { recursive: true });
   fs.writeFileSync(path.join(studyDir, "experiments", `${spec.id}.json`), JSON.stringify(spec, null, 2));
 
+  // No goal, no experiment: results against an unstated goal can't say what got better.
+  if (isPlaceholderQuestion(study.question)) {
+    throw new Error(
+      `Study ${o.study} has no goal yet ("${study.question}"). Ask the person what it should find out and save it (POST /api/studies/${o.study}/definition {"question", "success"}) before experimenting.`,
+    );
+  }
   const goal = loadGoal(o.goalPath);
-  const baselineRecipe = o.recipePath ? JSON.parse(fs.readFileSync(o.recipePath, "utf8")) : goal?.baselineRecipe || {};
+  let baselineRecipe = o.recipePath ? JSON.parse(fs.readFileSync(o.recipePath, "utf8")) : goal?.baselineRecipe || null;
+  let baselineSha = null;
+  // Gym studies: the baseline is the scenario's saved defaults, read live from the hub.
+  if (!baselineRecipe && study.defaultsTarget) {
+    const cur = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/defaults`);
+    baselineRecipe = cur.recipe;
+    baselineSha = cur.sha || null;
+  }
+  if (!baselineRecipe) {
+    throw new Error("No baseline: pass --goal <app>/qa/<surface>.goal.json (its baselineRecipe) or --recipe <defaults.json>.");
+  }
   const repoState = getGitRepoState(REPO_ROOT);
   const consumerState = goal ? getGitRepoState(goal.goalDir) : null;
   const reproducibility = repoState.dirty || consumerState?.dirty ? "UNREPRODUCIBLE_DIRTY" : "CLEAN_COMMIT";
@@ -172,7 +194,7 @@ async function runExperiment(o) {
   if (!clips.length) throw new Error(`Study ${o.study} has no gold (VALID) footage yet; experiments only run on gold.`);
 
   const configs = expandExperiment(spec, baselineRecipe);
-  const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty };
+  const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty, studyReplay: study.replay || null };
   const scores = {}; // configId -> clipId -> score.json
   for (const config of configs) {
     scores[config.id] = {};
@@ -281,6 +303,7 @@ async function runExperiment(o) {
         summary: [r.summary, ...(r.notes || [])].filter(Boolean).join(" · ") || null,
         hypothesis: spec.hypothesis || null,
         goal: o.goalPath || null,
+        baselineSha,
         reproducibility,
         scorerVersion: SCORER_VERSION,
         tool: "study-experiment (offline replay)",
@@ -347,7 +370,26 @@ async function runExperiment(o) {
   return result;
 }
 
+/** Gym studies promote through the hub, into the scenario's saved defaults (scenario_defaults.py). */
+async function promoteThroughHub(o) {
+  const res = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/promote`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ runId: o.promoteRun, force: Boolean(o.force), by: "study-experiment" }),
+  });
+  console.log(`Promoted ${o.promoteRun} into ${res.label}:\n- ${(res.changes || []).map((c) => `${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("\n- ")}`);
+  if (res.forcedPast?.length) console.log(`Forced past: ${res.forcedPast.join("; ")}`);
+  console.log("Studio picks it up live (the hub broadcasts defaults_updated); the Gym scenario now runs with it.");
+}
+
 async function promoteRun(o) {
+  const study = readJson(path.join(studyDirFor(o.study), "study.json")) || {};
+  if (study.defaultsTarget && !o.goalPath) return promoteThroughHub(o);
+  // An app study promotes into the app's defaults file, and only from a good arena.
+  const rec = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/record.json`).catch(() => null);
+  if (rec && !rec.readiness?.arenaReady && !o.force) {
+    throw new Error(`Study ${o.study} isn't a good arena yet (${(rec.readiness?.missing || []).join("; ")}). Pass --force to promote anyway.`);
+  }
   const goal = loadGoal(o.goalPath);
   if (!goal?.baselineRecipePath) throw new Error("--promote-run needs --goal <goal.json> (its baselineRecipe is the defaults file to update)");
   const refs = listVaultDatasets({ study: o.study });

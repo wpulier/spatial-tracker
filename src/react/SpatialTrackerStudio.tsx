@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import type { CategoryId } from "../protocol";
 import { CompareView } from "./CompareView";
 import { DefaultsHubView } from "./DefaultsHubView";
@@ -11,6 +11,7 @@ import { useSpatialTracker } from "./provider";
 import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
+import { GymSimLiveRunner, readGymSimLiveRequest } from "./datasets/GymSimLiveRunner";
 
 const LazyDatasetsView = lazy(() =>
   import("./datasets/DatasetsView").then((m) => ({ default: m.DatasetsView })),
@@ -88,6 +89,24 @@ export function SpatialTrackerStudio({
   const [focusedDatasetId, setFocusedDatasetId] = useState<string | null>(null);
   const [untaggedDatasetsCount, setUntaggedDatasetsCount] = useState(0);
   const [hardwareModalOpen, setHardwareModalOpen] = useState(false);
+  // ?simDataset=<clip>: play a Gym study clip through the Gym as if live and store it as a run.
+  const [simRequest] = useState(() => (typeof window !== "undefined" ? readGymSimLiveRequest(window.location.search) : null));
+  const [gymMount, setGymMount] = useState<{ key: number; scenarioId: string | null }>({ key: 0, scenarioId: null });
+  const handleSimEnterGym = useCallback(
+    (t: { mode: "solo"; categoryId: string; scenarioId?: string } | { mode: "stack"; stackId: string; scenarioId?: string }) => {
+      if (t.mode === "solo") {
+        setGymTarget((prev) => ({ ...prev, mode: "solo", categoryId: t.categoryId as CategoryId }));
+        tracker.enterSoloGym(t.categoryId as CategoryId);
+      } else {
+        setGymTarget((prev) => ({ ...prev, mode: "stacks", stackId: t.stackId }));
+        tracker.enterStackGym(t.stackId);
+      }
+      setActiveTab("gym");
+      setGymMount((m) => ({ key: m.key + 1, scenarioId: t.scenarioId ?? null }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // Probe untagged dataset count lazily on mount when Hub is live
   useEffect(() => {
@@ -189,6 +208,8 @@ export function SpatialTrackerStudio({
       <main className="mx-auto max-w-[1520px] px-4 py-4">
         {activeTab === "gym" && (
           <GymView
+            key={gymMount.key}
+            initialScenarioId={gymMount.scenarioId}
             consumerName={consumerName}
             initialMode={gymTarget.mode}
             initialSoloCategoryId={gymTarget.categoryId}
@@ -259,6 +280,7 @@ export function SpatialTrackerStudio({
           />
         )}
       </main>
+      {simRequest && <GymSimLiveRunner request={simRequest} onEnterGym={handleSimEnterGym} />}
 
       <ModelsHardwareModal
         open={hardwareModalOpen}

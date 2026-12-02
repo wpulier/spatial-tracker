@@ -133,6 +133,21 @@ export interface StackedSituationDefault {
   builtIn?: boolean;
 }
 
+/**
+ * Saved settings for one Solo Gym scenario (e.g. "solo-hands"), laid over the scenario plugin's own
+ * `soloActionBindings` and the session's calibration when the scenario is entered. Written by QA
+ * promotion (`POST /api/studies/tracker/gym/<scenario>/promote`, service/datasets/scenario_defaults.py)
+ * so a winning experiment becomes what that scenario runs with.
+ */
+export interface GymScenarioOverride {
+  /** Per action: only the fields that were promoted (e.g. { select: { primitiveId: "pinch-release" } }). */
+  actionBindings?: Record<string, Partial<StackActionBinding>>;
+  calibrationOverrides?: Record<string, unknown>;
+  actionShapers?: Partial<ActionShapersConfig>;
+  /** Which study run this came from. */
+  promotedNote?: string;
+}
+
 export interface SpatialDefaultsState {
   schemaVersion: 2 | 3 | 4;
   /** Tier 1: Winning model ID per category */
@@ -143,6 +158,8 @@ export interface SpatialDefaultsState {
   stacks: StackedSituationDefault[];
   /** Explicit consumer app default stack (completely insulated from Gym/Sandbox preview!) */
   activeConsumerStackId: string;
+  /** Promoted per-scenario settings for Solo Gym scenarios, keyed by scenario id. */
+  gymScenarioOverrides?: Record<string, GymScenarioOverride>;
 }
 
 export const DEFAULT_INTERACTION_CONFIG: StackInteractionConfig = {
@@ -1314,12 +1331,21 @@ export function normalizeLoadedDefaults(raw: Partial<SpatialDefaultsState>): Spa
     }
   }
 
+  // Kept verbatim: QA promotion writes these on the hub, and Studio's whole-document save must not drop them.
+  const gymScenarioOverrides: Record<string, GymScenarioOverride> = {};
+  if (raw.gymScenarioOverrides && typeof raw.gymScenarioOverrides === "object") {
+    for (const [k, v] of Object.entries(raw.gymScenarioOverrides)) {
+      if (v && typeof v === "object") gymScenarioOverrides[k] = JSON.parse(JSON.stringify(v)) as GymScenarioOverride;
+    }
+  }
+
   return {
     schemaVersion: 4,
     categoryDefaults,
     modelParams,
     stacks: mergedStacks,
     activeConsumerStackId,
+    ...(Object.keys(gymScenarioOverrides).length ? { gymScenarioOverrides } : {}),
   };
 }
 

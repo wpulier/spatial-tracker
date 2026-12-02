@@ -1,0 +1,158 @@
+/**
+ * Gym recordings as QA studies (docs/QA_STUDIES.md › "The Gym as a QA arena").
+ *
+ * A recording made in the Studio Gym lands in the study for what was running:
+ *   tracker/gym/<scenarioId>   a Solo scenario (e.g. solo-hands)
+ *   tracker/gym/<stackId>      a saved Stack (e.g. expert-sky-solo)
+ * and carries everything a later experiment needs: the full live settings (recipe sections), where
+ * that scenario's defaults are saved (so a winning run can be promoted into them), which gestures were
+ * performed, and the label kinds the study's scorer can grade. It never carries a goal: that stays
+ * empty until a person says it.
+ */
+import type { StackActionBinding, GymScenarioOverride } from "./defaults-store";
+import type { LabSessionState } from "./session-store";
+
+export const GYM_PROJECT_ID = "tracker";
+export const GYM_SURFACE = "gym";
+
+/** Recipe sections, the shape scripts/lib/experiment-matrix.mjs and service/datasets/scenario_defaults.py use. */
+export interface GymRecipe {
+  modelOverrides: Record<string, string>;
+  modelParamOverrides: Record<string, Record<string, unknown>>;
+  actionBindings: Record<string, StackActionBinding>;
+  interactionConfig: Record<string, unknown>;
+  calibrationOverrides: Record<string, unknown>;
+  actionShapers: Record<string, unknown>;
+  activeStackId: string | null;
+}
+
+export type GymDefaultsTarget =
+  | { kind: "gym-solo"; categoryId: string; scenarioId: string }
+  | { kind: "gym-stack"; stackId: string; scenarioId: string };
+
+export interface GymStudyStamp {
+  projectId: string;
+  surface: string;
+  study: string;
+  studyTitle: string;
+  studyLabels: { kinds: string[]; howTo: string };
+  defaultsTarget: GymDefaultsTarget;
+  recipe: GymRecipe;
+  /** Gesture per action that was live, e.g. { select: "pinch-down" } (gesture A/B tests match on it). */
+  performed: Record<string, string>;
+  gym: { mode: "solo" | "stack"; scenarioId: string; categoryId: string | null; stackId: string | null };
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v ?? null)) as T;
+const STUDY_ID = /[^a-z0-9-]+/g;
+
+export function toGymStudyId(id: string): string {
+  return id.toLowerCase().replace(STUDY_ID, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "gym";
+}
+
+/** Everything that was live, as recipe sections (camera facts like mirrorX stay in, promotion skips them). */
+export function sessionRecipe(session: LabSessionState): GymRecipe {
+  const modelOverrides: Record<string, string> = {};
+  for (const [cat, slot] of Object.entries(session.router || {})) {
+    if (slot?.enabled && slot.primaryEngineId) modelOverrides[cat] = slot.primaryEngineId;
+  }
+  const { modelParams, actionShapers, ...calibration } = (session.calibration || {}) as unknown as Record<string, unknown> & {
+    modelParams?: Record<string, Record<string, unknown>>;
+    actionShapers?: Record<string, unknown>;
+  };
+  const params: Record<string, Record<string, unknown>> = {};
+  // Serving params are saved per model id (and some per category): keep the ones for what was live.
+  for (const [cat, id] of Object.entries(modelOverrides)) {
+    for (const key of [id, cat]) if (modelParams?.[key]) params[key] = clone(modelParams[key]);
+  }
+  return {
+    modelOverrides,
+    modelParamOverrides: params,
+    actionBindings: clone(session.actionBindings || {}),
+    interactionConfig: clone((session.interactionConfig || {}) as unknown as Record<string, unknown>),
+    calibrationOverrides: clone(calibration),
+    actionShapers: clone(actionShapers || {}),
+    activeStackId: session.activeStackId ?? null,
+  };
+}
+
+/**
+ * Label kinds the default scorer (gesture-events) grades, from the actions that were live:
+ * select → "select", close → "dismiss", plus "rest" (stretches where nothing should fire).
+ * Continuous actions (aim, pan, zoom) need their own scorer and kinds, set once the goal is known.
+ */
+export function gymLabelKinds(bindings: Record<string, StackActionBinding | undefined>): string[] {
+  const kinds: string[] = [];
+  if (bindings.select?.enabled) kinds.push("select");
+  if (bindings.close?.enabled) kinds.push("dismiss");
+  if (kinds.length) kinds.push("rest");
+  return kinds;
+}
+
+export function performedGestures(bindings: Record<string, StackActionBinding | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [action, b] of Object.entries(bindings)) if (b?.enabled && b.primitiveId) out[action] = String(b.primitiveId);
+  return out;
+}
+
+/** The study a Gym recording belongs to, or null outside the Gym (or in an unsaved custom stack). */
+export function gymStudyStamp(
+  session: LabSessionState,
+  opts: { scenarioId: string; scenarioTitle?: string | null; stackName?: string | null },
+): GymStudyStamp | null {
+  const recipe = sessionRecipe(session);
+  const kinds = gymLabelKinds(recipe.actionBindings);
+  const labels = {
+    kinds,
+    howTo:
+      "From the original video: mark each select (the moment the gesture means 'click') and dismiss, and 'rest' stretches where the hands move but nothing should fire.",
+  };
+  const performed = performedGestures(recipe.actionBindings);
+  if (session.mode === "gym-solo" && session.soloCategoryId) {
+    const scenarioId = opts.scenarioId;
+    return {
+      projectId: GYM_PROJECT_ID,
+      surface: GYM_SURFACE,
+      study: toGymStudyId(scenarioId),
+      studyTitle: `Gym · ${opts.scenarioTitle || scenarioId}`,
+      studyLabels: labels,
+      defaultsTarget: { kind: "gym-solo", categoryId: session.soloCategoryId, scenarioId },
+      recipe,
+      performed,
+      gym: { mode: "solo", scenarioId, categoryId: session.soloCategoryId, stackId: null },
+    };
+  }
+  if (session.mode === "gym-stack" && session.activeStackId) {
+    return {
+      projectId: GYM_PROJECT_ID,
+      surface: GYM_SURFACE,
+      study: toGymStudyId(session.activeStackId),
+      studyTitle: `Gym stack · ${opts.stackName || session.activeStackId}`,
+      studyLabels: labels,
+      defaultsTarget: { kind: "gym-stack", stackId: session.activeStackId, scenarioId: opts.scenarioId },
+      recipe,
+      performed,
+      gym: { mode: "stack", scenarioId: opts.scenarioId, categoryId: null, stackId: session.activeStackId },
+    };
+  }
+  return null;
+}
+
+/**
+ * A Solo scenario's bindings: the plugin's own, with anything promoted into the hub's
+ * `gymScenarioOverrides[scenarioId]` laid over them per action.
+ */
+export function mergeScenarioBindings<B extends { enabled: boolean; primitiveId: string }>(
+  pluginBindings: Partial<Record<string, B>> | undefined,
+  override: GymScenarioOverride | undefined,
+): Partial<Record<string, B>> | undefined {
+  const promoted = override?.actionBindings;
+  if (!promoted || !Object.keys(promoted).length) return pluginBindings;
+  const out: Partial<Record<string, B>> = { ...(pluginBindings || {}) };
+  for (const [action, patch] of Object.entries(promoted)) {
+    const base = out[action];
+    const merged = { enabled: base?.enabled ?? true, primitiveId: base?.primitiveId ?? "", ...base, ...patch } as B;
+    if (merged.primitiveId) out[action] = merged;
+  }
+  return out;
+}

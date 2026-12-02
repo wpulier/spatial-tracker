@@ -11,6 +11,21 @@ The aim is to know which approach is best rather than guess. That only holds if 
 
 ---
 
+## 0. The whole loop
+
+The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. Each step has a check, and nothing downstream is worth running until it passes.
+
+| Step | What happens | Where | Done when |
+| --- | --- | --- | --- |
+| 1. Capture | Record real use. The original video, the overlay, the live trace (with the app's readouts) and the full live settings are filed into the study | Rec Test / Record control; lands in `projects/<p>/<surface>/<study>/footage/` | The clip shows in the study |
+| 2. Context | The person says what the study is for (question, what good looks like) and, per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for everywhere | Asked after Stop; labelling page; `POST .../context`, `POST .../definition` (§11) | Arena items "goal" and "subjective" pass |
+| 3. Benchmark | An agent drafts IN/OUT windows from the original video and checks its own boundaries; a person approves them while each suggested window flashes over the video | `scripts/draft-gold.mjs`, labelling page "Review drafts" (§2) | The clip is VALID |
+| 4. Arena check | Is this footage good enough to learn from: goal stated, gold, coverage of every label kind and of stretches where nothing should happen, a graded baseline | Study page "Is this a good arena for QA?", `record.json` `arena` (§3) | `arenaReady` |
+| 5. Iterate | Replay or drive the footage through the app as if live; try models, settings, gesture bindings, stacks and code; read the app's own readouts; diagnose which layer is wrong; ask for more footage | §3, §4, §10, §12 | A run beats the baseline under the gate |
+| 6. Promote | The winning run's settings go into the single home of that surface's defaults: the app's defaults file, or the Gym scenario's saved defaults on the hub | `study-experiment.mjs --promote-run` (§4, §13) | The app (or the Gym) now runs with it |
+
+Steps 1 and 2 cost the person a minute and can't be rebuilt later, so the recorder captures everything it can and asks for the rest straight away.
+
 ## 1. Layout
 
 ```
@@ -48,13 +63,29 @@ Every recording has a status, worked out from its files every time anything asks
 
 Steps:
 
-1. **Record.** From the app, with the study chosen. The hub files the clip in `footage/` with the original video, overlay, live trace and metadata as separate files, logs `recorded`, and attaches the clip to the footage request it answers. Status: INCOMPLETE ("no labels yet").
-2. **Draft labels from the original video.** A person on the labelling page (`/api/datasets/<clip>/label`), or an agent posting `events.json` drafted from `raw.*` frames. Windows start unconfirmed, and `draftedFrom` says where they came from. The labelling page also asks how many of each action the person actually performed, which becomes `scriptedCounts`. That number comes from the script or request, not from the list being checked.
-3. **A person confirms.** On the labelling page they play each window against the video, tick it, and confirm with their name. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm (`agent`, `auto` and `ai` are refused).
+1. **Record.** From the app, with the study chosen (the Studio Gym picks the study itself: §13). The hub files the clip in `footage/` with the original video, overlay, live trace and metadata as separate files, logs `recorded`, and attaches the clip to the footage request it answers. Status: INCOMPLETE ("no labels yet").
+2. **Draft labels from the original video.** A person on the labelling page (`/api/datasets/<clip>/label`), or an agent with `scripts/draft-gold.mjs` (below). Windows start unconfirmed, and `draftedFrom` says where they came from. The labelling page also asks how many of each action the person actually performed, which becomes `scriptedCounts`. That number comes from the script or request, not from the list being checked.
+3. **A person confirms.** On the labelling page they press **Review drafts**: each unchecked window plays from a second before to a second after, flashing over the video while the suggestion says it's happening, and they answer right (Y), not there (X), adjust (A) or replay (R). Then they confirm with their name. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm (`agent`, `auto` and `ai` are refused).
 4. **Mirror.** Recordings carry the mirror the live session used. Imported footage needs `POST /api/datasets/<clip>/meta {"evalDefaults": {"mirror": 0|1}}`, and only from someone who knows.
 5. **Promote.** The labelling page offers **Promote to gold** once that is all that's left (or `POST /api/datasets/<clip>/promote`). It runs the label rubric, says what failed if anything did, and marks the clip verified. Study clips never move; only their recorded stage changes. Status: VALID.
 
 What breaks trust: editing `events.json` (or `timeline.json`) behind the hub's back turns the clip INVALID until a person confirms again. Saving edits to locked labels through the hub drops the lock (the labelling page asks twice), and the clip goes back to INCOMPLETE. Re-confirming identical labels keeps the same bytes and fingerprint, so earlier results stay current.
+
+### Drafting a benchmark (agents)
+
+An agent drafts; a person approves. `scripts/draft-gold.mjs` works from any repo through the hub and only ever looks at the original footage:
+
+```bash
+node scripts/draft-gold.mjs brief  --clip <id>                          # what the footage is for; exits 2 if the goal or the person's notes are missing
+node scripts/draft-gold.mjs sheet  --clip <id> --fps 2 --out sheet.jpg   # contact sheet, each tile stamped with its time
+node scripts/draft-gold.mjs sheet  --clip <id> --from 6 --to 9 --fps 10 --out zoom.jpg
+node scripts/draft-gold.mjs save   --clip <id> --windows draft.json --by <agent>   # [{kind, startSec, endSec, note?}], saved unconfirmed
+node scripts/draft-gold.mjs strips --clip <id> --out strips/            # per window: frames around IN (top) and OUT (bottom), boundary outlined
+node scripts/draft-gold.mjs check  --clip <id> --window 2 --ok --note "IN on first finger contact" --by <agent>
+node scripts/draft-gold.mjs check  --clip <id> --window 3 --start 7.42 --unsure --note "OUT ambiguous: hand leaves frame" --by <agent>
+```
+
+Don't draft until `brief` passes: a benchmark drafted against a guessed goal measures the wrong thing. The labelling page shows who drafted each window and the agent's own check, next to the window.
 
 ### The blind gold pass
 
@@ -108,14 +139,17 @@ Offline replay runs the tracker's gesture engine on hub models, which is fast an
 2. Tap the trace (the same row fields the recorder writes) and record the screen.
 3. Post the result with `POST /api/datasets/<clip>/runs` (multipart `run`, `trace`, `overlay`). Telescope's `sim-footage.mjs --study-run` is the reference implementation.
 
-### Study readiness
+### Study readiness and the arena check
 
 | State | Means | Next |
 | --- | --- | --- |
+| Needs a goal | Nobody has said what the study should find out (a study a recording created starts like this) | Ask the person; `POST .../definition {"question", "success"}` |
 | Empty | No footage | Record into it, or add footage recorded outside the app |
 | Needs gold | Footage, but no VALID clip | Labelling page (spot-check for frame-exact studies) |
 | Needs a baseline | Gold clips, but no scored run | `--baseline`, or a sim-live run |
 | Ready for QA | At least one gold clip with a scored run | Experiments |
+
+Readiness says what to do next. The arena check says whether the study is worth experimenting on at all. Required: the goal is stated, there is footage, at least one recording is gold, something has been graded against it. Recommended: what good looks like is stated, every recording has the person's notes, and the gold covers each label kind plus a stretch where nothing should happen. Every unchecked item names its next step, on the study page, in the README and in `record.json` (`arena`, `readiness.arenaReady`, `readiness.missing`). `study-experiment.mjs` refuses to run on a study with no goal, and promotion refuses unless the arena is ready (`--force` records that it was forced).
 
 `/api/studies` returns it per study with the best grade, the as-recorded grade and a chip per clip (RAW · LABELLING · GOLD · INVALID). The study page shows a leaderboard of runs across its gold clips (mean and floor composite).
 
@@ -212,7 +246,11 @@ buildMeta: () => ({
 | `POST /api/studies/<p>/<s>/<study>/log` | Log an `experiment`, `insight` or `note` |
 | `POST /api/studies/<p>/<s>/<study>/adopt` | Move an existing vault clip into the study |
 | `POST /api/studies/<p>/<s>/<study>/definition` | Update what the study is (title, question, success, scorer, replay, labels, approaches) and append missing notes; footage, requests and log stay. `qa-studies.mjs` calls it for studies that already exist. |
-| `GET /api/datasets/<clip>/label` | The labelling page (original video only; frame-exact studies go to the spot-check) |
+| `GET /api/studies/<p>/<s>/<study>/defaults` | Gym studies: the scenario's current saved defaults (recipe sections) and their fingerprint |
+| `POST /api/studies/<p>/<s>/<study>/promote` | Gym studies: put a winning run's settings into the scenario's saved defaults (`{runId, force?, by?}`; §13) |
+| `GET /api/datasets/<clip>/label` | The labelling page (original video only, plus the study's goal and the person's notes; frame-exact studies go to the spot-check) |
+| `GET/POST /api/datasets/<clip>/context` | The person's words about a recording (`goal`, `feelsWrong`, `expected`, `by`); missing fields say what to ask (§11) |
+| `GET /api/datasets/<clip>/sheet?from=&to=&fps=&cols=` | JPEG contact sheet from the original video, each tile stamped with its time; `?window=<n>&pad=&fps=` gives the IN/OUT strip of drafted window n |
 | `GET /api/datasets/<clip>/runs` | Runs on a clip; scores only once its labels are locked |
 | `POST /api/datasets/<clip>/runs[?wait=1]` | Store a run: JSON `{runId, kind, config, approach?, experimentId?, commits?, trace: [rows]}`, or multipart `run` + `trace` + `overlay`. Paths are never accepted. |
 | `POST /api/datasets/<clip>/runs/score[?wait=1]` | Rescore every run against the current gold |
@@ -241,3 +279,118 @@ Every app built on the tracker gets the same QA setup. Telescope (`/motor`) and 
    3. Run `eval-footage --study <ref> --baseline`, then `study-experiment --study <ref> --experiment <spec>`.
    4. Open the study page and confirm the gold footage, the graded runs and the leaderboard are there.
 
+## 10. Readouts: the app's own verdicts, live and on footage
+
+Most apps judge frames themselves ("is the palm facing the screen?", "is the hand still?", "was that a click?"). A **readout** makes that judgment visible and gradeable. The app pushes one frame per evaluation with its verdict, its reason, and the numbers and limits behind it:
+
+```ts
+import { createReadout } from "@spatial-tracker/sdk/capture";
+
+const readout = createReadout({ id: "guided" });   // prints with ?readout=guided (or ?readout=1)
+readout.push({
+  state: "running/capture", verdict: "GREEN", reason: "ok", fix: null, holding: true,
+  subjects: [{ id: "L", reason: "ok", checks: [
+    { id: "facing",  value: 0.92, limit: { op: ">=", start: 0.72, hold: 0.60 } },
+    { id: "shiftMm", value: 3.2, unit: "mm", limit: { op: "<=", start: 15, hold: 20 } },
+  ] }],
+});
+```
+
+Limits come in pairs: `start` is the stricter one to begin with and `hold` the looser one once running, so a value at the edge doesn't flicker. One push serves three uses:
+
+1. **Live, while you test.** With `?readout=<id>` the console prints `[readout:guided] running/capture GREEN ok fix=- | L facing 0.92 >=0.60 ✓ shiftMm 3.20mm <=20 ✓ → ok`, at most twice a second and at once when the verdict changes. Filter the console by `[readout`. An app can keep its own flag: `createReadout({ id: "guided", print: params.has("guidedDebug") })`.
+2. **In every recording.** The tracker's recorder (`useSessionRecorder`, the Gym's Rec Test) attaches the newest readout frame to each live-trace row, so a recording's as-recorded run carries the app's verdicts frame by frame with no extra wiring.
+3. **On prepared footage.** Drive the app with a recorded clip instead of the camera (sim-live, `?simDataset=<clip>`, §3). The same code pushes the same frames and they land in the run's trace. A driver that taps the page directly can read `globalThis.__spatialReadouts.drain()`.
+
+Grade them with the `readout` scorer: set `"scorer": "readout"` on the study, or pass `--scorer readout`. Benchmark windows say what should be true over a stretch of the original video. Kind `ok` (or `green`, `pass`, `good`) means the readout should pass; any other kind is the reason it should give (`turned`, `moving`, `too-far`; `-` and `_` are the same). The study's `scorerOptions.expect` maps other names. It reports agreement, frames let through as ok that shouldn't be (`falseOkPct`), good frames blocked (`falseBlockPct`), flicker, how long the verdict takes to settle, and for each check its values per window kind. Where the kinds separate, it gives a suggested limit halfway between them. That replaces copying console lines by hand: "facing reads 0.64–0.70 while the palms are clearly turned; it runs with hold 0.60; set start ~0.78, hold ~0.74".
+
+```bash
+node scripts/score-clip.mjs --clip <id> --scorer readout                       # against the approved benchmark
+node scripts/score-clip.mjs --clip <id> --run as-recorded,sim-branch-x --scorer readout --html out/readout.html
+```
+
+### Hypothetical benchmarks
+
+The approved benchmark is the only one that counts. You can still score against one nobody has approved yet, to tune before the person has time:
+
+```bash
+node scripts/score-clip.mjs --clip <id> --benchmark draft --scorer readout --html out/hypothetical.html    # the clip's drafted windows
+node scripts/score-clip.mjs --clip <id> --benchmark expect.json --scorer readout                         # your own expectations: [{kind, startSec, endSec}]
+node scripts/score-clip.mjs --trace trace.jsonl --benchmark expect.json --scorer readout                 # any trace, no vault clip
+```
+
+Every result and page says **HYPOTHETICAL benchmark** in its header. These results are never written into the vault: they don't count toward the arena, a grade on the study page or a promotion. The labelling page never shows them, so whoever approves that benchmark later isn't steered by them. Once the person approves the benchmark, re-run against `--benchmark gold`.
+
+## 11. Context: the goal and the person's own words
+
+What a study is for, and what a recording was for, come from the person, never from an agent's guess:
+
+- **Study:** `question` (one question) and `success` (what would make them say it's fixed). A study a recording created starts with the placeholder "Not written yet…", and its readiness reads **Needs a goal** until someone answers. `POST /api/studies/<p>/<s>/<study>/definition {"question": "...", "success": "..."}` changes only what it names.
+- **Recording:** `goal` (what they were trying to do), `feelsWrong` (what felt wrong; "nothing" is an answer, empty is not) and optional `expected`, kept in `footage/<clip>/context.json`. The Gym asks right after Stop. Apps can pass `context` in the recording metadata, and anyone can fill it in later with `POST /api/datasets/<clip>/context {"goal": "...", "feelsWrong": "...", "by": "<who said it>"}` or on the labelling page.
+
+Missing answers are listed with the question to ask on the clip page, the study page, the README ("Missing context: ask the person, never guess"), `record.json` and `draft-gold.mjs brief`. An agent that finds them missing asks the person; it never fills them in itself.
+
+## 12. When tuning isn't enough: the debugging ladder
+
+Model, setting and binding experiments only search the space the current code allows. When they plateau, or the readout diagnosis points past configuration, go down the ladder. It is ordered cheapest first, and each rung has its own tool and its own kind of evidence:
+
+| Layer | Question | Evidence | What to try | How it runs |
+| --- | --- | --- | --- | --- |
+| Benchmark | Is the gold right, and does it measure the goal? | Disagreement everywhere; the person's "what felt wrong" doesn't match the label kinds | Re-review drafts; change label kinds or scorer (`.../definition`) | Labelling page |
+| Perception | Did the tracker see what was there? | Frames with nothing tracked inside windows (`noSubjectFrames`), the overlay video, `hands[]` in the trace | Another model (models axis), camera, light, framing | `study-experiment` models axis; new footage request |
+| Signal | Do the numbers the app computes separate good from bad? | Readout `checks` per kind: overlapping ranges mean no limit can work | A new measurement (an algorithm change) | Code candidate (below) |
+| Limit | Is a limit on the wrong side of the data? | Readout `vsKinds.*.suggestedStart`, diagnosis `[limit]` | A config change | Settings axis; `--candidate <recipe>` |
+| Logic | Are values and limits fine but the verdict flickers or comes late? | `flipsPerMin`, `medianSettleMs`, the verdict lane in the workstation | Hysteresis, minimum hold time, window length | Settings axis if it's a setting, else a code candidate |
+| Approach | Is this the right way to reach the goal at all? | The goal is still missed after the rungs above | A different gesture, a different signal, a different model stack | A thesis plus code candidates, side by side on the same gold |
+
+`score-clip.mjs --scorer readout` prints this diagnosis per layer (`[limit]`, `[signal]`, `[logic]`, `[perception]`, `[benchmark]`), each with its evidence and what to try.
+
+**Code candidates** (algorithm or logic changes, in the app or in the tracker) are tested the same way as settings: on the same gold footage, graded by the same scorer, logged as experiments with the commit that ran.
+
+1. **Write the thesis first:** what you observed, why you think it happens, what the change will do, and which events should vanish or appear (`--thesis`, the format in `scripts/lib/thesis-check.mjs`). A thesis that predicts nothing can't be wrong, so it can't teach anything either.
+2. **Make the change on a branch in a worktree**, never in the checkout the person is using: `git worktree add ../<app>-try-<topic> -b try/<topic>`.
+3. **Run it on the footage:**
+   - App code: point the experiment at the worktree's goal file. Its `simLive.command` runs from that worktree, so the app's new code drives the footage as if live: `node scripts/study-experiment.mjs --study <ref> --experiment <spec with no axes> --goal ../<app>-try-<topic>/qa/<surface>.goal.json --sim-live`.
+   - Tracker code: `node scripts/eval-footage.mjs --goal <goal> --study <ref> --candidate-src ../spatial-tracker-try-<topic> --thesis thesis.json`.
+   - Studio Gym code: `npm run studio` in the worktree, then `node scripts/gym-sim-live.mjs --clip <id> --studio http://localhost:5173/ --run-id sim-try-<topic>`.
+4. **Compare on the study page.** The workstation lines up the original video, gold, the baseline run and the candidate run, with lanes, the IN/OUT table and curves; the leaderboard ranks them on the same gold. The thesis verdict (NO_EFFECT, MISSED_TARGET, SIDE_EFFECTS, CONSISTENT…) says whether it worked for the reason you gave. Log what you learned as an insight either way: a thesis that failed rules a layer out.
+5. **Ship through review.** A candidate that beats the baseline on gold, for the reason its thesis gave, becomes a PR on its branch. Code is never promoted by writing a defaults file.
+
+An approach that changes what the person does (a different gesture for "select") needs footage of people doing it: add a footage request per variant. A gesture A/B is only graded on footage where that gesture was performed (`performed`, §4).
+
+## 13. The Studio Gym as a QA arena
+
+The Gym is a project like any other (`projectId` `tracker`, surface `gym`), with one study per scenario:
+
+- **Solo scenario** (e.g. Hands): study `tracker/gym/<scenarioId>` (`solo-hands`). Its defaults are the category's default model, that model's serving params, and `gymScenarioOverrides[<scenarioId>]` (bindings, calibration, action shapers) in the hub's defaults document. The Gym lays these over the scenario's built-in bindings whenever you enter it.
+- **Stack** (e.g. Expert sky): study `tracker/gym/<stackId>`. Its defaults are that stack in the hub's defaults document (`stacks[<id>]`), which is what Save to Stack also writes.
+
+**Rec Test** in the Gym files the recording into that study. It carries the full live settings (`recipe`), what was performed, where the defaults live (`defaultsTarget`), and label kinds from the actions that were live (`select`, `dismiss`, `rest`). After Stop it asks "What were you trying to do?" and "What felt wrong?" (skip leaves them explicitly missing). The study page link appears next to the saved chip, and Studio › Powering lists Gym studies under **Gym studies (this Studio)**.
+
+From there it's the same loop:
+
+```bash
+# 2. context (if skipped after Stop): the labelling page asks too
+curl -s -X POST localhost:8770/api/studies/tracker/gym/solo-hands/definition -H 'content-type: application/json' \
+  -d '{"question": "Does a pinch click exactly once?", "success": "Every deliberate pinch clicks once; resting hands never click"}'
+# 3. benchmark
+node scripts/draft-gold.mjs brief --clip <id>   # then sheet / save / strips / check; the person approves on /api/datasets/<id>/label
+# 5. iterate. As if live: the clip through the Gym itself, browser models exactly as live (run sim-live-defaults)
+node scripts/gym-sim-live.mjs --clip <id>
+# offline replay with the scenario's saved defaults, read live from the hub (run replay-defaults)
+node scripts/eval-footage.mjs --study tracker/gym/solo-hands --baseline
+node scripts/study-experiment.mjs --study tracker/gym/solo-hands --experiment experiments/<id>.json
+# 6. promote the winner into the scenario's saved defaults (Studio picks it up live)
+node scripts/study-experiment.mjs --study tracker/gym/solo-hands --promote-run <runId>
+```
+
+**Replay vs. as if live.** The hub runs backend models only, so offline replay of a browser model (the Gym's default `browser:mediapipe-hands`) uses its backend build as a stand-in, and the run says so (`config.replayStandIn`). Once the clip is gold, compare `replay-defaults` with `as-recorded` and `sim-live-defaults` on the study page. If they agree, replay experiments (many configs in minutes) predict the Gym. If not, test candidates with `gym-sim-live.mjs`, one config at a time. For a code candidate, run `npm run studio` in its worktree and pass `--studio http://localhost:5173/ --run-id sim-try-<topic>`.
+
+Promotion goes through the hub (`POST /api/studies/tracker/gym/<study>/promote`), which reads and writes the defaults under one lock and broadcasts `defaults_updated`, so Studio applies it at once and its next save keeps it. It refuses when:
+
+- the run isn't a promotable winner;
+- the arena isn't ready;
+- the scenario's defaults changed since the experiment ran (the experiment logs a `baselineSha`);
+- a change has no saved home in that scenario (e.g. a solo scenario's `interactionConfig`).
+
+`force: true` overrides the first three and records that it did. `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults and their fingerprint.

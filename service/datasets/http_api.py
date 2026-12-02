@@ -23,9 +23,11 @@ from .forge import forge_dataset
 from .schemas import list_schemas
 from .spotcheck_cli import build_spotcheck_sample, render_spotcheck_html, score_spotcheck_answers
 from .clip_status import read_json
+from .context import clip_context, study_context
 from .label_page import render_label_page
 from .prepare import prepare_frames
-from .runs import add_run, list_runs, score_all_runs, score_run
+from .runs import add_run, list_runs, score_all_runs, score_run, valid_run_id
+from .scenario_defaults import current_defaults, describe, promote_into, valid_target
 from .studies import (
     add_request,
     append_log,
@@ -37,6 +39,7 @@ from .studies import (
     log_insight,
     update_study_definition,
     projects_root,
+    read_log,
     slug,
     study_dir,
     study_of_clip,
@@ -117,8 +120,11 @@ class DatasetHttpApi:
         *,
         broadcast_event: Callable[[str, dict[str, Any]], None] | None = None,
         log_event: Callable[[str, str, str, str], None] | None = None,
+        defaults_store: Any = None,
     ) -> None:
         self.vault = vault or DatasetVault()
+        # The hub's saved defaults (engine_router): Gym studies promote into them.
+        self._defaults = defaults_store
         self._broadcast = broadcast_event
         self._log = log_event
         self._jobs_lock = threading.Lock()
@@ -432,7 +438,77 @@ class DatasetHttpApi:
             locked=bool(st["labelsLocked"]),
             fps=float(fps) if fps else None,
             duration_sec=float(duration) if duration else None,
+            context=clip_context(d),
+            study=self._label_study_info(study),
         )
+
+    def _sheet(self, handler: Any, dataset_id: str, query: dict[str, list[str]]) -> None:
+        """Frames from the original video for drafting and checking a benchmark (service/datasets/frame_sheets.py)."""
+        from .frame_sheets import boundary_strips, contact_sheet
+
+        try:
+            found = self.vault.find_dataset(dataset_id)
+        except ValueError as exc:
+            handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if not found:
+            handler._send_json({"ok": False, "error": f"Dataset '{dataset_id}' not found"}, HTTPStatus.NOT_FOUND)
+            return
+        _, d = found
+
+        def num(name: str, default: float) -> float:
+            try:
+                return float(query.get(name, [default])[0])
+            except (TypeError, ValueError):
+                return default
+
+        try:
+            if "window" in query:
+                idx = int(num("window", 1))
+                doc = read_json(d / "events.json") or {}
+                wins = sorted((w for w in doc.get("windows") or [] if isinstance(w, dict)), key=lambda w: float(w.get("startSec") or 0))
+                if not 1 <= idx <= len(wins):
+                    handler._send_json({"ok": False, "error": f"No window {idx} (this clip has {len(wins)}; numbered from 1 in time order)"}, HTTPStatus.BAD_REQUEST)
+                    return
+                res = boundary_strips(d, wins[idx - 1], index=idx, pad=num("pad", 0.5), fps=num("fps", 10.0), width=int(num("width", 200)))
+            else:
+                duration = _probe_duration(d / "playback.mp4") or next((_probe_duration(d / n) for n in ("raw.mp4", "raw.mov", "raw.webm", "raw.mkv") if (d / n).is_file()), None)
+                res = contact_sheet(
+                    d, start=num("from", 0.0), end=num("to", duration or 10.0), fps=num("fps", 2.0),
+                    cols=int(num("cols", 6)), width=int(num("width", 240)), duration=duration,
+                )
+        except Exception as exc:  # ffmpeg/PIL trouble: say what happened
+            res = {"ok": False, "error": f"Couldn't build the sheet: {exc}"}
+        if not res.get("ok"):
+            handler._send_json(res, HTTPStatus.BAD_REQUEST)
+            return
+        if (query.get("format", [""])[0] or "").lower() == "json":
+            handler._send_json({"ok": True, "times": res["times"], "source": res["source"]})
+            return
+        body = res["jpeg"]
+        handler.send_response(HTTPStatus.OK)
+        handler._send_cors_pna()
+        handler.send_header("Content-Type", "image/jpeg")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    @staticmethod
+    def _label_study_info(study: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The study's goal for the labelling page (shown, and fillable there when it's missing)."""
+        if not study:
+            return None
+        sc = study_context(study)
+        ref = f"{study['projectId']}/{study['surface']}/{study['id']}"
+        return {
+            "ref": ref,
+            "question": study.get("question"),
+            "success": study.get("success"),
+            "missing": sc["missing"],
+            "ask": sc["ask"],
+            "definitionUrl": f"/api/studies/{ref}/definition",
+        }
 
     def _study_from_parts(self, parts: list[str]) -> Path:
         return study_dir(self.vault.root, parts[0], parts[1], parts[2])
@@ -484,6 +560,10 @@ class DatasetHttpApi:
             return True
         if tail == ["record.json"]:
             handler._send_json({"ok": True, **_redact_study(study_record(d))})
+            return True
+        if tail == ["defaults"]:
+            res = self._study_defaults(d)
+            handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.CONFLICT)
             return True
         if len(tail) in (2, 3) and tail[0] == "footage" and (len(tail) == 2 or tail[2] == "clip.html"):
             cd = d / "footage" / tail[1]
@@ -553,6 +633,12 @@ class DatasetHttpApi:
                     raise ValueError("event must be 'experiment', 'insight' or 'note'")
             elif action == "definition":
                 result = update_study_definition(d, body, by=by)
+            elif action == "promote":
+                res = self._promote_run(d, str(body.get("runId") or ""), force=bool(body.get("force")), by=by)
+                if not res.get("ok"):
+                    handler._send_json(res, HTTPStatus.CONFLICT)
+                    return True
+                result = {k: v for k, v in res.items() if k not in ("ok", "defaults")}
             elif action == "adopt":
                 result = {"summary": self.vault.adopt_into_study(str(body.get("clipId") or ""), d, by=by)}
             else:
@@ -568,6 +654,75 @@ class DatasetHttpApi:
         self._emit_event("studies_updated", {"study": "/".join(parts[:3]), "action": parts[3]})
         handler._send_json({"ok": True, **result})
         return True
+
+    def _hub_defaults_doc(self) -> dict[str, Any] | None:
+        if self._defaults is None:
+            return None
+        try:
+            return (self._defaults.get_defaults() or {}).get("defaults")
+        except Exception:
+            return None
+
+    def _study_defaults(self, d: Path) -> dict[str, Any]:
+        """The study's current defaults: what experiments are compared against and promotions change."""
+        doc = load_study(d) or {}
+        target = valid_target(doc.get("defaultsTarget"))
+        if target is None:
+            return {
+                "ok": False,
+                "error": "This study promotes into its app's own defaults file: pass --goal <app>/qa/<surface>.goal.json.",
+            }
+        cur = current_defaults(d, self._hub_defaults_doc(), target)
+        if not cur["recipe"]:
+            return {"ok": False, "error": "No recording in this study has its settings stamped yet (record one from the Gym).", **cur}
+        return {"ok": True, **cur}
+
+    def _promote_run(self, d: Path, run_id: str, *, force: bool, by: str) -> dict[str, Any]:
+        """Put a winning run's settings into the study's defaults home (Gym studies: the hub's defaults).
+
+        Refuses unless the run won its experiment and the study is a good arena (gold, a goal, a
+        baseline), or `force`. Every change must have a home; none is dropped silently.
+        """
+        doc = load_study(d) or {}
+        target = valid_target(doc.get("defaultsTarget"))
+        if target is None:
+            return {"ok": False, "error": "This study promotes into its app's defaults file: use scripts/study-experiment.mjs --promote-run with --goal."}
+        if self._defaults is None:
+            return {"ok": False, "error": "This hub can't change defaults."}
+        run_id = valid_run_id(run_id)
+        run = None
+        for cd in sorted((d / "footage").glob("*/runs/" + run_id + "/run.json")):
+            run = read_json(cd) or None
+            if run:
+                break
+        recipe = ((run or {}).get("config") or {}).get("recipe")
+        if not isinstance(recipe, dict) or not recipe:
+            return {"ok": False, "error": f"No run '{run_id}' with settings (a recipe) in this study."}
+        entry = next((e for e in reversed(read_log(d / "log.jsonl")) if e.get("event") == "experiment" and (e.get("candidate") or {}).get("runId") == run_id), None)
+        rec = study_record(d)
+        blockers = []
+        if not (entry or {}).get("promotable"):
+            blockers.append(f"run {run_id} isn't a promotable winner (verdict: {(entry or {}).get('verdict') or 'not logged'})")
+        if not rec["readiness"].get("arenaReady"):
+            blockers.append("the study isn't a good arena yet (" + "; ".join(rec["readiness"].get("missing") or []) + ")")
+        # The experiment compared against the defaults as they were then: if they moved since (a Studio
+        # save, another promotion), its verdict no longer says this run beats what's live.
+        logged_sha = (entry or {}).get("baselineSha")
+        live_sha = current_defaults(d, self._hub_defaults_doc(), target)["sha"]
+        if logged_sha and logged_sha != live_sha:
+            blockers.append("the scenario's defaults changed since this experiment ran; re-run it against the current defaults")
+        if blockers and not force:
+            return {"ok": False, "error": "Not promoted: " + "; ".join(blockers) + ". Pass force to promote anyway.", "blockers": blockers}
+        note = f"Promoted from study {doc['projectId']}/{doc['surface']}/{doc['id']} run {run_id}" + (" (forced)" if blockers else "") + (f" by {by}" if by else "")
+        res = self._defaults.update_defaults(
+            lambda hub_doc: promote_into(hub_doc, target, current_defaults(d, hub_doc, target)["recipe"], recipe, note=note)
+        )
+        if not res.get("ok"):
+            return res
+        what = "; ".join(f"{c['path']}: {json.dumps(c['from'])} → {json.dumps(c['to'])}" for c in res["changes"])
+        append_log(d, "note", text=f"Promoted run {run_id} into {describe(target)}: {what}." + (" Forced past: " + "; ".join(blockers) if blockers else ""), by=by or "promote")
+        self._emit_log("info", "promoted", f"{describe(target)} ← {run_id}: {what}")
+        return {"ok": True, "target": target, "label": describe(target), "changes": res["changes"], "forcedPast": blockers}
 
     def handle_get(self, handler: Any, path: str, query: dict[str, list[str]]) -> bool:
         if path == "/api/studies" or path.startswith("/api/studies/"):
@@ -642,6 +797,18 @@ class DatasetHttpApi:
             handler.send_header("Content-Length", str(len(html_doc)))
             handler.end_headers()
             handler.wfile.write(html_doc)
+            return True
+
+        if len(parts) == 2 and parts[1] == "sheet":
+            self._sheet(handler, dataset_id, query)
+            return True
+
+        if len(parts) == 2 and parts[1] == "context":
+            try:
+                res = self.vault.get_context(dataset_id)
+            except ValueError as exc:
+                res = {"ok": False, "error": str(exc)}
+            handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
             return True
 
         if len(parts) == 2 and parts[1] == "runs":
@@ -857,6 +1024,18 @@ class DatasetHttpApi:
             sync = (query.get("sync", ["0"])[0] in ("1", "true")) or bool(body.get("sync"))
             res = self._start_forge_job(dataset_id, schema_id=body.get("schemaId"), sync=sync)
             handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+            return True
+
+        if action == "context":
+            body = handler._read_json_body()
+            try:
+                res = self.vault.set_context(dataset_id, body, by=str(body.get("by") or ""))
+            except ValueError as exc:
+                res = {"ok": False, "error": str(exc)}
+            if res.get("ok"):
+                self._emit_event("datasets_updated", {"datasetId": dataset_id, "action": "context_updated"})
+                self._emit_event("studies_updated", {"datasetId": dataset_id, "action": "context_updated"})
+            handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
             return True
 
         if action == "meta":

@@ -2457,7 +2457,26 @@ async function runStudyBaseline(opts) {
   const goalCtx = opts.goalPath ? loadGoalContext(opts.goalPath) : null;
   const goal = goalCtx?.goal || {};
   const repoState = getGitRepoState(REPO_ROOT);
-  const recipe = opts.recipePath ? loadRecipe(opts.recipePath) : goalCtx?.baselineRecipe || {};
+  const hub = opts.trackerUrl.replace(/\/+$/, "");
+  let studyDoc = {};
+  try {
+    studyDoc = JSON.parse(fs.readFileSync(path.join(studyDirFor(opts.studyRef), "study.json"), "utf8"));
+  } catch {
+    studyDoc = {};
+  }
+  let recipe = opts.recipePath ? loadRecipe(opts.recipePath) : goalCtx?.baselineRecipe || null;
+  let defaultsSha = null;
+  // A Gym study's defaults live in the hub (the scenario's saved settings): its baseline is those, live.
+  if (!recipe && studyDoc.defaultsTarget) {
+    const cur = await fetch(`${hub}/api/studies/${opts.studyRef}/defaults`).then((r) => r.json()).catch((e) => ({ ok: false, error: String(e) }));
+    if (!cur.ok) throw new Error(`Couldn't read ${opts.studyRef}'s current defaults from the hub: ${cur.error}`);
+    recipe = cur.recipe;
+    defaultsSha = cur.sha || null;
+  }
+  if (!recipe) {
+    throw new Error("--baseline needs the defaults to replay with: --goal <app>/qa/<surface>.goal.json or --recipe <defaults.json> (Gym studies read theirs from the hub).");
+  }
+  const replayCfg = goal.replay || studyDoc.replay || {};
   const sdk = await loadSdkProcessors(REPO_ROOT, opts.adapterPath || goalCtx?.adapterPath);
   const handsEngine = recipe?.modelOverrides?.hands || opts.engines[0];
   const runOpts = {
@@ -2465,11 +2484,11 @@ async function runStudyBaseline(opts) {
     engines: [handsEngine],
     outDir: null,
     sweep: false,
-    profile: goal.replay?.profile || opts.profile,
-    fullStack: goal.replay?.fullStack ?? opts.fullStack,
-    replayTasks: goal.replay?.tasks || opts.replayTasks || null,
+    // Gym studies replay with the SDK's own default profile (no app adapter), like the Gym itself.
+    profile: replayCfg.profile || (studyDoc.defaultsTarget ? "default" : opts.profile),
+    fullStack: replayCfg.fullStack ?? opts.fullStack,
+    replayTasks: replayCfg.tasks || opts.replayTasks || null,
   };
-  const hub = opts.trackerUrl.replace(/\/+$/, "");
   const refs = listVaultDatasets({ study: opts.studyRef });
   if (!refs.length) throw new Error(`Study ${opts.studyRef} has no footage yet.`);
   const results = [];
@@ -2498,6 +2517,11 @@ async function runStudyBaseline(opts) {
         profile: runOpts.profile,
         fullStack: runOpts.fullStack,
         replayTasks: runOpts.replayTasks,
+        recipe,
+        defaultsSha,
+        ...(String(handsEngine).startsWith("browser:")
+          ? { replayStandIn: `browser model replayed as its backend build (${String(handsEngine).replace(/^browser:/, "backend:")}); trust it once it agrees with as-recorded / sim-live on gold` }
+          : {}),
       },
       commits: { tracker: repoState.commit, project: goalCtx?.consumerRepoState?.commit || null },
       trace,

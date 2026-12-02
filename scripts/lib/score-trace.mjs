@@ -47,6 +47,7 @@ function main() {
   let runId = null;
   let scorerName = null;
   let mirror = 1;
+  let options = {};
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -64,6 +65,13 @@ function main() {
     else if (a === "--run-id" && args[i + 1]) runId = args[++i];
     else if (a === "--scorer" && args[i + 1]) scorerName = args[++i];
     else if (a === "--mirror" && args[i + 1]) mirror = Number(args[++i]) === 0 ? 0 : 1;
+    else if (a === "--options-json" && args[i + 1]) {
+      try {
+        options = JSON.parse(args[++i]) || {};
+      } catch {
+        options = {};
+      }
+    }
     else if (a === "--version") {
       console.log(SCORER_VERSION);
       return;
@@ -89,8 +97,8 @@ function main() {
   // Study runs (docs/QA_STUDIES.md): the study's scorer, plus what the review workstation draws.
   if (scorerName) {
     const scorer = getScorer(scorerName);
-    const result = scorer.score({ traceRows, eventsJson, timelineJson, sourceLabel, modelsUsed, runId, mirror });
-    const workstation = scorer.toWorkstation(result, traceRows, { eventsJson });
+    const result = scorer.score({ traceRows, eventsJson, timelineJson, sourceLabel, modelsUsed, runId, mirror, options });
+    const workstation = scorer.toWorkstation(result, traceRows, { eventsJson, options });
     process.stdout.write(JSON.stringify({ ...result, workstation }));
     return;
   }

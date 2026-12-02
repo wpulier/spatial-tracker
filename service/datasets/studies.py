@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .clip_status import clip_status, read_json
+from .clip_status import clip_status, labels_of, read_json
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _log_lock = threading.Lock()
@@ -156,6 +156,8 @@ def _normalize_definition(spec: dict[str, Any]) -> dict[str, Any]:
         "approaches": approaches,
         "scorer": scorer,
         "replay": spec.get("replay") if isinstance(spec.get("replay"), dict) else None,
+        # e.g. the readout scorer's {"readoutId": "guided", "expect": {"turned": {"reason": "turned"}}}
+        "scorerOptions": spec.get("scorerOptions") if isinstance(spec.get("scorerOptions"), dict) else None,
         "labels": {
             "mode": label_mode,
             "kinds": [str(k).strip().lower() for k in (labels.get("kinds") or ["select", "dismiss"]) if str(k).strip()],
@@ -183,6 +185,11 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
         "createdAt": utc_now(),
         "createdBy": by or None,
     }
+    from .scenario_defaults import valid_target
+
+    target = valid_target(spec.get("defaultsTarget"))
+    if target:
+        doc["defaultsTarget"] = target  # where promotions go (Gym studies); set once, at creation
     question = doc["question"]
     d.mkdir(parents=True, exist_ok=True)
     (d / "footage").mkdir(exist_ok=True)
@@ -193,7 +200,7 @@ def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dic
     return load_study(d) or doc
 
 
-DEFINITION_FIELDS = ("title", "question", "success", "scorer", "replay", "labels", "approaches")
+DEFINITION_FIELDS = ("title", "question", "success", "scorer", "scorerOptions", "replay", "labels", "approaches")
 
 
 def update_study_definition(d: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:
@@ -206,8 +213,13 @@ def update_study_definition(d: Path, spec: dict[str, Any], *, by: str = "") -> d
     doc = load_study(d)
     if doc is None:
         raise FileNotFoundError(f"No study at {d}")
-    # Normalize through the same rules as create_study, without writing anything.
-    probe = {**spec, "projectId": doc["projectId"], "surface": doc["surface"], "id": doc["id"], "question": spec.get("question") or doc["question"]}
+    # A partial update ({"question", "success"} from a person answering) changes only what it names:
+    # everything else is carried over from the study as it stands, then normalized like create_study.
+    current = {k: doc.get(k) for k in DEFINITION_FIELDS if doc.get(k) is not None}
+    probe = {**current, **{k: v for k, v in spec.items() if k in DEFINITION_FIELDS}}
+    if isinstance(spec.get("labels"), dict) and isinstance(doc.get("labels"), dict):
+        probe["labels"] = {**doc["labels"], **spec["labels"]}
+    probe.update({"projectId": doc["projectId"], "surface": doc["surface"], "id": doc["id"], "question": spec.get("question") or doc["question"]})
     normalized = _normalize_definition(probe)
     changed = [k for k in DEFINITION_FIELDS if k in normalized and normalized[k] != doc.get(k)]
     for k in changed:
@@ -304,6 +316,8 @@ EXPERIMENT_FIELDS = (
     "commits",
     "reportPath",
     "by",
+    # Fingerprint of the defaults the experiment compared against (Gym studies): promotion checks it.
+    "baselineSha",
 )
 
 
@@ -341,7 +355,20 @@ def log_insight(d: Path, text: str, *, by: str = "", evidence: list[str] | None 
 # ── computed records (what the pages and the API show) ──────────────────────────────────────────
 
 
+def _label_kinds(clip_dir: Path, mode: str, windows: list | None) -> list[str]:
+    """The label kinds a clip's gold contains (event window kinds, or frame-exact segment states)."""
+    if mode == "event_windows":
+        return sorted({str(w.get("kind")) for w in windows or [] if isinstance(w, dict) and w.get("kind")})
+    if mode == "frame_exact":
+        _, f = labels_of(clip_dir)
+        doc = read_json(f) if f else None
+        segs = doc.get("segments") if isinstance(doc, dict) else None
+        return sorted({str(s.get("state") or s.get("kind")) for s in segs or [] if isinstance(s, dict) and (s.get("state") or s.get("kind"))})
+    return []
+
+
 def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
+    from .context import clip_context
     from .runs import list_runs
 
     stage = stage or clip_stage(clip_dir)
@@ -397,6 +424,9 @@ def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
         "goldLog": gold_log,
         "evals": evals,
         "runs": list_runs(clip_dir, stage),
+        "context": clip_context(clip_dir),
+        "windowKinds": _label_kinds(clip_dir, status["labelMode"], windows),
+        "confirmedNoEvents": bool((events_doc or {}).get("confirmedNoEvents")) if isinstance(events_doc, dict) else False,
     }
 
 
@@ -432,10 +462,114 @@ def _grade(composite: float | None) -> str | None:
     return "A" if composite >= 90 else "B" if composite >= 80 else "C" if composite >= 70 else "D" if composite >= 60 else "F"
 
 
-def readiness(clips: list[dict[str, Any]], board: list[dict[str, Any]]) -> dict[str, Any]:
-    """Is the study ready for QA, or still just raw footage? Plus the headline grades."""
+def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Is this a good arena for QA? Each item: ok, required or recommended, and the next step.
+
+    A study is only worth experimenting on when its goal is known, its footage is gold, the gold
+    covers what the goal needs, and something has been graded against it. Missing human context
+    (goal, what felt wrong) is listed with the question to ask, never guessed.
+    """
+    from .context import study_context
+
+    sc = study_context(doc)
     valid = [c for c in clips if c["status"]["status"] == "VALID"]
-    if not clips:
+    drafts = [c for c in clips if c["status"]["status"] != "VALID" and c["status"]["labelMode"] != "unlabeled"]
+    unlabeled = [c for c in clips if c["status"]["labelMode"] == "unlabeled"]
+    no_context = [c for c in clips if (c.get("context") or {}).get("missing")]
+    kinds = [k for k in (doc.get("labels") or {}).get("kinds") or [] if k]
+    seen = {k for c in valid for k in c.get("windowKinds") or []}
+    positives = [k for k in kinds if not k.startswith("negative_") and not k.startswith("no_") and k not in ("rest", "aim_none")]
+    uncovered = [k for k in positives if k not in seen]
+    wants_negatives = any(k.startswith("negative_") or k in ("no_hand", "aim_none", "rest") for k in kinds)
+    has_negative = any(c.get("confirmedNoEvents") for c in valid) or any(
+        k.startswith("negative_") or k in ("no_hand", "aim_none", "rest") for k in seen
+    )
+    items = [
+        {
+            "id": "goal",
+            "required": True,
+            "ok": "goal" not in sc["missing"],
+            "label": "The goal is stated",
+            "next": None if "goal" not in sc["missing"] else f"Ask the person: {sc['ask'][0]}",
+        },
+        {
+            "id": "success",
+            "required": False,
+            "ok": "success" not in sc["missing"],
+            "label": "What good looks like is stated",
+            "next": None if "success" not in sc["missing"] else "Ask the person: What does good look like here?",
+        },
+        {
+            "id": "footage",
+            "required": True,
+            "ok": bool(clips),
+            "label": "There is footage",
+            "next": None if clips else "Record into the study, or add footage recorded outside the app.",
+        },
+        {
+            "id": "subjective",
+            "required": False,
+            "ok": bool(clips) and not no_context,
+            "label": "Each recording says what was tried and what felt wrong",
+            "next": None
+            if clips and not no_context
+            else f"Ask the person about {', '.join(c['id'] for c in no_context[:4])}: "
+            + " / ".join((no_context[0].get("context") or {}).get("ask") or [])
+            if no_context
+            else None,
+        },
+        {
+            "id": "gold",
+            "required": True,
+            "ok": bool(valid),
+            "label": "At least one recording has approved gold labels",
+            "next": None
+            if valid
+            else (
+                f"A person approves the drafted labels on {', '.join(c['id'] for c in drafts[:4])} (labelling page)."
+                if drafts
+                else f"Draft IN/OUT windows from the original video for {', '.join(c['id'] for c in unlabeled[:4])} (agent: frame sheets), then a person approves them."
+                if unlabeled
+                else None
+            ),
+        },
+        {
+            "id": "coverage",
+            "required": False,
+            "ok": bool(valid) and not uncovered and (has_negative or not wants_negatives),
+            "label": "The gold footage covers what the goal needs (each kind, and negatives)",
+            "next": None
+            if valid and not uncovered and (has_negative or not wants_negatives)
+            else "Request footage with "
+            + ", ".join(uncovered + ([] if has_negative or not wants_negatives else ["a stretch where nothing should happen"]))
+            if valid
+            else None,
+        },
+        {
+            "id": "baseline",
+            "required": True,
+            "ok": bool(board),
+            "label": "Something has been graded against the gold",
+            "next": None if board else "Run a baseline (eval-footage --study <ref> --baseline) or a sim-live run.",
+        },
+    ]
+    return items
+
+
+def readiness(
+    clips: list[dict[str, Any]],
+    board: list[dict[str, Any]],
+    doc: dict[str, Any] | None = None,
+    arena_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Is the study ready for QA, or still just raw footage? Plus the headline grades."""
+    from .context import study_context
+
+    valid = [c for c in clips if c["status"]["status"] == "VALID"]
+    goal_missing = doc is not None and "goal" in study_context(doc)["missing"]
+    if goal_missing:
+        state, label, nxt = "needs-context", "Needs a goal", "Ask the person what this study should find out (and what good looks like)."
+    elif not clips:
         state, label, nxt = "empty", "Empty", "Record footage into it, or add footage recorded outside the app."
     elif not valid:
         state, label, nxt = "needs-gold", "Needs gold", "Mark and confirm IN/OUT on each recording's labelling page."
@@ -445,10 +579,13 @@ def readiness(clips: list[dict[str, Any]], board: list[dict[str, Any]]) -> dict[
         state, label, nxt = "ready", "Ready for QA", "Run experiments against the gold footage."
     as_rec = next((r for r in board if r["runId"] == "as-recorded"), None)
     best = next((r for r in board if r["runId"] != "as-recorded"), None)
+    items = arena_items or []
     return {
         "state": state,
         "label": label,
         "next": nxt,
+        "arenaReady": bool(items) and all(i["ok"] for i in items if i["required"]),
+        "missing": [i["label"] for i in items if not i["ok"]],
         "goldClips": len(valid),
         "best": {"runId": best["runId"], "label": best["label"], "mean": best["mean"], "grade": best["grade"]} if best else None,
         "asRecorded": {"mean": as_rec["mean"], "grade": as_rec["grade"]} if as_rec else None,
@@ -490,8 +627,10 @@ def study_record(d: Path) -> dict[str, Any]:
     experiments = [e for e in log if e.get("event") == "experiment"]
     insights = [e for e in log if e.get("event") == "insight"]
     board = leaderboard(clips)
+    arena_items = arena(doc, clips, board)
     return {
-        "readiness": readiness(clips, board),
+        "readiness": readiness(clips, board, doc, arena_items),
+        "arena": arena_items,
         "leaderboard": board,
         "study": doc,
         "dir": str(d),
@@ -554,6 +693,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "labelMode": (doc.get("labels") or {}).get("mode") or "event_windows",
                 "scorer": doc.get("scorer") or "gesture-events",
                 "readiness": rec["readiness"],
+                "arena": rec["arena"],
                 "clips": [
                     {
                         "id": c["id"],
@@ -561,6 +701,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                         "status": c["status"]["status"],
                         "chip": _chip(c),
                         "asRecordedGrade": _as_recorded_grade(c),
+                        "contextMissing": (c.get("context") or {}).get("missing") or [],
                     }
                     for c in rec["clips"]
                 ],

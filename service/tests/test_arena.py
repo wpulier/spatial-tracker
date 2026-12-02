@@ -1,0 +1,308 @@
+"""Is a study a good arena for QA: human context kept explicit, the arena checklist, and Gym promotion."""
+from __future__ import annotations
+
+import copy
+import http.client
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+SERVICE_DIR = Path(__file__).resolve().parent.parent
+if str(SERVICE_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVICE_DIR))
+
+from blackmagic import TrackerBlackmagicIngest
+from datasets.context import clip_context
+from datasets.scenario_defaults import current_defaults, hub_sections, promote_into
+from datasets.studies import _label_kinds, append_log, study_dir
+from router.engine_router import PerceptionRouter
+from server import TrackerThreadingServer, make_handler
+
+from test_datasets import _make_synthetic_mp4
+from test_runs import trace_rows
+from test_studies import multipart
+
+GYM = "/api/studies/tracker/gym/solo-hands"
+SOLO_TARGET = {"kind": "gym-solo", "categoryId": "hands", "scenarioId": "solo-hands"}
+STACK_TARGET = {"kind": "gym-stack", "stackId": "expert-sky-solo", "scenarioId": "stack-sky-nav"}
+RECIPE = {
+    "modelOverrides": {"hands": "browser:mediapipe-hands"},
+    "actionBindings": {"aim": {"enabled": True, "primitiveId": "relaxed-hand"}, "select": {"enabled": True, "primitiveId": "pinch-down"}},
+    "interactionConfig": {"bimanualGraceMs": 48},
+    "calibrationOverrides": {"pinchThreshold": 0.055, "mirrorX": True},
+    "actionShapers": {},
+}
+HUB_DOC = {
+    "schemaVersion": 4,
+    "categoryDefaults": {"hands": "browser:mediapipe-hands", "face": "browser:mediapipe-face"},
+    "modelParams": {},
+    "stacks": [
+        {
+            "id": "expert-sky-solo",
+            "categories": ["hands", "face"],
+            "modelOverrides": {"face": "backend:apple-vision-face"},
+            "actionBindings": {"select": {"enabled": True, "primitiveId": "depth-poke"}},
+            "interactionConfig": {"bimanualGraceMs": 48},
+            "calibrationOverrides": {"pinchThreshold": 0.055},
+        }
+    ],
+    "activeConsumerStackId": "sky-navigation",
+}
+
+
+class TestScenarioDefaults(unittest.TestCase):
+    """Pure: where a promoted setting lives for each kind of Gym study, and what can't be promoted."""
+
+    def test_stack_sections_and_promotion(self) -> None:
+        hub = hub_sections(HUB_DOC, STACK_TARGET, {})
+        self.assertEqual(hub["modelOverrides"], {"hands": "browser:mediapipe-hands", "face": "backend:apple-vision-face"})
+        self.assertEqual(hub["actionBindings"]["select"]["primitiveId"], "depth-poke")
+        current = {**RECIPE, **hub}
+        run = copy.deepcopy(current)
+        run["calibrationOverrides"]["pinchThreshold"] = 0.07
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        run["modelOverrides"]["face"] = "browser:mediapipe-face"  # back to the category default: the pin goes
+        res = promote_into(copy.deepcopy(HUB_DOC), STACK_TARGET, current, run, note="test")
+        self.assertTrue(res["ok"], res)
+        stack = res["defaults"]["stacks"][0]
+        self.assertEqual(stack["calibrationOverrides"]["pinchThreshold"], 0.07)
+        self.assertEqual(stack["actionBindings"]["select"]["primitiveId"], "pinch-release")
+        self.assertNotIn("face", stack["modelOverrides"])
+        self.assertEqual(stack["promotedBenchmarkNote"], "test")
+        self.assertEqual(HUB_DOC["stacks"][0]["calibrationOverrides"]["pinchThreshold"], 0.055, "input document untouched")
+
+    def test_solo_promotion_homes_and_refusals(self) -> None:
+        current = copy.deepcopy(RECIPE)
+        run = copy.deepcopy(RECIPE)
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        run["modelOverrides"]["hands"] = "backend:apple-vision-hands"
+        run["calibrationOverrides"]["pinchThreshold"] = 0.06
+        res = promote_into(copy.deepcopy(HUB_DOC), SOLO_TARGET, current, run, note="n")
+        self.assertTrue(res["ok"], res)
+        d = res["defaults"]
+        self.assertEqual(d["categoryDefaults"]["hands"], "backend:apple-vision-hands")
+        ov = d["gymScenarioOverrides"]["solo-hands"]
+        self.assertEqual(ov["actionBindings"]["select"]["primitiveId"], "pinch-release")
+        self.assertEqual(ov["calibrationOverrides"], {"pinchThreshold": 0.06}, "only the changed key, never mirrorX")
+
+        # A setting with no home in solo Gym refuses the whole promotion, naming it.
+        run2 = copy.deepcopy(RECIPE)
+        run2["interactionConfig"]["bimanualGraceMs"] = 72
+        res2 = promote_into(copy.deepcopy(HUB_DOC), SOLO_TARGET, current, run2, note="n")
+        self.assertFalse(res2["ok"])
+        self.assertIn("interactionConfig.bimanualGraceMs", res2["error"])
+
+        # Camera facts never travel.
+        run3 = copy.deepcopy(RECIPE)
+        run3["calibrationOverrides"]["mirrorX"] = False
+        self.assertFalse(promote_into(copy.deepcopy(HUB_DOC), SOLO_TARGET, current, run3, note="n")["ok"])
+        self.assertFalse(promote_into(copy.deepcopy(HUB_DOC), SOLO_TARGET, current, copy.deepcopy(RECIPE), note="n")["ok"], "no change")
+
+    def test_frame_exact_label_kinds_come_from_segments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "timeline.json").write_text(json.dumps({"segments": [{"state": "palm"}, {"state": "pinch"}, {"state": "palm"}]}))
+            self.assertEqual(_label_kinds(d, "frame_exact", None), ["palm", "pinch"])
+            self.assertEqual(_label_kinds(d, "event_windows", [{"kind": "select"}, {"kind": "rest"}]), ["rest", "select"])
+
+
+class TestArena(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.vault_dir = self.tmp / "datasets"
+        self.clip = self.tmp / "take.mp4"
+        if not _make_synthetic_mp4(self.clip, duration_sec=3.0, fps=30):
+            self.skipTest("ffmpeg unavailable")
+        self.router = PerceptionRouter(worker_mode="inproc", profiles_path=self.tmp / "tracker-profiles.json")
+        self.router.save_defaults(copy.deepcopy(HUB_DOC))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _serve(self) -> int:
+        ingest = TrackerBlackmagicIngest(srt_port=0, settings_port=0, phone_state_path=self.tmp / "phone.json")
+        srv = TrackerThreadingServer(("127.0.0.1", 0), make_handler(ingest, self.router, port=0, datasets_dir=self.vault_dir))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def _call(self, port: int, method: str, path: str, body: object | None = None, raw: bytes | None = None, ctype: str = "application/json"):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        conn.request(method, path, body=data, headers={"Content-Type": ctype} if data is not None else {})
+        resp = conn.getresponse()
+        text = resp.read().decode()
+        conn.close()
+        try:
+            out = json.loads(text or "{}")
+        except ValueError:
+            out = {"text": text}
+        out["_status"] = resp.status
+        return out
+
+    def _record_gym(self, port: int, context: dict | None = None) -> str:
+        meta = {
+            "origin": "gym-capture",
+            "projectId": "tracker",
+            "surface": "gym",
+            "study": "solo-hands",
+            "studyTitle": "Gym · Hands",
+            "studyLabels": {"kinds": ["select", "rest"]},
+            "defaultsTarget": SOLO_TARGET,
+            "scenarioId": "solo-hands",
+            "mirrorX": True,
+            "recipe": RECIPE,
+            "activeModels": {"hands": "browser:mediapipe-hands"},
+            **({"context": context} if context else {}),
+        }
+        body, ctype = multipart([
+            ("meta", "session_meta.json", "application/json", json.dumps(meta).encode()),
+            ("raw", "raw.mp4", "video/mp4", self.clip.read_bytes()),
+            ("live_trace", "live_trace.jsonl", "application/x-ndjson", trace_rows()),
+        ])
+        res = self._call(port, "POST", "/api/datasets/ingest", raw=body, ctype=ctype)
+        self.assertEqual(res["_status"], 201, res)
+        return res["summary"]["id"]
+
+    def test_gym_recording_lands_with_explicit_empty_context_then_fills_in(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual(rec["study"]["labels"]["kinds"], ["select", "rest"])
+        self.assertEqual(rec["study"]["defaultsTarget"], SOLO_TARGET)
+        # No goal yet: the study says so before anything else, and the asks are listed.
+        self.assertEqual(rec["readiness"]["state"], "needs-context")
+        self.assertFalse(rec["readiness"]["arenaReady"])
+        arena = {i["id"]: i for i in rec["arena"]}
+        self.assertFalse(arena["goal"]["ok"])
+        self.assertTrue(arena["footage"]["ok"])
+        self.assertFalse(arena["subjective"]["ok"])
+        self.assertIn("What were you trying to do", arena["subjective"]["next"])
+        self.assertEqual(rec["clips"][0]["context"]["missing"], ["goal", "feelsWrong"])
+
+        readme = self._call(port, "GET", f"{GYM}/README.md")["text"]
+        self.assertIn("Missing context: ask the person, never guess", readme)
+        self.assertIn("What should this study find out?", readme)
+
+        # The person answers; the clip and the study pick it up.
+        res = self._call(port, "POST", f"/api/datasets/{cid}/context", {"goal": "Click the orb", "feelsWrong": "Clicks land late", "by": "Will"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["context"]["missing"], [])
+        self.assertEqual(self._call(port, "GET", f"/api/datasets/{cid}/context")["context"]["feelsWrong"], "Clicks land late")
+        self.assertTrue(self._call(port, "POST", f"{GYM}/definition", {"question": "Do clicks land when I pinch?", "success": "Every pinch clicks once"})["ok"])
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual(rec["readiness"]["state"], "needs-gold")
+        arena = {i["id"]: i for i in rec["arena"]}
+        self.assertTrue(arena["goal"]["ok"] and arena["subjective"]["ok"])
+        self.assertFalse(arena["gold"]["ok"])
+        self.assertIn("Draft IN/OUT windows", arena["gold"]["next"])
+
+        page = self._call(port, "GET", f"/api/studies/tracker/gym/solo-hands/footage/{cid}/clip.html")["text"]
+        self.assertIn("Clicks land late", page)
+
+    def test_context_given_at_record_time(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port, context={"goal": "Pinch to click", "feelsWrong": "nothing"})
+        d = study_dir(self.vault_dir, "tracker", "gym", "solo-hands") / "footage" / cid
+        ctx = clip_context(d)
+        self.assertEqual((ctx["goal"], ctx["feelsWrong"], ctx["missing"]), ("Pinch to click", "nothing", []))
+
+    def test_promote_into_gym_defaults_is_gated_then_writes_the_hub_document(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        cur = self._call(port, "GET", f"{GYM}/defaults")
+        self.assertTrue(cur["ok"], cur)
+        self.assertEqual(cur["recipe"]["actionBindings"]["select"]["primitiveId"], "pinch-down")
+        self.assertEqual(cur["recordedFrom"], cid)
+
+        run = copy.deepcopy(cur["recipe"])
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        res = self._call(port, "POST", f"/api/datasets/{cid}/runs", {"runId": "exp-release", "kind": "replay", "config": {"recipe": run}, "trace": [json.loads(x) for x in trace_rows().decode().splitlines()]})
+        self.assertEqual(res["_status"], 201, res)
+
+        refused = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-release"})
+        self.assertEqual(refused["_status"], 409)
+        self.assertIn("isn't a promotable winner", refused["error"])
+        self.assertIn("isn't a good arena", refused["error"])
+        self.assertNotIn("gymScenarioOverrides", self.router.get_defaults()["defaults"])
+
+        append_log(sd, "experiment", candidate={"runId": "exp-release"}, verdict="PROMOTABLE", promotable=True)
+        still = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-release"})
+        self.assertEqual(still["_status"], 409, "a winner on a study with no goal or gold is still refused")
+        forced = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-release", "force": True, "by": "test"})
+        self.assertTrue(forced["ok"], forced)
+        self.assertEqual([c["path"] for c in forced["changes"]], ["actionBindings.select.primitiveId"])
+        saved = json.loads((self.tmp / "tracker-defaults.json").read_text())
+        self.assertEqual(saved["gymScenarioOverrides"]["solo-hands"]["actionBindings"]["select"]["primitiveId"], "pinch-release")
+        # The study's current defaults now read the promoted value; promoting again is a no-op refusal.
+        self.assertEqual(self._call(port, "GET", f"{GYM}/defaults")["recipe"]["actionBindings"]["select"]["primitiveId"], "pinch-release")
+        again = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-release", "force": True})
+        self.assertIn("already match", again["error"])
+        log = (sd / "log.jsonl").read_text()
+        self.assertIn("Promoted run exp-release into Gym solo scenario 'solo-hands'", log)
+
+    def _get_bytes(self, port: int, path: str) -> tuple[int, str, bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, resp.getheader("Content-Type") or "", body
+
+    def test_frame_sheets_from_the_original_video_and_the_label_page_context(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        status, ctype, body = self._get_bytes(port, f"/api/datasets/{cid}/sheet?from=0&to=2&fps=2")
+        self.assertEqual((status, ctype), (200, "image/jpeg"))
+        self.assertEqual(body[:2], b"\xff\xd8")
+        times = self._call(port, "GET", f"/api/datasets/{cid}/sheet?from=0&to=2&fps=2&format=json")
+        self.assertEqual(times["times"], [0.0, 0.5, 1.0, 1.5, 2.0])
+        self.assertTrue(times["source"].startswith(("playback", "raw")))
+
+        # An agent drafts one window; its IN/OUT strip is 2 rows of 2k+1 frames around each boundary.
+        saved = self._call(port, "POST", f"/api/datasets/{cid}/events", {"windows": [{"kind": "select", "startSec": 1.0, "endSec": 1.5, "confirmed": False, "draftedBy": "agent-x"}]})
+        self.assertTrue(saved["ok"], saved)
+        strip = self._call(port, "GET", f"/api/datasets/{cid}/sheet?window=1&fps=10&pad=0.3&format=json")
+        self.assertEqual(len(strip["times"]), 14)
+        self.assertEqual(strip["times"][3], 1.0)
+        self.assertEqual(self._call(port, "GET", f"/api/datasets/{cid}/sheet?window=2")["_status"], 400)
+
+        # The labelling page shows the goal (missing here) and who drafted each window.
+        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
+        self.assertEqual(data["study"]["missing"], ["goal", "success"])
+        self.assertEqual(data["context"]["missing"], ["goal", "feelsWrong"])
+        self.assertEqual(data["events"]["windows"][0]["draftedBy"], "agent-x")
+        self.assertIn("Review drafts", page)
+
+    def test_promotion_refuses_when_the_defaults_moved_since_the_experiment(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        cur = self._call(port, "GET", f"{GYM}/defaults")
+        run = copy.deepcopy(cur["recipe"])
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        self._call(port, "POST", f"/api/datasets/{cid}/runs", {"runId": "exp-a", "kind": "replay", "config": {"recipe": run}, "trace": [json.loads(x) for x in trace_rows().decode().splitlines()]})
+        append_log(sd, "experiment", candidate={"runId": "exp-a"}, verdict="PROMOTABLE", promotable=True, baselineSha="0000000000000000")
+        stale = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
+        self.assertEqual(stale["_status"], 409)
+        self.assertIn("changed since this experiment ran", stale["error"])
+        append_log(sd, "experiment", candidate={"runId": "exp-a"}, verdict="PROMOTABLE", promotable=True, baselineSha=cur["sha"])
+        fresh = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
+        self.assertNotIn("changed since", fresh["error"], "same defaults as the experiment saw: only the arena blocks it")
+
+    def test_app_studies_have_no_hub_defaults(self) -> None:
+        port = self._serve()
+        self._call(port, "POST", "/api/studies", {"projectId": "telescope", "surface": "motor", "id": "select-dismiss", "question": "Q?"})
+        res = self._call(port, "GET", "/api/studies/telescope/motor/select-dismiss/defaults")
+        self.assertEqual(res["_status"], 409)
+        self.assertIn("--goal", res["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

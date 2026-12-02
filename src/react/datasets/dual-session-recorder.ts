@@ -9,6 +9,7 @@
  * Phone QR WebRTC, and Recorded Clips) with zero leaks on unmount/disposal.
  */
 import type { SpatialStreamChannel } from "../../channel";
+import { freshReadouts } from "../../core/readout";
 import type { SpatialFrame } from "../../protocol";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 
@@ -74,6 +75,18 @@ export interface DualSessionRecorderOptions {
     studyQuestion?: string;
     /** Who is on camera / pressed Record (a person's name, never an agent). */
     recordedBy?: string;
+    /** Used only when the study is created by this recording: what to label, and where its defaults live. */
+    studyLabels?: { kinds: string[]; howTo?: string };
+    defaultsTarget?: Record<string, string>;
+    /** Gesture per action that was live, e.g. { select: "pinch-down" }. */
+    performed?: Record<string, string>;
+    /** Studio Gym: which scenario / stack / category was running. */
+    gym?: Record<string, string | null>;
+    /**
+     * The person's own words, if given before upload. Absent means not given (never guessed):
+     * the study's pages then ask for it (POST /api/datasets/<id>/context fills it in later).
+     */
+    context?: { goal?: string; feelsWrong?: string; expected?: string };
   };
   fps?: number;
   maxWidth?: number;
@@ -359,6 +372,9 @@ export class DualSessionRecorder {
       }
       const tMs = Math.max(0, performance.now() - this.t0PerfMs);
       const row = serializeFrameToTraceRow(frame, tMs, this.pendingFlag, uniqueHandsTick);
+      // The app's own verdicts (core/readout.ts), newest per readout, frame-aligned with this row.
+      const readouts = freshReadouts(performance.now());
+      if (readouts.length) row.readout = readouts.length === 1 ? readouts[0] : readouts;
       this.pendingFlag = false;
       this.traceRows.push(row);
     });

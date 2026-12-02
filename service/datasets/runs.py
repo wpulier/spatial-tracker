@@ -74,6 +74,9 @@ def ensure_as_recorded_run(clip_dir: Path) -> bool:
             "recipeId": (meta.get("recipe") or {}).get("id") if isinstance(meta.get("recipe"), dict) else None,
             "mirrorX": (meta.get("calibration") or {}).get("mirrorX", meta.get("mirrorX")),
             "app": meta.get("app"),
+            # The full settings that were live (recipe sections), when the recorder stamped them:
+            # the study's baseline and what a promotion is compared against.
+            **({"recipe": meta["recipe"]} if isinstance(meta.get("recipe"), dict) and meta["recipe"] else {}),
         },
         "createdAt": meta.get("createdAt") or utc_now(),
     }
@@ -136,6 +139,15 @@ def study_scorer(clip_dir: Path) -> str:
     return "gesture-events"
 
 
+def study_scorer_options(clip_dir: Path) -> dict[str, Any]:
+    """The study's options for its scorer (e.g. the readout scorer's `expect` map), if any."""
+    if clip_dir.parent.name == "footage":
+        doc = read_json(clip_dir.parent.parent / "study.json") or {}
+        if isinstance(doc.get("scorerOptions"), dict):
+            return doc["scorerOptions"]
+    return {}
+
+
 def score_run(clip_dir: Path, run_id: str, stage: str, *, timeout: float = 120.0) -> dict[str, Any]:
     """Score one run against the clip's gold with the study's scorer; writes score.json."""
     run_d = runs_dir(clip_dir) / valid_run_id(run_id)
@@ -155,6 +167,9 @@ def score_run(clip_dir: Path, run_id: str, stage: str, *, timeout: float = 120.0
     args += ["--mirror", "0" if ed.get("mirror") == 0 else "1"]
     if isinstance(doc.get("config"), dict) and doc["config"].get("models"):
         args += ["--models-json", json.dumps(doc["config"]["models"])]
+    opts = study_scorer_options(clip_dir)
+    if opts:
+        args += ["--options-json", json.dumps(opts)]
     try:
         res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=str(REPO_ROOT), check=False)
     except (subprocess.SubprocessError, OSError) as exc:

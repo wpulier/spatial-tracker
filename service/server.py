@@ -357,6 +357,7 @@ def make_handler(
             {"type": ev, **payload, "updatedAtMs": int(time.time() * 1000)}
         ),
         log_event=lambda lvl, src, ev, msg: active_logs.record(lvl, src, ev, msg),
+        defaults_store=router,
     )
 
     class TrackerHandler(BaseHTTPRequestHandler):

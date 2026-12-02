@@ -842,6 +842,7 @@ export function ValidationHeroStage({
           <SessionRecordControl
             origin="gym-capture"
             scenarioId={plugin.id}
+            scenarioTitle={plugin.title}
             overlayCaptureRefs={overlayCaptureRefs}
             stageCanvasRef={canvasRef}
             onOpenDataset={onOpenDataset}

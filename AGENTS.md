@@ -6,6 +6,8 @@ Read [ARCHITECTURE.md](./ARCHITECTURE.md) before changing transport, store contr
 
 QA with real footage is organized as studies, one question each, per app screen: read [docs/QA_STUDIES.md](./docs/QA_STUDIES.md) before labelling footage, running experiments or reporting results. Gold labels come from the original video only, and results on clips that aren't VALID are exploratory.
 
+The loop is the same for every app and for the Studio Gym (§0 of that doc): capture, context, benchmark, arena check, iterate, promote. Before drafting or experimenting, check the person has said what the study is for (`node scripts/draft-gold.mjs brief --clip <id>` exits 2 when they haven't) and ask them rather than guess. Draft benchmarks with `scripts/draft-gold.mjs`; a person approves them. Score against unapproved (hypothetical) benchmarks with `scripts/score-clip.mjs --benchmark draft|<file>`, and say "hypothetical" whenever you report those numbers. When settings stop helping, work down the debugging ladder (§12): code candidates go on a branch with a thesis written first.
+
 ---
 
 ## Core Guardrails

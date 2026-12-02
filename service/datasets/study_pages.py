@@ -37,7 +37,8 @@ STATUS_WORDS = {
     "INVALID": "Trust broken: excluded until redone",
 }
 HIDDEN = '<span class="dim">hidden until a person locks this clip\'s labels</span>'
-READINESS_COLORS = {"ready": "#1f9d6b", "needs-baseline": "#2b59c3", "needs-gold": "#c98a06", "empty": "#888"}
+READINESS_COLORS = {"ready": "#1f9d6b", "needs-baseline": "#2b59c3", "needs-gold": "#c98a06", "empty": "#888", "needs-context": "#c0392b"}
+CONTEXT_WORDS = {"goal": "What they were trying to do", "feelsWrong": "What felt wrong", "expected": "What they expected instead"}
 
 
 def readiness_pill(r: dict[str, Any] | None) -> str:
@@ -45,6 +46,42 @@ def readiness_pill(r: dict[str, Any] | None) -> str:
         return ""
     color = READINESS_COLORS.get(r.get("state"), "#888")
     return '<span class="badge" style="color:' + color + '">' + esc(r.get("label")) + "</span>"
+
+
+def context_card(ctx: dict[str, Any] | None, cid: str) -> str:
+    """The person's own words about a recording. Missing answers say so and give the question to ask."""
+    ctx = ctx or {}
+    rows = []
+    for k, label in CONTEXT_WORDS.items():
+        v = ctx.get(k)
+        if v:
+            rows.append("<tr><th>" + esc(label) + "</th><td>" + esc(v) + "</td></tr>")
+        elif k in (ctx.get("missing") or []):
+            rows.append('<tr><th>' + esc(label) + '</th><td><span class="badge" style="color:#c0392b">not given</span> '
+                        + dim("Ask the person, don't guess.") + "</td></tr>")
+    out = '<div class="card"><h2>In the person\'s words</h2><table>' + "".join(rows) + "</table>"
+    if ctx.get("missing"):
+        out += ('<p class="dim" style="margin:8px 0 0">Fill in with <span class="mono">POST ' + esc(HUB) + "/api/datasets/" + esc(cid)
+                + '/context {"goal": "...", "feelsWrong": "..."}</span>.</p>')
+    elif ctx.get("by") or ctx.get("updatedAt"):
+        out += '<p class="dim" style="margin:8px 0 0">' + esc(str(ctx.get("by") or "") + " " + str(ctx.get("updatedAt") or "")) + "</p>"
+    return out + "</div>"
+
+
+def arena_card(items: list[dict[str, Any]] | None) -> str:
+    """Is this a good arena for QA? Required items gate experiments; recommended ones make results trustworthy."""
+    if not items:
+        return ""
+    rows = []
+    for i in items:
+        mark = '<b style="color:#1f9d6b">✓</b>' if i["ok"] else ('<b style="color:#c0392b">✗</b>' if i["required"] else '<b style="color:#c98a06">!</b>')
+        rows.append(
+            "<tr><td>" + mark + "</td><td>" + esc(i["label"]) + (" " + dim("(required)") if i["required"] else "")
+            + ("<br>" + dim("Next: " + str(i["next"])) if not i["ok"] and i.get("next") else "") + "</td></tr>"
+        )
+    ready = all(i["ok"] for i in items if i["required"])
+    head = "Ready to experiment on." if ready else "Not ready to experiment on yet: results here would be guesses."
+    return '<div class="card"><h2>Is this a good arena for QA?</h2><p>' + esc(head) + "</p><table>" + "".join(rows) + "</table></div>"
 
 
 def grade_text(g: dict[str, Any] | None) -> str:
@@ -352,6 +389,7 @@ def render_clip_page(
     if rec.get("request"):
         head += '<p class="dim" style="margin:6px 0 0">Recorded for: ' + esc(rec["request"]) + "</p>"
     parts.append(head + "</div>")
+    parts.append(context_card(rec.get("context"), cid))
 
     blockers = "".join(
         "<li><b>" + esc(b["reason"]) + '</b><br><span class="dim">Next: ' + esc(b["fix"]) + "</span></li>" for b in st["blockers"]
@@ -517,6 +555,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
         + dim(f"· {len(rec['openRequests'])} footage request(s) open · {len(rec['experiments'])} experiment(s)") + "</p></div>"
     )
     parts.append(head)
+    parts.append(arena_card(rec.get("arena")))
 
     insights = "".join(
         "<li>" + esc(i.get("text")) + " " + dim("· " + str(i.get("by") or "") + " " + str(i.get("at") or "")
@@ -561,6 +600,9 @@ def render_study_page(rec: dict[str, Any]) -> str:
         missing = esc(reasons[0]) if reasons else "nothing: gold"
         if len(reasons) > 1:
             missing += '<div class="dim">+' + str(len(reasons) - 1) + " more</div>"
+        cm = (c.get("context") or {}).get("missing") or []
+        if cm:
+            missing += '<div style="color:#c0392b">Not said: ' + esc(" / ".join(CONTEXT_WORDS[k].lower() for k in cm)) + "</div>"
         clip_rows.append(
             "<tr><td>" + link("footage/" + c["id"] + "/clip.html", c["title"]) + '<div class="mono dim">' + esc(c["id"]) + "</div></td>"
             + "<td>" + badge(c["status"]["status"]) + "</td><td>" + missing + "</td></tr>"
@@ -656,6 +698,40 @@ def render_surface_page(project: str, surface: str, studies: list[dict[str, Any]
 # ── README brief for the next agent ─────────────────────────────────────────────────────────────
 
 
+def readme_arena_lines(rec: dict[str, Any], api: str) -> list[str]:
+    """README: the arena checklist, then every missing answer with the question to ask the person."""
+    from .context import study_context
+
+    lines: list[str] = []
+    items = rec.get("arena") or []
+    if items:
+        ready = all(i["ok"] for i in items if i["required"])
+        lines += ["", "## Is this a good arena for QA?", ""]
+        lines += ["Ready to experiment on." if ready else "**Not yet.** Don't run experiments or draw conclusions until the required items pass.", ""]
+        lines += [
+            f"- [{'x' if i['ok'] else ' '}] {i['label']}" + (" (required)" if i["required"] else "")
+            + (f". Next: {i['next']}" if not i["ok"] and i.get("next") else "")
+            for i in items
+        ]
+    sc = study_context(rec["study"])
+    asks = [(c["id"], c.get("context") or {}) for c in rec["clips"] if (c.get("context") or {}).get("missing")]
+    if sc["missing"] or asks:
+        lines += ["", "## Missing context: ask the person, never guess", ""]
+        lines += [f"- Study: {q}" for q in sc["ask"]]
+        lines += [f"- `{cid}`: " + " / ".join(ctx.get("ask") or []) for cid, ctx in asks]
+        lines += [
+            "",
+            "Write the answers down where every agent reads them:",
+            "",
+            "```bash",
+            f"curl -s -X POST {api}/definition -H 'content-type: application/json' -d '{{\"question\": \"...\", \"success\": \"...\"}}'",
+            f"curl -s -X POST {HUB}/api/datasets/<clip>/context -H 'content-type: application/json' "
+            + "-d '{\"goal\": \"...\", \"feelsWrong\": \"...\", \"by\": \"<who said it>\"}'",
+            "```",
+        ]
+    return lines
+
+
 def render_study_readme(rec: dict[str, Any]) -> str:
     doc = rec["study"]
     p, s, sid = doc["projectId"], doc["surface"], doc["id"]
@@ -675,6 +751,9 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "",
         f"**Footage:** {counts.get('VALID', 0)} gold, {counts.get('INCOMPLETE', 0)} not gold yet, {counts.get('INVALID', 0)} invalid. "
         f"{len(rec['openRequests'])} footage request(s) open, {len(rec['experiments'])} experiment(s) logged.",
+    ]
+    lines += readme_arena_lines(rec, api)
+    lines += [
         "",
         "> This file is a snapshot, rebuilt after every change. For the live answer:",
         f"> `curl -s {api}/record.json` (needs the hub) or `node scripts/eval-footage.mjs --clip-status --study {ref}` in spatial-tracker.",
@@ -705,6 +784,8 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "  Confirming locks the exact labels file; editing it afterwards makes the clip INVALID until a person confirms again.",
         "- Results on a clip that isn't VALID are exploratory. Say so whenever you report them.",
         "- Need different footage? Ask the person and record the ask as a footage request; it shows next to Record in the app.",
+        "- Tuning plateaued? Go down the debugging ladder (docs/QA_STUDIES.md §12): benchmark, perception, signal, limit, logic, approach.",
+        "  Code changes go on a branch in a worktree with a thesis written first, and run on this same gold footage.",
         "",
         "## Commands (run in spatial-tracker)",
         "",
@@ -716,12 +797,28 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "# ask the person for footage (shows up next to Record in the app)",
         f"curl -s -X POST {api}/requests -H 'content-type: application/json' \\",
         "  -d '{\"ask\": \"30 s: ...\", \"why\": \"...\", \"by\": \"<your name>\"}'",
-        "# draft a clip's windows from its original video (a person then confirms them on the labelling page)",
-        f"curl -s -X POST {HUB}/api/datasets/<clip>/events -H 'content-type: application/json' -d @events.json",
+        "# draft a clip's benchmark from its original video (frame sheets, IN/OUT strips); a person approves it on the labelling page",
+        "node scripts/draft-gold.mjs brief --clip <clip>    # stops if the goal or the person's notes are missing",
+        "node scripts/draft-gold.mjs sheet --clip <clip> --fps 2 --out sheet.jpg",
+        "node scripts/draft-gold.mjs save --clip <clip> --windows draft.json --by <your name>",
+        "node scripts/draft-gold.mjs strips --clip <clip> --out strips/ && node scripts/draft-gold.mjs check --clip <clip> --window 1 --ok --by <your name>",
+        "# score runs against the approved benchmark, or a hypothetical one (draft / your own expectations; never stored)",
+        "node scripts/score-clip.mjs --clip <clip> --run as-recorded[,<runId>] [--benchmark gold|draft|expect.json] [--scorer readout] --html out.html",
         "# try configs (models x settings x gesture bindings) on the gold footage; each becomes a graded run",
         f"node scripts/study-experiment.mjs --study {ref} --experiment <experiments/<id>.json> --goal <app>/qa/<surface>.goal.json [--sim-live --top-k 3]",
         "# promote a winning run into the app's defaults (and sync the hub)",
         f"node scripts/study-experiment.mjs --study {ref} --promote-run <runId> --goal <app>/qa/<surface>.goal.json",
+        *(
+            [
+                "# Gym study: the baseline is the scenario's saved defaults on the hub; drive a clip through the Gym as if live;",
+                "# promote into the scenario's saved defaults (no --goal needed)",
+                "node scripts/gym-sim-live.mjs --clip <clip>",
+                f"node scripts/study-experiment.mjs --study {ref} --experiment <spec.json>",
+                f"node scripts/study-experiment.mjs --study {ref} --promote-run <runId>",
+            ]
+            if doc.get("defaultsTarget")
+            else []
+        ),
         "# or score one candidate recipe / code change against the defaults",
         f"node scripts/eval-footage.mjs --goal <app>/qa/<surface>.goal.json --study {ref} --approach <approach id> --candidate <recipe.json> [--thesis <thesis.json>]",
         "# write down what you learned",

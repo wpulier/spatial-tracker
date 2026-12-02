@@ -15,15 +15,29 @@ export interface FootageRequest {
   state?: "open" | "recorded" | "gold" | "closed";
 }
 
-export type StudyReadinessState = "empty" | "needs-gold" | "needs-baseline" | "ready";
+/** needs-context: nobody has said what the study is for yet, so nothing else is worth doing. */
+export type StudyReadinessState = "needs-context" | "empty" | "needs-gold" | "needs-baseline" | "ready";
 
 export interface StudyReadiness {
   state: StudyReadinessState;
   label: string;
   next: string;
+  /** Every required arena item passes: experiments and promotions are allowed. */
+  arenaReady?: boolean;
+  /** Labels of the arena items that don't pass yet. */
+  missing?: string[];
   goldClips: number;
   best: { runId: string; label?: string | null; mean: number; grade: string | null } | null;
   asRecorded: { mean: number; grade: string | null } | null;
+}
+
+/** One line of "Is this a good arena for QA?" (service/datasets/studies.py arena()). */
+export interface StudyArenaItem {
+  id: "goal" | "success" | "footage" | "subjective" | "gold" | "coverage" | "baseline" | string;
+  required: boolean;
+  ok: boolean;
+  label: string;
+  next: string | null;
 }
 
 /** RAW: no labels · LABELLING: drafted, not confirmed · GOLD: VALID · INVALID: trust broken. */
@@ -36,6 +50,8 @@ export interface StudyClipSummary {
   chip: StudyClipChip;
   /** Only once the clip's labels are locked (blind gold pass). */
   asRecordedGrade: string | null;
+  /** The person's words not given yet for this recording ("goal", "feelsWrong"). */
+  contextMissing?: string[];
 }
 
 export interface StudySummary {
@@ -53,6 +69,7 @@ export interface StudySummary {
   labelMode?: "event_windows" | "frame_exact";
   scorer?: string;
   readiness?: StudyReadiness;
+  arena?: StudyArenaItem[];
   clips?: StudyClipSummary[];
 }
 
@@ -84,6 +101,27 @@ export function toStudyId(text: string): string {
 
 export function studyPageUrl(serviceUrl: string, s: { projectId: string; surface: string; id?: string }): string {
   return `${base(serviceUrl)}/api/studies/${s.projectId}/${s.surface}/${s.id ? `${s.id}/` : ""}index.html`;
+}
+
+/**
+ * The person's own words about a recording: what they were trying to do, what felt wrong.
+ * Fields left out stay as they are; empty means "not given", which every page then asks for.
+ */
+export async function saveClipContext(
+  serviceUrl: string,
+  clipId: string,
+  ctx: { goal?: string; feelsWrong?: string; expected?: string; by?: string },
+): Promise<{ ok: boolean; error?: string; context?: { missing: string[] } }> {
+  try {
+    const res = await fetch(`${base(serviceUrl)}/api/datasets/${encodeURIComponent(clipId)}/context`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ctx),
+    });
+    return (await res.json()) as { ok: boolean; error?: string; context?: { missing: string[] } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Hub unreachable" };
+  }
 }
 
 export function clipPageUrl(serviceUrl: string, clipId: string): string {

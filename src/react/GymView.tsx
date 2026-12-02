@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Check,
@@ -33,6 +33,7 @@ import {
   getModelDisplayName,
   getModelsForCategory,
 } from "../core/registry";
+import { mergeScenarioBindings } from "../core/gym-study";
 import { resolveSoloScenarioBindingOps } from "../core/session-store";
 import { getOrFallbackGymScenario } from "../gym";
 import type { CategoryId, SpatialGestureKind } from "../protocol";
@@ -60,6 +61,8 @@ export interface GymViewProps {
   initialSoloCategoryId?: CategoryId;
   /** `null` = Custom Sandbox Stack (`stack-custom`) */
   initialStackId?: string | null;
+  /** Open on this scenario / experiment (e.g. a sim-live run of a study recorded in it). */
+  initialScenarioId?: string | null;
   onGymTargetChange?: (target: {
     mode: "solo" | "stacks";
     categoryId: CategoryId;
@@ -75,6 +78,7 @@ export function GymView({
   initialMode,
   initialSoloCategoryId,
   initialStackId,
+  initialScenarioId,
   onGymTargetChange,
 }: GymViewProps) {
   const tracker = useSpatialTracker();
@@ -93,7 +97,7 @@ export function GymView({
     return tracker.activeConsumerStack.id;
   });
   // Allow choosing Sun Orb AR alongside Depth Brush inside the depth-creative stack
-  const [scenarioOverrideId, setScenarioOverrideId] = useState<string | null>(null);
+  const [scenarioOverrideId, setScenarioOverrideId] = useState<string | null>(initialScenarioId ?? null);
   const [backdropOverride, setBackdropOverride] = useState<StageBackdropMode | null>(null);
   const [showOfflineModels, setShowOfflineModels] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -145,6 +149,7 @@ export function GymView({
         : (scenarioOverrideId ?? activeStack?.gymScenarioId ?? "stack-sky-nav");
 
   const activePlugin = getOrFallbackGymScenario(activeScenarioId);
+  const scenarioOverride = tracker.defaults.gymScenarioOverrides?.[activeScenarioId];
   const backdropMode: StageBackdropMode = backdropOverride ?? activePlugin.defaultBackdrop;
   const soloDimensions = getCategoryDimensions(selectedCategoryId);
   const activeSoloDimension =
@@ -199,9 +204,10 @@ export function GymView({
   // Declarative per-experiment Solo gesture wiring (strictly guarded to gym-solo; resets cleanly on sibling tabs)
   useEffect(() => {
     if (discoverOpen || railTab !== "solo" || tracker.session.mode !== "gym-solo") return;
+    // The plugin's bindings, with anything promoted into this scenario's saved defaults laid over them.
     const ops = resolveSoloScenarioBindingOps(
       tracker.session.actionBindings,
-      activePlugin.soloActionBindings,
+      mergeScenarioBindings(activePlugin.soloActionBindings, scenarioOverride),
     );
     for (const flip of ops.flips) {
       actions.flipSessionGesture(flip.actionId, flip.primitiveId);
@@ -217,8 +223,25 @@ export function GymView({
     tracker.session.swapSeq,
     activeScenarioId,
     activePlugin,
+    scenarioOverride,
     actions,
   ]);
+
+  // Promoted tuning for this Solo scenario (calibration, action shapers): applied once per entry,
+  // and again when a promotion changes it (the hub broadcasts defaults_updated).
+  const appliedOverrideRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (discoverOpen || railTab !== "solo" || tracker.session.mode !== "gym-solo") return;
+    const key = `${activeScenarioId}|${tracker.session.swapSeq}|${JSON.stringify(scenarioOverride ?? null)}`;
+    if (appliedOverrideRef.current === key) return;
+    appliedOverrideRef.current = key;
+    if (scenarioOverride?.calibrationOverrides && Object.keys(scenarioOverride.calibrationOverrides).length) {
+      actions.updateCalibration(scenarioOverride.calibrationOverrides as Parameters<typeof actions.updateCalibration>[0]);
+    }
+    if (scenarioOverride?.actionShapers && Object.keys(scenarioOverride.actionShapers).length) {
+      actions.updateSessionActionShapers(scenarioOverride.actionShapers as Parameters<typeof actions.updateSessionActionShapers>[0]);
+    }
+  }, [discoverOpen, railTab, tracker.session.mode, tracker.session.swapSeq, activeScenarioId, scenarioOverride, actions]);
 
   const soloModels = useMemo(
     () => getModelsForCategory(selectedCategoryId, tracker.engines),

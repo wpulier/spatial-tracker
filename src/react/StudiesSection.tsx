@@ -23,6 +23,7 @@ import {
 } from "./datasets/studies-api";
 
 const READINESS_STYLE: Record<StudyReadinessState, string> = {
+  "needs-context": "bg-rose-500/12 text-rose-300",
   ready: "bg-emerald-500/12 text-emerald-300",
   "needs-baseline": "bg-sky-500/12 text-sky-300",
   "needs-gold": "bg-amber-500/12 text-amber-300",
@@ -176,7 +177,15 @@ function NewStudyForm({ projectId, surfaces, serviceUrl, onDone }: { projectId: 
   );
 }
 
-export function StudiesSection({ projectId }: { projectId: string }) {
+export function StudiesSection({
+  projectId,
+  title = "QA Studies",
+  blurb = "One question per study, answered with real footage. A recording counts once a person locks its gold labels.",
+}: {
+  projectId: string;
+  title?: string;
+  blurb?: string;
+}) {
   const tracker = useSpatialTracker();
   const [studies, setStudies] = useState<StudySummary[] | null | "unsupported">(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -201,10 +210,8 @@ export function StudiesSection({ projectId }: { projectId: string }) {
     <div className="space-y-2.5" data-testid="studies-section">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div>
-          <div className="text-[12px] font-medium text-white/55">QA Studies</div>
-          <div className="text-[11px] text-white/38">
-            One question per study, answered with real footage. A recording counts once a person locks its gold labels.
-          </div>
+          <div className="text-[12px] font-medium text-white/55">{title}</div>
+          <div className="text-[11px] text-white/38">{blurb}</div>
         </div>
         {tracker.serviceConnected && studies !== "unsupported" && (
           <button type="button" onClick={() => setCreating((v) => !v)} className={buttonCls}>
@@ -286,6 +293,22 @@ export function StudiesSection({ projectId }: { projectId: string }) {
                   {isOpen && (
                     <div className="space-y-3 px-4 pb-4">
                       {s.readiness?.next && <div className="text-[11.5px] text-white/55">Next: {s.readiness.next}</div>}
+                      {(s.arena || []).length > 0 && (
+                        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2" data-testid={`study-arena-${s.id}`}>
+                          <div className="mb-1 text-[11.5px] font-medium text-white/70">
+                            {s.readiness?.arenaReady ? "A good arena for QA" : "Not a good arena for QA yet"}
+                          </div>
+                          {(s.arena || []).map((i) => (
+                            <div key={i.id} className="flex gap-2 text-[11.5px]">
+                              <span className={i.ok ? "text-emerald-300" : i.required ? "text-rose-300" : "text-amber-300"}>{i.ok ? "✓" : i.required ? "✗" : "!"}</span>
+                              <span className={i.ok ? "text-white/55" : "text-white/80"}>
+                                {i.label}
+                                {!i.ok && i.next ? <span className="text-white/45"> · {i.next}</span> : null}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <div className="space-y-1.5">
                         {(s.clips || []).length === 0 && <div className="text-[11.5px] text-white/40">No footage in this study yet.</div>}
                         {(s.clips || []).map((c) => (
@@ -293,6 +316,9 @@ export function StudiesSection({ projectId }: { projectId: string }) {
                             <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${CHIP_STYLE[c.chip]}`}>{c.chip}</span>
                             <span className="min-w-0 truncate text-white/80">{c.title}</span>
                             {c.asRecordedGrade && <span className="text-white/45">as recorded {c.asRecordedGrade}</span>}
+                            {(c.contextMissing || []).length > 0 && (
+                              <span className="text-[11px] text-rose-300/90">not said: {(c.contextMissing || []).map((k) => (k === "goal" ? "what you were trying" : "what felt wrong")).join(", ")}</span>
+                            )}
                             <span className="ml-auto flex gap-3 text-[11.5px]">
                               {c.chip !== "GOLD" && c.chip !== "INVALID" && (
                                 <a className="text-sky-300/90 hover:text-sky-200" href={clipPageUrl(tracker.serviceUrl, c.id).replace(/\/page$/, "/label")} target="_blank" rel="noreferrer">

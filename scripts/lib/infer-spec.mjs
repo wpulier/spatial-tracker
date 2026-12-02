@@ -25,8 +25,19 @@ export function replayTasksFor({ fullStack = false, recipe = null, tasks = null 
   return ["hands", ...REPLAY_TASKS.filter((t) => t !== "hands" && named[t])];
 }
 
+/**
+ * The hub runs backend models only. A browser model (the Gym's default `browser:mediapipe-hands`)
+ * replays as its backend build of the same model: a stand-in, so a replay of browser-model footage is
+ * only trusted once it agrees with the as-recorded / sim-live runs on gold (docs/QA_STUDIES.md §13).
+ */
+export function replayEngine(engineId) {
+  const id = String(engineId || "");
+  return id.startsWith("browser:") ? { engine: `backend:${id.slice("browser:".length)}`, standIn: true } : { engine: id, standIn: false };
+}
+
 export function buildInferSpec(engineId, fullStack = false, recipe = null, tasks = null) {
-  const recEngines = recipe?.modelOverrides || {};
+  engineId = replayEngine(engineId).engine;
+  const recEngines = Object.fromEntries(Object.entries(recipe?.modelOverrides || {}).map(([k, v]) => [k, replayEngine(v).engine]));
   const recParams = recipe?.modelParamOverrides || {};
   const want = replayTasksFor({ fullStack, recipe, tasks });
   if (want.length === 1) {
