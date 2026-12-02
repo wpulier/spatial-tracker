@@ -4,3 +4,4 @@ numpy>=1.26,<3
 opencv-python-headless>=4.10
 onnxruntime>=1.19
 mediapipe>=0.10.18
+websockets>=14.0

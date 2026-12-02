@@ -1677,6 +1677,190 @@ class TrackerRouterServerTests(unittest.TestCase):
             shut()
             srv.server_close()
 
+    def test_ws_control_plane_origin_guard_snapshot_and_push_events(self) -> None:
+        import os
+
+        try:
+            import asyncio
+            import websockets
+            from websockets.exceptions import InvalidStatus
+        except Exception:
+            self.skipTest("websockets not installed in this Python runtime")
+
+        srv, ingest, router, shut = create_server(
+            host="127.0.0.1",
+            port=0,
+            ws_port=0,
+            phone_state_path=Path(self.tmpdir.name) / "ws-phone.json",
+            profiles_path=Path(self.tmpdir.name) / "ws-prof.json",
+            projects_path=Path(self.tmpdir.name) / "ws-proj.json",
+            enable_srt=False,
+            enable_ws=True,
+            enable_vmc=False,
+        )
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        http_port = srv.server_address[1]
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", http_port, timeout=5)
+            try:
+                conn.request("GET", "/api/health")
+                resp = conn.getresponse()
+                health = json.loads(resp.read().decode("utf-8"))
+            finally:
+                conn.close()
+
+            self.assertTrue(health["ok"])
+            self.assertEqual(health["pid"], os.getpid())
+            self.assertEqual(health["controlWsChannel"], "control")
+            ws_port = health["wsPort"]
+            self.assertIsInstance(ws_port, int)
+            self.assertGreater(ws_port, 0)
+
+            async def _exercise() -> tuple[int, dict, list[dict]]:
+                # 1. Untrusted browser Origin must be rejected with HTTP 403
+                rejected_status = 0
+                try:
+                    async with websockets.connect(
+                        f"ws://127.0.0.1:{ws_port}/?channel=control",
+                        origin="https://evil.example",
+                    ):
+                        pass
+                except InvalidStatus as exc:
+                    rejected_status = int(exc.response.status_code)
+
+                # 2. Allowed localhost Origin receives immediate hub.snapshot + live push events
+                pushed: list[dict] = []
+                async with websockets.connect(
+                    f"ws://127.0.0.1:{ws_port}/?channel=control",
+                    origin="http://localhost:3000",
+                ) as sock:
+                    first_raw = await asyncio.wait_for(sock.recv(), timeout=3.0)
+                    snap = json.loads(first_raw)
+
+                    # Trigger live defaults_updated + hub.blackmagic pushes
+                    router.save_defaults({"schemaVersion": 2, "categoryDefaults": {"hands": "browser:mediapipe-hands"}})
+                    ingest.set_active(True)
+                    ingest.set_active(False)
+
+                    deadline = asyncio.get_running_loop().time() + 3.0
+                    while asyncio.get_running_loop().time() < deadline and len(pushed) < 2:
+                        try:
+                            raw_ev = await asyncio.wait_for(sock.recv(), timeout=0.6)
+                            ev = json.loads(raw_ev)
+                            if ev.get("type") in ("defaults_updated", "hub.blackmagic"):
+                                pushed.append(ev)
+                        except asyncio.TimeoutError:
+                            break
+                return rejected_status, snap, pushed
+
+            rejected_status, snap, pushed = asyncio.run(_exercise())
+            self.assertEqual(rejected_status, 403)
+            self.assertEqual(snap.get("type"), "hub.snapshot")
+            self.assertTrue(snap.get("health", {}).get("ok"))
+            self.assertIn("doctor", snap)
+            self.assertIsInstance(snap.get("engines"), list)
+            self.assertIsInstance(snap.get("projects"), list)
+            pushed_types = {ev.get("type") for ev in pushed}
+            self.assertIn("defaults_updated", pushed_types)
+            self.assertIn("hub.blackmagic", pushed_types)
+        finally:
+            shut()
+            srv.server_close()
+
+    def test_clean_replace_teardown_across_http_ws_and_xml_ports(self) -> None:
+        import socket
+        import subprocess
+        import sys
+        import time
+
+        def _free_port() -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        http_p = _free_port()
+        ws_p = _free_port()
+        xml_p = _free_port()
+        srt_p = _free_port()
+        pid_file = Path(self.tmpdir.name) / "replace-test.pid"
+        phone_file = Path(self.tmpdir.name) / "replace-phone.json"
+        server_py = Path(__file__).resolve().parents[1] / "server.py"
+
+        def _spawn(*extra: str) -> subprocess.Popen:
+            return subprocess.Popen(
+                [
+                    sys.executable,
+                    str(server_py),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(http_p),
+                    "--ws-port",
+                    str(ws_p),
+                    "--settings-port",
+                    str(xml_p),
+                    "--srt-port",
+                    str(srt_p),
+                    "--no-vmc",
+                    "--no-usb",
+                    "--pid-file",
+                    str(pid_file),
+                    "--phone-state-file",
+                    str(phone_file),
+                    *extra,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+        def _wait_health(expected_not_boot: str | None = None, timeout: float = 8.0) -> dict:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", http_p, timeout=0.5)
+                    c.request("GET", "/api/health")
+                    r = c.getresponse()
+                    raw = r.read()
+                    c.close()
+                    if r.status == 200:
+                        data = json.loads(raw.decode("utf-8"))
+                        if data.get("ok") and (expected_not_boot is None or data.get("bootId") != expected_not_boot):
+                            return data
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            self.fail("Timed out waiting for ephemeral server.py /api/health")
+
+        p1 = _spawn()
+        p2: subprocess.Popen | None = None
+        try:
+            h1 = _wait_health()
+            boot1 = h1["bootId"]
+            pid1 = h1["pid"]
+
+            # Immediately replace on the exact same HTTP + WS + XML ports -> zero Errno 48!
+            p2 = _spawn("--replace")
+            h2 = _wait_health(expected_not_boot=boot1)
+            self.assertNotEqual(h2["bootId"], boot1)
+            self.assertNotEqual(h2["pid"], pid1)
+            self.assertTrue(h2["settingsServerReady"])
+            self.assertEqual(h2["settingsPort"], xml_p)
+            p1.wait(timeout=5.0)
+            self.assertIsNotNone(p1.returncode)
+        finally:
+            for proc in (p2, p1):
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=4.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                if proc is not None and proc.stderr is not None:
+                    proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,5 +36,5 @@ jobs:
 
       - name: Run Python Perception Router tests
         run: |
-          python3 -m pip install --quiet numpy opencv-python-headless
+          python3 -m pip install --quiet numpy opencv-python-headless websockets
           python3 -m unittest discover -s service/tests -v

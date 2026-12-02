@@ -423,6 +423,7 @@ class PerceptionRouter:
         self._last_http_infer_at: float = 0.0
         self._subscribers: set[queue.Queue[str]] = set()
         self._control_subscribers: set[queue.Queue[str]] = set()
+        self._control_listeners: list[Any] = []
         self._zero_dce_sess: Any = None
         self._zero_dce_checked = False
         self._last_sweep_mono = time.monotonic()
@@ -470,10 +471,21 @@ class PerceptionRouter:
         with self._lock:
             self._control_subscribers.discard(q)
 
+    def add_control_listener(self, fn: Any) -> None:
+        with self._lock:
+            if fn not in self._control_listeners:
+                self._control_listeners.append(fn)
+
+    def remove_control_listener(self, fn: Any) -> None:
+        with self._lock:
+            if fn in self._control_listeners:
+                self._control_listeners.remove(fn)
+
     def broadcast_control_event(self, event: dict[str, Any]) -> None:
         serialized = json.dumps(event)
         with self._lock:
             subs = list(self._control_subscribers)
+            listeners = list(self._control_listeners)
         for q in subs:
             try:
                 q.put_nowait(serialized)
@@ -486,6 +498,11 @@ class PerceptionRouter:
                     q.put_nowait(serialized)
                 except queue.Full:
                     pass
+        for fn in listeners:
+            try:
+                fn(serialized)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Persistence: Independent Powered Projects Registry (`tracker-projects.json`)

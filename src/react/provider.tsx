@@ -161,6 +161,11 @@ import {
   type SpatialTrackerTelemetrySummary,
 } from "../runtime/frame-pipeline";
 import {
+  HubControlClient,
+  type HubControlEvent,
+  type HubControlTransportKind,
+} from "../runtime/hub-control-client";
+import {
   ServiceConnectionMonitor,
   SpatialServiceBridge,
   type ServiceConnectionState,
@@ -169,6 +174,8 @@ import {
 export type {
   DomainCoverageEntry,
   FlightRecorderSample,
+  HubControlEvent,
+  HubControlTransportKind,
   MisfireFlightSnapshot,
   ServiceConnectionState,
   SpatialSubjectSummaryPill,
@@ -656,6 +663,7 @@ export function SpatialTrackerProvider({
   const [backendEngines, setBackendEngines] = useState<RouterEngineDescriptor[]>([]);
   const backendEnginesRef = useRef<RouterEngineDescriptor[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
+  const [controlTransport, setControlTransport] = useState<HubControlTransportKind>("none");
   const [bridgeStarting, setBridgeStarting] = useState(false);
   const [bridgeLocalSupported, setBridgeLocalSupported] = useState(false);
   const [backendModels, setBackendModels] = useState<BackendModelSlot[]>([]);
@@ -1648,10 +1656,13 @@ export function SpatialTrackerProvider({
     upsertStoredProject(merged);
   }, [project]);
 
-  // Cross-origin control-plane sync (`GET /api/events`) + Project Registration + Heartbeat
+  // Unified Control-Plane Sync (`:8771/?channel=control` WS + `/api/events` SSE fallback)
   // Stays open whenever `:8770` is online — works in ALL camera modes including browser webcam!
   useEffect(() => {
-    if (serviceState !== "online") return;
+    if (serviceState !== "online") {
+      setControlTransport("none");
+      return;
+    }
     let cancelled = false;
 
     const resolvedUrl =
@@ -1661,6 +1672,33 @@ export function SpatialTrackerProvider({
           ? `${window.location.origin}${project.launchPath.startsWith("/") ? project.launchPath : `/${project.launchPath}`}`
           : `${window.location.origin}${window.location.pathname}`
         : undefined);
+
+    const applyBlackmagicPush = (
+      h: TrackerServiceHealth | undefined,
+      d: TrackerBlackmagicDoctor | undefined,
+    ) => {
+      if (cancelled || !mountedRef.current) return;
+      const nextHealth = h ?? serviceHealthRef.current;
+      const isLiveNow = Boolean(nextHealth?.ok && (nextHealth.cameraLive || d?.live));
+      if (
+        (nextHealth?.bootId && prevBmBootIdRef.current && nextHealth.bootId !== prevBmBootIdRef.current) ||
+        (isLiveNow && !prevBmLiveRef.current)
+      ) {
+        setMjpegNonce(Date.now());
+      }
+      if (nextHealth?.bootId) prevBmBootIdRef.current = nextHealth.bootId;
+      prevBmLiveRef.current = isLiveNow;
+      if (h) {
+        serviceHealthRef.current = h;
+        setServiceHealth(h);
+      }
+      if (d) {
+        setBlackmagicDoctor(d);
+      }
+      if (configRef.current.sourceKind === "blackmagic") {
+        setSourceLabel(deriveBlackmagicSourceLabel(nextHealth, d ?? null));
+      }
+    };
 
     const hydrateAndRegister = async () => {
       try {
@@ -1690,28 +1728,56 @@ export function SpatialTrackerProvider({
 
     void hydrateAndRegister();
 
-    const closeControlEvents = serviceClient.openControlEvents({
-      onEvent: (ev) => {
+    const controlClient = new HubControlClient(serviceClient, {
+      onTransportChange: (next) => {
+        if (!cancelled && mountedRef.current) {
+          setControlTransport(next);
+        }
+      },
+      onDisconnect: () => {
+        if (!cancelled) {
+          connectionMonitorRef.current?.reportUnreachable();
+        }
+      },
+      onEvent: (ev: HubControlEvent) => {
         if (cancelled) return;
-        if (ev.type === "defaults_updated") {
-          void serviceClient
-            .getDefaults()
-            .then((res) => {
-              if (!cancelled && res.ok && res.defaults) applyRemoteDefaults(res.defaults);
-            })
-            .catch(() => {});
-        } else if (ev.type === "projects_updated") {
-          void serviceClient
-            .listProjects()
-            .then((res) => {
-              if (!cancelled && res.ok && Array.isArray(res.projects)) {
-                applyRemoteProjects(res.projects);
-              }
-            })
-            .catch(() => {});
+        switch (ev.type) {
+          case "hub.snapshot":
+            if (ev.health || ev.doctor) applyBlackmagicPush(ev.health, ev.doctor);
+            if (Array.isArray(ev.engines)) setBackendEngines(ev.engines);
+            if (Array.isArray(ev.models)) setBackendModels(ev.models);
+            if (ev.defaults) applyRemoteDefaults(ev.defaults);
+            if (Array.isArray(ev.projects)) applyRemoteProjects(ev.projects);
+            break;
+          case "hub.blackmagic":
+            applyBlackmagicPush(ev.health, ev.doctor);
+            break;
+          case "defaults_updated":
+            void serviceClient
+              .getDefaults()
+              .then((res) => {
+                if (!cancelled && res.ok && res.defaults) applyRemoteDefaults(res.defaults);
+              })
+              .catch(() => {});
+            break;
+          case "projects_updated":
+            void serviceClient
+              .listProjects()
+              .then((res) => {
+                if (!cancelled && res.ok && Array.isArray(res.projects)) {
+                  applyRemoteProjects(res.projects);
+                }
+              })
+              .catch(() => {});
+            break;
+          case "models_updated":
+          case "router_updated":
+            void probeServiceRef.current?.({ silent: true });
+            break;
         }
       },
     });
+    controlClient.connect({ wsPort: serviceHealthRef.current?.wsPort ?? null });
 
     const heartbeatTimer =
       project && typeof window !== "undefined"
@@ -1723,7 +1789,8 @@ export function SpatialTrackerProvider({
 
     return () => {
       cancelled = true;
-      closeControlEvents();
+      controlClient.disconnect();
+      setControlTransport("none");
       if (heartbeatTimer !== null && typeof window !== "undefined") {
         window.clearInterval(heartbeatTimer);
       }
@@ -1887,7 +1954,7 @@ export function SpatialTrackerProvider({
       } finally {
         inFlight = false;
       }
-      if (active) {
+      if (active && controlTransport !== "ws") {
         timer = setTimeout(poll, isLiveNow ? 3000 : 1500);
       }
     };
@@ -1906,7 +1973,7 @@ export function SpatialTrackerProvider({
       if (typeof window !== "undefined") window.removeEventListener("focus", onWake);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onWake);
     };
-  }, [running, config.sourceKind, serviceState, serviceClient]);
+  }, [running, config.sourceKind, serviceState, controlTransport, serviceClient]);
 
   // Attach/detach headless MJPEG inference image ONLY while Blackmagic video is actually live.
   // Avoids opening dead sockets that time out during iPhone discovery & uses `&role=infer`
