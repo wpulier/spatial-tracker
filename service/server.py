@@ -1108,6 +1108,26 @@ def make_handler(
 
             self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
 
+        def _drain_unread_body(self, max_bytes: int = 4_000_000) -> bool:
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                return False
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return True
+            try:
+                length = int(raw_len)
+            except ValueError:
+                return False
+            if length < 0 or length > max_bytes:
+                return False
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    return False
+                remaining -= len(chunk)
+            return True
+
         def do_PATCH(self) -> None:
             self._response_started = False
             try:
@@ -1120,10 +1140,15 @@ def make_handler(
                         res = router.update_project(pid, body)
                         self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
                         return
+                drained = self._drain_unread_body()
+                extra: dict[str, str] = {"Allow": "GET, POST, OPTIONS"}
+                if not drained:
+                    self.close_connection = True
+                    extra["Connection"] = "close"
                 self._send_json(
                     {"ok": False, "error": f"Method PATCH not allowed for {path}"},
                     HTTPStatus.METHOD_NOT_ALLOWED,
-                    extra_headers={"Allow": "GET, POST, OPTIONS"},
+                    extra_headers=extra,
                 )
             except (BrokenPipeError, ConnectionResetError):
                 return

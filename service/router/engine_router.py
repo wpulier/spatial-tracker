@@ -2207,6 +2207,7 @@ class PerceptionRouter:
             g_floor = float(pre_params["gammaFloor"]) if isinstance(pre_params.get("gammaFloor"), (int, float)) else None
             inc_hist = "lumaHistogram" in eff_requested_signals
 
+            pre_worker_err: str | None = None
             if pre_eng == "backend:zero-dce-plus" and self._ml_supervisor is not None:
                 # Honor worker-onnx process boundary: Zero-DCE++ ONNX runs inside the realtime worker!
                 t0_pre = time.perf_counter()
@@ -2229,7 +2230,8 @@ class PerceptionRouter:
                         pre_meta = dict(pre_res["meta"])
                     else:
                         raise MlWorkerError(str(pre_res.get("error") or "Zero-DCE++ worker preprocess failed"))
-                except MlWorkerError:
+                except MlWorkerError as exc:
+                    pre_worker_err = str(exc)
                     infer_bytes = jpeg_bytes
                     pre_meta = {
                         "mode": "passthrough",
@@ -2237,6 +2239,7 @@ class PerceptionRouter:
                         "boostApplied": False,
                         "addedLatencyMs": round((time.perf_counter() - t0_pre) * 1000.0, 2),
                         "engineId": pre_eng,
+                        "error": pre_worker_err,
                         "triggerLuma": trig_luma if trig_luma is not None else 65.0,
                         "claheClipLimit": clahe_clip if clahe_clip is not None else 2.6,
                         "gammaFloor": g_floor if g_floor is not None else 0.42,
@@ -2251,9 +2254,49 @@ class PerceptionRouter:
                     gamma_floor=g_floor,
                     include_histogram=inc_hist,
                 )
+
+            # Honest model attribution: never credit Zero-DCE++ with CLAHE fallback or failed passthrough
+            pre_mode = str(pre_meta.get("mode") or "")
+            if pre_worker_err is not None:
+                actual_pre_eng: str | None = None
+                pre_state = "error"
+                pre_frames = 0
+                pre_reason: str | None = pre_worker_err
+                pre_runtime_tag = "ONNX" if pre_eng == "backend:zero-dce-plus" else "OpenCV"
+            elif pre_eng == "backend:zero-dce-plus" and pre_mode != "zero-dce-plus":
+                if pre_mode == "clahe-gamma":
+                    actual_pre_eng = "backend:opencv-clahe-gamma"
+                    pre_state = "fallback"
+                    pre_frames = 0
+                    pre_reason = "Zero-DCE++ ONNX weights unavailable; ran OpenCV CLAHE+Gamma fallback"
+                    pre_runtime_tag = "OpenCV"
+                elif pre_mode == "auto-standby":
+                    has_zd_weights = (MODELS_DIR / "zero_dce_plus.onnx").is_file()
+                    actual_pre_eng = pre_eng if has_zd_weights else "backend:opencv-clahe-gamma"
+                    pre_state = "live" if has_zd_weights else "fallback"
+                    pre_frames = 1 if has_zd_weights else 0
+                    pre_reason = None if has_zd_weights else "Zero-DCE++ ONNX weights unavailable; standing by on OpenCV"
+                    pre_runtime_tag = "ONNX" if has_zd_weights else "OpenCV"
+                else:
+                    actual_pre_eng = None
+                    pre_state = "unavailable"
+                    pre_frames = 0
+                    pre_reason = "Zero-DCE++ ONNX preprocessing unavailable"
+                    pre_runtime_tag = "ONNX"
+            else:
+                actual_pre_eng = pre_eng
+                pre_state = "live"
+                pre_frames = 1
+                pre_reason = None
+                pre_runtime_tag = "ONNX" if actual_pre_eng == "backend:zero-dce-plus" else "OpenCV"
+
+            if actual_pre_eng != pre_eng:
+                pre_meta["requestedEngineId"] = pre_eng
+                pre_meta["engineId"] = actual_pre_eng
             patch["preprocess"] = pre_meta
-            patch["activeEngines"]["preprocess"] = pre_eng
-            patch["timingsMs"][pre_eng] = pre_meta["addedLatencyMs"]
+            if actual_pre_eng is not None:
+                patch["activeEngines"]["preprocess"] = actual_pre_eng
+                patch["timingsMs"][actual_pre_eng] = pre_meta["addedLatencyMs"]
             pre_applied = {
                 "darkRoomBoost": eff_dark,
                 "meanLuma": pre_meta.get("meanLuma"),
@@ -2262,26 +2305,39 @@ class PerceptionRouter:
                 "claheClipLimit": pre_meta.get("claheClipLimit"),
                 "gammaFloor": pre_meta.get("gammaFloor"),
             }
-            patch["routingStatus"]["preprocess"] = {
+            pre_routing_entry: dict[str, Any] = {
                 "requestedModelId": pre_eng,
-                "actualModelId": pre_eng,
-                "runtimeTag": "ONNX" if pre_eng == "backend:zero-dce-plus" else "OpenCV",
-                "state": "live",
+                "actualModelId": actual_pre_eng,
+                "runtimeTag": pre_runtime_tag,
+                "state": pre_state,
                 "epoch": 0,
                 "latencyMs": pre_meta["addedLatencyMs"],
-                "framesFromModel": 1,
-                "detectionsCount": 1 if pre_meta.get("boostApplied") else 0,
+                "framesFromModel": pre_frames,
+                "detectionsCount": 1 if (pre_meta.get("boostApplied") and pre_frames > 0) else 0,
                 "appliedParams": pre_applied,
             }
-            self.registry.record_direct_run(
-                pre_eng,
-                float(pre_meta["addedLatencyMs"]),
-                1 if pre_meta.get("boostApplied") else 0,
-                applied_params=pre_applied,
-                ignored_params=[],
-                error="",
-            )
-            self._record_latency(pre_eng, float(pre_meta["addedLatencyMs"]))
+            if pre_reason:
+                pre_routing_entry["reason"] = pre_reason
+            patch["routingStatus"]["preprocess"] = pre_routing_entry
+            if pre_worker_err is not None:
+                self.registry.record_direct_run(
+                    pre_eng,
+                    float(pre_meta["addedLatencyMs"]),
+                    0,
+                    applied_params=pre_applied,
+                    ignored_params=[],
+                    error=pre_worker_err,
+                )
+            elif actual_pre_eng is not None:
+                self.registry.record_direct_run(
+                    actual_pre_eng,
+                    float(pre_meta["addedLatencyMs"]),
+                    1 if pre_meta.get("boostApplied") else 0,
+                    applied_params=pre_applied,
+                    ignored_params=[],
+                    error="",
+                )
+                self._record_latency(actual_pre_eng, float(pre_meta["addedLatencyMs"]))
 
         # 1. Dispatch all active registered plugins
         ctx = InferContext(
