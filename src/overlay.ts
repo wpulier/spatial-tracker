@@ -40,6 +40,14 @@ export {
   type TrackerServiceBadgeProps,
 } from "./react/TrackerServiceBadge";
 export {
+  TrackerCameraControls,
+  type TrackerCameraControlsProps,
+} from "./react/TrackerCameraControls";
+export {
+  BlackmagicConnectCard,
+  type BlackmagicConnectCardProps,
+} from "./react/BlackmagicConnectCard";
+export {
   ProjectGestureBar,
   type ProjectGestureBarProps,
 } from "./react/ProjectGestureBar";

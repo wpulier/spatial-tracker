@@ -36,8 +36,10 @@ if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
 from blackmagic import TrackerBlackmagicIngest, TrackerPhoneError
+from camera_room import CameraRoomStore
 from datasets.http_api import DatasetHttpApi
 from datasets.vault import DatasetVault
+from proposals import ProposalsInbox
 from qr import svg as render_qr_svg
 from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
 from router.hub_logs import HubLogRing, get_hub_logs, set_hub_logs
@@ -348,9 +350,12 @@ def make_handler(
     studio_dist_dir: Path | None = None,
     hub_logs: HubLogRing | None = None,
     datasets_dir: Path | None = None,
+    proposals_dir: Path | None = None,
 ):
     resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
     active_logs = hub_logs or get_hub_logs()
+    camera_rooms = CameraRoomStore()
+    proposals_inbox = ProposalsInbox(proposals_dir)
     datasets_api = DatasetHttpApi(
         vault=DatasetVault(datasets_dir),
         broadcast_event=lambda ev, payload: router.broadcast_control_event(
@@ -544,6 +549,34 @@ def make_handler(
                 if pid and "/" not in pid:
                     res = router.get_project(pid)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                    return
+
+            if path == "/api/camera-room":
+                code = (query.get("room") or query.get("r") or [""])[0]
+                if not code:
+                    self._send_json({"ok": False, "error": "Missing room code"}, HTTPStatus.BAD_REQUEST)
+                    return
+                room = camera_rooms.get_room(code)
+                if not room:
+                    self._send_json({"ok": False, "error": "Tracker room not found or expired"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json({"ok": True, "room": room})
+                return
+
+            if path == "/api/proposals":
+                res = proposals_inbox.list_proposals(
+                    source_project=(query.get("project") or query.get("sourceProject") or [None])[0],
+                    kind=(query.get("kind") or [None])[0],
+                    status=(query.get("status") or [None])[0],
+                )
+                self._send_json(res)
+                return
+
+            if path.startswith("/api/proposals/"):
+                prop_id = urllib.parse.unquote(path[len("/api/proposals/"):]).strip("/")
+                if prop_id and "/" not in prop_id:
+                    st_code, res = proposals_inbox.get_proposal(prop_id)
+                    self._send_json(res, HTTPStatus(st_code))
                     return
 
             if path == "/api/models":
@@ -951,6 +984,46 @@ def make_handler(
                 if rest and "/" not in rest:
                     res = router.update_project(rest, body)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+                    return
+
+            if path == "/api/camera-room":
+                st_code, res = camera_rooms.handle_post(body)
+                self._send_json(res, HTTPStatus(st_code))
+                return
+
+            if path == "/api/proposals":
+                st_code, res = proposals_inbox.create_proposal(body)
+                if res.get("ok"):
+                    prop = res.get("proposal") or {}
+                    active_logs.record(
+                        "info",
+                        "proposals",
+                        "proposal_created",
+                        f"New {prop.get('kind')} proposal '{prop.get('id')}' from {prop.get('sourceProject')}",
+                    )
+                    router.broadcast_control_event(
+                        {
+                            "type": "proposals_updated",
+                            "proposalId": prop.get("id"),
+                            "updatedAtMs": int(time.time() * 1000),
+                        }
+                    )
+                self._send_json(res, HTTPStatus(st_code))
+                return
+
+            if path.startswith("/api/proposals/"):
+                prop_id = urllib.parse.unquote(path[len("/api/proposals/"):]).strip("/")
+                if prop_id and "/" not in prop_id:
+                    st_code, res = proposals_inbox.update_proposal(prop_id, body)
+                    if res.get("ok"):
+                        router.broadcast_control_event(
+                            {
+                                "type": "proposals_updated",
+                                "proposalId": prop_id,
+                                "updatedAtMs": int(time.time() * 1000),
+                            }
+                        )
+                    self._send_json(res, HTTPStatus(st_code))
                     return
 
             if path == "/api/registry/register":
@@ -1382,6 +1455,7 @@ def create_server(
     enable_vmc: bool = True,
     worker_mode: str | None = None,
     log_dir: Path | None = None,
+    proposals_dir: Path | None = None,
 ):
     resolved_log_dir = log_dir
     if resolved_log_dir is None:
@@ -1530,6 +1604,7 @@ def create_server(
             ws=ws,
             studio_dist_dir=studio_dist_dir,
             hub_logs=hub_logs,
+            proposals_dir=proposals_dir,
         ),
     )
     server_ref.append(server)

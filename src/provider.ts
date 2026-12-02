@@ -94,6 +94,26 @@ export {
   type SpatialProjectManifestDefaultsSnapshot,
 } from "./core/projects-store";
 export {
+  manifestFromDefaults,
+  type ProjectDefaultsFile,
+  type ProjectManifestMeta,
+} from "./core/project-defaults";
+export {
+  pickBestAvailableBackendModel,
+  resolveStackHealthSnapshots,
+  useStackHealth,
+  type StackLaneHealthSnapshot,
+  type StackLaneUiState,
+} from "./react/useStackHealth";
+export {
+  parseSimDatasetQuery,
+  useSimDatasetReplay,
+  type SimDatasetReplayParams,
+  type SpatialSimTraceEntry,
+  type SpatialSimWindowTap,
+  type UseSimDatasetReplayResult,
+} from "./react/useSimDatasetReplay";
+export {
   DEFAULT_ACTION_SHAPERS,
   PAN_CURVE_PRESETS,
   ZOOM_CURVE_PRESETS,

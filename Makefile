@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := tracker
-.PHONY: tracker studio studio-build stop status logs setup setup-apple setup-sota setup-all manifest-sync manifest-check bench eval-footage audit stress test check dataset-list dataset-forge dataset-verify dataset-eval dataset-seed-img7850 help
+.PHONY: tracker studio studio-build stop status logs setup setup-apple setup-sota setup-all manifest-sync manifest-check bench eval-footage audit stress test check dataset-list dataset-forge dataset-verify dataset-eval dataset-seed-img7850 new-project proposals help
 
 TRACKER_PY := $(shell [ -x .venv-tracker/bin/python3 ] && echo .venv-tracker/bin/python3 || echo python3)
 SETUP_PY := $(shell command -v /opt/homebrew/bin/python3.12 || command -v /opt/homebrew/bin/python3.11 || command -v python3.12 || command -v python3.11 || command -v python3)
@@ -138,6 +138,12 @@ dataset-seed-img7850:
 ## Open the blind 50-frame human spot-checker for a frame-exact dataset (usage: make dataset-spotcheck ID=telescope-hand-gestures-01)
 dataset-spotcheck:
 	@$(TRACKER_PY) service/datasets/spotcheck_cli.py "$(or $(ID),telescope-hand-gestures-01)"
+
+new-project:
+	@if [ -z "$(NAME)" ]; then node scripts/create-project.mjs --help; else node scripts/create-project.mjs "$(NAME)" $(ARGS); fi
+
+proposals:
+	@node scripts/triage-proposals.mjs $(ARGS)
 
 help:
 	@echo "Spatial Tracker — Standalone Real-Time Perception Hub (:8770) & @spatial-tracker/sdk"

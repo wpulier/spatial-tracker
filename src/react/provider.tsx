@@ -52,6 +52,8 @@ export interface SpatialTrackerProviderProps {
   project?: SpatialProjectManifest;
   signalingUrl?: string;
   phoneJoinPath?: string;
+  /** Route Phone QR WebRTC signaling through the `:8770` Hub (`/api/camera-room` + `/studio/?mode=phone`) */
+  useHubSignaling?: boolean;
   serviceUrl?: string;
   bridgeLifecycleUrl?: string;
   assets?: BrowserRouterAssetOptions;
@@ -69,25 +71,32 @@ export interface SpatialTrackerProviderProps {
 export function SpatialTrackerProvider({
   children,
   project,
-  signalingUrl = "/api/tracker/camera-room",
-  phoneJoinPath = "/tracker/phone",
+  signalingUrl,
+  phoneJoinPath,
+  useHubSignaling = false,
   serviceUrl = DEFAULT_TRACKER_SERVICE_URL,
   bridgeLifecycleUrl = "/api/tracker/camera-bridge",
   assets,
 }: SpatialTrackerProviderProps) {
+  const cleanServiceBase = serviceUrl.replace(/\/+$/, "");
+  const resolvedSignalingUrl =
+    signalingUrl ?? (useHubSignaling ? `${cleanServiceBase}/api/camera-room` : "/api/tracker/camera-room");
+  const resolvedPhoneJoinPath =
+    phoneJoinPath ?? (useHubSignaling ? `${cleanServiceBase}/studio/?mode=phone` : "/tracker/phone");
+
   const store = useMemo(
     () =>
       new TrackerStore({
         project,
-        signalingUrl,
-        phoneJoinPath,
+        signalingUrl: resolvedSignalingUrl,
+        phoneJoinPath: resolvedPhoneJoinPath,
         serviceUrl,
         bridgeLifecycleUrl,
         assets,
       }),
     // Project manifest changes sync cleanly in-place via updateProjectManifest() without recreating the pipeline
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [serviceUrl, bridgeLifecycleUrl, signalingUrl, phoneJoinPath, assets],
+    [serviceUrl, bridgeLifecycleUrl, resolvedSignalingUrl, resolvedPhoneJoinPath, assets],
   );
 
   useEffect(() => {

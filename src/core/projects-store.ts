@@ -65,6 +65,14 @@ export interface SpatialProjectManifest {
   defaultCalibration?: Partial<SpatialCalibrationConfig>;
   /** Optional ergonomic action shapers (e.g., progressive zoom curve) */
   defaultActionShapers?: Partial<ActionShapersConfig>;
+  /** Optional local workspace folder path for developer tooling & upstream proposals */
+  repoPath?: string | null;
+  /** Optional relative path to single-home defaults JSON (e.g. "src/tracker-project.defaults.json") */
+  defaultsPath?: string | null;
+  /** Optional relative path to QA studies/goal directory (e.g. "qa") */
+  qaDir?: string | null;
+  /** Optional declared app surfaces (e.g. ["main"] or ["motor"]) */
+  surfaces?: string[];
 }
 
 export interface SpatialProjectManifestDefaultsSnapshot {
@@ -95,6 +103,10 @@ export interface SpatialProjectConfigRecord {
   actionShapers?: Partial<ActionShapersConfig> | null;
   activeStackId?: string | null;
   manifestDefaults?: SpatialProjectManifestDefaultsSnapshot;
+  repoPath?: string | null;
+  defaultsPath?: string | null;
+  qaDir?: string | null;
+  surfaces?: string[];
   lastSeenAtMs?: number;
   updatedAtMs: number;
 }
@@ -185,6 +197,10 @@ export function manifestToProjectRecord(
       actionShapers: manifest.defaultActionShapers ? { ...manifest.defaultActionShapers } : null,
       activeStackId: manifest.defaultStackId ?? null,
       manifestDefaults: manifestSnapshot,
+      ...(manifest.repoPath ? { repoPath: manifest.repoPath } : {}),
+      ...(manifest.defaultsPath ? { defaultsPath: manifest.defaultsPath } : {}),
+      ...(manifest.qaDir ? { qaDir: manifest.qaDir } : {}),
+      ...(manifest.surfaces && manifest.surfaces.length > 0 ? { surfaces: [...manifest.surfaces] } : {}),
       lastSeenAtMs: nowMs,
       updatedAtMs: nowMs,
     };
@@ -209,6 +225,13 @@ export function manifestToProjectRecord(
     actions: mergedActions,
     actionBindings: mergedBindings,
     manifestDefaults: manifestSnapshot,
+    repoPath: manifest.repoPath ?? existing.repoPath ?? null,
+    defaultsPath: manifest.defaultsPath ?? existing.defaultsPath ?? null,
+    qaDir: manifest.qaDir ?? existing.qaDir ?? null,
+    surfaces:
+      manifest.surfaces && manifest.surfaces.length > 0
+        ? Array.from(new Set(manifest.surfaces))
+        : existing.surfaces,
     lastSeenAtMs: nowMs,
   };
 }
