@@ -183,13 +183,6 @@ export interface TrackerServiceHealth {
   projectCount?: number;
 }
 
-export interface TrackerControlEvent {
-  type: "defaults_updated" | "projects_updated" | string;
-  projectId?: string;
-  deleted?: boolean;
-  updatedAtMs?: number;
-}
-
 export interface TrackerRouterStateResponse {
   ok: boolean;
   engines: RouterEngineDescriptor[];
@@ -992,48 +985,6 @@ export class SpatialTrackerServiceClient {
     error?: string;
   }> {
     return this.deleteJson(`/api/projects/${encodeURIComponent(projectId)}`, 3500);
-  }
-
-  /**
-   * Opens the lightweight zero-video-frame control-plane SSE channel (`/api/events`).
-   * Runs whenever `:8770` is online (even in browser webcam mode!) so edits made in
-   * Tracker Studio's Powering/Defaults tabs propagate live across all open projects.
-   */
-  openControlEvents(handlers: {
-    onEvent: (event: TrackerControlEvent) => void;
-    onOpen?: () => void;
-    onError?: () => void;
-  }): () => void {
-    if (
-      typeof EventSource === "undefined" ||
-      typeof window === "undefined" ||
-      /happy-dom|jsdom/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
-    ) {
-      return () => {};
-    }
-    let closed = false;
-    const es = new EventSource(this.url("/api/events"));
-    es.onopen = () => {
-      if (!closed) handlers.onOpen?.();
-    };
-    es.onerror = () => {
-      if (!closed) handlers.onError?.();
-    };
-    es.onmessage = (ev) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse(String(ev.data)) as TrackerControlEvent;
-        if (parsed && typeof parsed.type === "string") {
-          handlers.onEvent(parsed);
-        }
-      } catch {
-        // ignore malformed control SSE chunk
-      }
-    };
-    return () => {
-      closed = true;
-      es.close();
-    };
   }
 
   private deriveWsUrl(explicitWsPort?: number): string | null {
