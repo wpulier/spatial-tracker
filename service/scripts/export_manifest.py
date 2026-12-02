@@ -281,9 +281,9 @@ CANONICAL_BACKEND_DIMENSION_SUPPORT: dict[str, dict[str, str]] = {
 
 
 def build_manifest_payload() -> dict[str, Any]:
-    # MUST disable manifest hydration here so editing/deleting a capability in Python source
-    # is never overwritten by the previously generated manifest/spatial-tracker-manifest.json!
-    router = PerceptionRouter(hydrate_from_manifest=False)
+    # MUST disable manifest hydration & subprocess workers here so editing/deleting a capability
+    # in Python source is never overwritten by the previously generated manifest JSON!
+    router = PerceptionRouter(worker_mode="inproc", hydrate_from_manifest=False)
     try:
         with router.registry._lock:
             plugins = [

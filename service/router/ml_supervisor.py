@@ -2,18 +2,21 @@
 
 Runs heavy ML runtimes out-of-process in TWO strictly independent subprocess pools:
   1. `realtime` (`service/ml_worker.py --pool realtime`) -> ONNX, MediaPipe Tasks, RTMLib,
-     RVM, YOLOE-26, InsightFace, Depth ONNX, Silero VAD, YAMNet.
+     RVM, YOLOE-26, InsightFace, Depth ONNX, Silero VAD, Zero-DCE++, YAMNet.
   2. `heavy` (`service/ml_worker.py --pool heavy`) -> MLX VLMs/STT/Grounding, PyTorch MPS
      metric depth, 3D HMR/SMPL-X, BiRefNet, Sapiens, CoTracker3, Apple SHARP / VGGT-3D.
 
-Why split pools + multiplexed reqId IPC:
+Key invariants:
 - ZERO head-of-line blocking: slow MLX/PyTorch inference in `heavy` NEVER stalls medium/fast
   ONNX inference in `realtime`, and concurrent requests inside `realtime` execute in parallel!
+- Per-child ownership: each spawned subprocess owns its own pending-call map, ready event,
+  write lock, stderr ring buffer, and teardown lifecycle. Recycling or crashing an old child
+  can NEVER cancel or fail in-flight requests on its healthy replacement.
 - Crash & OOM blast-radius isolation: a SIGSEGV/OOM inside `heavy` leaves `:8770`, SRT,
   `:8771` WS control plane, Apple Vision ANE, and `realtime` 100% online.
-- True OS memory reclamation: recycling an idle `heavy` subprocess returns 100% of Metal/PyTorch
-  RSS back to macOS (impossible with in-process Python `gc.collect()`).
-- Lazy on-demand startup: zero subprocess boot cost until a pool's model is actually called.
+- True OS memory reclamation: a lightweight background reaper thread reclaims idle worker
+  subprocesses independently of incoming image traffic (safely guarding against concurrent
+  new calls arriving at the TTL boundary).
 """
 from __future__ import annotations
 
@@ -49,11 +52,60 @@ class MlWorkerTimeoutError(MlWorkerError):
 class _PendingCall:
     event: threading.Event = field(default_factory=threading.Event)
     response: dict[str, Any] | None = None
+    payload: bytes = b""
     error: Exception | None = None
 
 
+class _ChildWorker:
+    """Owns all per-process state (pipes, pending calls, ready event, stderr) for ONE child PID."""
+
+    def __init__(self, proc: subprocess.Popen[bytes]) -> None:
+        self.proc = proc
+        self.pid = proc.pid
+        self.ready_event = threading.Event()
+        self.write_lock = threading.Lock()
+        self.pending_lock = threading.Lock()
+        self.pending: dict[int, _PendingCall] = {}
+        self.stderr_tail: deque[str] = deque(maxlen=25)
+        self.expected_stop = False
+        self.accepting = True
+
+    def register_pending(self, req_id: int, pending: _PendingCall) -> bool:
+        with self.pending_lock:
+            if not self.accepting:
+                return False
+            self.pending[req_id] = pending
+            return True
+
+    def pop_pending(self, req_id: int) -> _PendingCall | None:
+        with self.pending_lock:
+            return self.pending.pop(req_id, None)
+
+    def inflight_count(self) -> int:
+        with self.pending_lock:
+            return len(self.pending)
+
+    def try_close_if_idle(self) -> bool:
+        with self.pending_lock:
+            if self.pending:
+                return False
+            self.accepting = False
+            self.expected_stop = True
+            return True
+
+    def fail_pending(self, exc: Exception) -> None:
+        with self.pending_lock:
+            self.accepting = False
+            items = list(self.pending.values())
+            self.pending.clear()
+        for pending in items:
+            if pending.error is None and pending.response is None:
+                pending.error = exc
+                pending.event.set()
+
+
 class _ManagedWorkerPool:
-    """Supervises one isolated `ml_worker.py` subprocess with multiplexed reqId IPC."""
+    """Supervises one isolated `ml_worker.py` subprocess slot with per-child ownership."""
 
     def __init__(
         self,
@@ -71,18 +123,12 @@ class _ManagedWorkerPool:
         self.python_executable = python_executable or sys.executable
 
         self._lifecycle_lock = threading.Lock()
-        self._write_lock = threading.Lock()
-        self._pending_lock = threading.Lock()
+        self._req_id_lock = threading.Lock()
 
-        self._proc: subprocess.Popen[bytes] | None = None
-        self._reader_thread: threading.Thread | None = None
-        self._stderr_thread: threading.Thread | None = None
-        self._ready_event = threading.Event()
+        self._child: _ChildWorker | None = None
         self._stopped = False
 
         self._next_req_id = 1
-        self._pending: dict[int, _PendingCall] = {}
-        self._stderr_tail: deque[str] = deque(maxlen=25)
         self._crash_monos: deque[float] = deque(maxlen=8)
 
         # Telemetry
@@ -93,30 +139,29 @@ class _ManagedWorkerPool:
         self.last_error: str | None = None
         self.last_crash_at_ms: int | None = None
 
-    def _is_alive_locked(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+    def _is_child_alive(self, child: _ChildWorker | None) -> bool:
+        return child is not None and child.proc.poll() is None
 
-    def _fail_all_pending(self, exc: Exception) -> None:
-        with self._pending_lock:
-            items = list(self._pending.values())
-            self._pending.clear()
-        for pending in items:
-            pending.error = exc
-            pending.event.set()
+    def _next_id(self) -> int:
+        with self._req_id_lock:
+            rid = self._next_req_id
+            self._next_req_id += 1
+            return rid
 
-    def _stderr_loop(self, proc: subprocess.Popen[bytes]) -> None:
-        stream = proc.stderr
+    def _stderr_loop(self, child: _ChildWorker) -> None:
+        stream = child.proc.stderr
         if stream is None:
             return
         try:
             for raw_line in stream:
                 line = raw_line.decode("utf-8", "replace").rstrip()
                 if line:
-                    self._stderr_tail.append(line)
+                    child.stderr_tail.append(line)
         except Exception:
             pass
 
-    def _reader_loop(self, proc: subprocess.Popen[bytes]) -> None:
+    def _reader_loop(self, child: _ChildWorker) -> None:
+        proc = child.proc
         stream = proc.stdout
         if stream is None:
             return
@@ -126,21 +171,21 @@ class _ManagedWorkerPool:
                 frame = read_frame(stream)
                 if frame is None:
                     break
-                header, _payload = frame
+                header, payload = frame
                 if header.get("type") == "ready":
-                    self._ready_event.set()
+                    child.ready_event.set()
                     continue
                 req_id = header.get("reqId")
                 if isinstance(req_id, int):
-                    with self._pending_lock:
-                        pending = self._pending.pop(req_id, None)
+                    pending = child.pop_pending(req_id)
                     if pending is not None:
                         pending.response = header
+                        pending.payload = payload
                         pending.event.set()
         except Exception as exc:
             unexpected_reason = f"{type(exc).__name__}: {exc}"
         finally:
-            self._ready_event.set()
+            child.ready_event.set()
             rc = proc.poll()
             if rc is None:
                 try:
@@ -148,10 +193,10 @@ class _ManagedWorkerPool:
                 except Exception:
                     rc = proc.poll()
 
-            is_expected_stop = False
+            is_expected_stop = child.expected_stop
             with self._lifecycle_lock:
-                if self._proc is proc:
-                    self._proc = None
+                if self._child is child:
+                    self._child = None
                 else:
                     is_expected_stop = True
                 if self._stopped:
@@ -165,8 +210,9 @@ class _ManagedWorkerPool:
                     except Exception:
                         pass
 
+            # Strictly fail ONLY this child's pending calls — NEVER touch a replacement child!
             if not is_expected_stop:
-                tail = " | ".join(list(self._stderr_tail)[-3:])
+                tail = " | ".join(list(child.stderr_tail)[-3:])
                 msg = (
                     f"ML worker pool '{self.pool_name}' exited unexpectedly (code={rc})"
                     + (f": {unexpected_reason}" if unexpected_reason else "")
@@ -176,76 +222,137 @@ class _ManagedWorkerPool:
                 self.last_error = msg
                 self.last_crash_at_ms = int(time.time() * 1000)
                 self._crash_monos.append(time.monotonic())
-                self._fail_all_pending(MlWorkerCrashedError(msg))
+                child.fail_pending(MlWorkerCrashedError(msg))
             else:
-                self._fail_all_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
+                child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
 
-    def ensure_started(self, ready_timeout: float = 12.0) -> subprocess.Popen[bytes]:
+    def ensure_started(self, ready_timeout: float = 15.0) -> _ChildWorker:
         with self._lifecycle_lock:
             if self._stopped:
                 raise MlWorkerError(f"ML worker pool '{self.pool_name}' has been stopped")
-            if self._is_alive_locked():
-                assert self._proc is not None
-                return self._proc
+            if self._is_child_alive(self._child) and self._child is not None and self._child.accepting:
+                child = self._child
+                spawned = False
+            else:
+                # Circuit-breaker against tight crash loops (>5 crashes within 10s)
+                now = time.monotonic()
+                recent_crashes = [t for t in self._crash_monos if (now - t) < 10.0]
+                if len(recent_crashes) >= 5:
+                    raise MlWorkerCrashedError(
+                        f"ML worker pool '{self.pool_name}' crash-loop backoff active ({len(recent_crashes)} crashes in 10s)"
+                    )
 
-            # Circuit-breaker against tight crash loops (>5 crashes within 10s)
-            now = time.monotonic()
-            recent_crashes = [t for t in self._crash_monos if (now - t) < 10.0]
-            if len(recent_crashes) >= 5:
-                raise MlWorkerCrashedError(
-                    f"ML worker pool '{self.pool_name}' crash-loop backoff active ({len(recent_crashes)} crashes in 10s)"
+                env = dict(os.environ)
+                env["PYTHONUNBUFFERED"] = "1"
+                env["SPATIAL_TRACKER_WORKER_MODE"] = "inproc"
+
+                proc = subprocess.Popen(
+                    [
+                        self.python_executable,
+                        str(WORKER_SCRIPT),
+                        "--pool",
+                        self.pool_name,
+                        "--max-workers",
+                        str(self.max_workers),
+                    ],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=env,
                 )
+                child = _ChildWorker(proc)
+                self._child = child
+                self.starts += 1
+                self.last_used_mono = time.monotonic()
+                spawned = True
 
-            self._ready_event.clear()
-            self._stderr_tail.clear()
-            env = dict(os.environ)
-            env["PYTHONUNBUFFERED"] = "1"
-            env["SPATIAL_TRACKER_WORKER_MODE"] = "inproc"
+                threading.Thread(
+                    target=self._stderr_loop,
+                    args=(child,),
+                    daemon=True,
+                    name=f"ml-stderr-{self.pool_name}-{child.pid}",
+                ).start()
 
-            proc = subprocess.Popen(
-                [
-                    self.python_executable,
-                    str(WORKER_SCRIPT),
-                    "--pool",
-                    self.pool_name,
-                    "--max-workers",
-                    str(self.max_workers),
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
+                threading.Thread(
+                    target=self._reader_loop,
+                    args=(child,),
+                    daemon=True,
+                    name=f"ml-reader-{self.pool_name}-{child.pid}",
+                ).start()
+
+        if not child.ready_event.wait(timeout=ready_timeout):
+            self.recycle(reason="Startup handshake timed out", expected_child=child)
+            raise MlWorkerTimeoutError(
+                f"ML worker pool '{self.pool_name}' startup timed out after {ready_timeout:.1f}s"
             )
-            self._proc = proc
-            self.starts += 1
-            self.last_used_mono = time.monotonic()
-
-            self._stderr_thread = threading.Thread(
-                target=self._stderr_loop,
-                args=(proc,),
-                daemon=True,
-                name=f"ml-stderr-{self.pool_name}",
-            )
-            self._stderr_thread.start()
-
-            self._reader_thread = threading.Thread(
-                target=self._reader_loop,
-                args=(proc,),
-                daemon=True,
-                name=f"ml-reader-{self.pool_name}",
-            )
-            self._reader_thread.start()
-
-        if not self._ready_event.wait(timeout=ready_timeout):
-            self.recycle(reason="Startup handshake timed out")
-            raise MlWorkerTimeoutError(f"ML worker pool '{self.pool_name}' startup timed out after {ready_timeout:.1f}s")
 
         with self._lifecycle_lock:
-            if self._proc is not proc or proc.poll() is not None:
+            if spawned and (self._child is not child or child.proc.poll() is not None):
                 raise MlWorkerCrashedError(
                     self.last_error or f"ML worker pool '{self.pool_name}' exited during startup"
                 )
-        return proc
+            if child.proc.poll() is not None:
+                raise MlWorkerCrashedError(
+                    self.last_error or f"ML worker pool '{self.pool_name}' exited unexpectedly"
+                )
+        return child
+
+    def call_with_payload(
+        self,
+        op: str,
+        params: dict[str, Any] | None = None,
+        *,
+        payload: bytes = b"",
+        timeout: float | None = None,
+    ) -> tuple[dict[str, Any], bytes]:
+        eff_timeout = self.default_timeout if timeout is None else float(timeout)
+        req_id = self._next_id()
+        pending = _PendingCall()
+
+        # Retry registration once if the slot was atomically closed by an idle sweep before we wrote
+        child: _ChildWorker | None = None
+        for _attempt in range(2):
+            candidate = self.ensure_started()
+            if candidate.register_pending(req_id, pending):
+                child = candidate
+                break
+        if child is None:
+            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' closed before dispatch")
+
+        stdin = child.proc.stdin
+        if stdin is None:
+            child.pop_pending(req_id)
+            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' stdin closed")
+
+        header = dict(params or {})
+        header["reqId"] = req_id
+        header["op"] = op
+        self.requests += 1
+        self.last_used_mono = time.monotonic()
+
+        try:
+            with child.write_lock:
+                write_frame(stdin, header, payload)
+        except (BrokenPipeError, OSError) as exc:
+            child.pop_pending(req_id)
+            self.recycle(reason=f"Write pipe error: {exc}", expected_child=child)
+            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' write failed: {exc}") from exc
+
+        if not pending.event.wait(timeout=eff_timeout):
+            child.pop_pending(req_id)
+            self.last_error = f"Op '{op}' timed out after {eff_timeout:.1f}s"
+            # Recycle ONLY the wedged child so any newer replacement is untouched
+            self.recycle(reason=self.last_error, expected_child=child)
+            raise MlWorkerTimeoutError(
+                f"ML worker pool '{self.pool_name}' op '{op}' timed out after {eff_timeout:.1f}s"
+            )
+
+        if pending.error is not None:
+            raise pending.error
+        if pending.response is None:
+            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' returned empty response")
+        self.last_used_mono = time.monotonic()
+        return pending.response, pending.payload
 
     def call(
         self,
@@ -255,80 +362,60 @@ class _ManagedWorkerPool:
         payload: bytes = b"",
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        eff_timeout = self.default_timeout if timeout is None else float(timeout)
-        proc = self.ensure_started()
-        stdin = proc.stdin
-        if stdin is None:
-            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' stdin closed")
-
-        pending = _PendingCall()
-        with self._pending_lock:
-            req_id = self._next_req_id
-            self._next_req_id += 1
-            self._pending[req_id] = pending
-
-        header = dict(params or {})
-        header["reqId"] = req_id
-        header["op"] = op
-        self.requests += 1
-        self.last_used_mono = time.monotonic()
-
-        try:
-            with self._write_lock:
-                write_frame(stdin, header, payload)
-        except (BrokenPipeError, OSError) as exc:
-            with self._pending_lock:
-                self._pending.pop(req_id, None)
-            self.recycle(reason=f"Write pipe error: {exc}")
-            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' write failed: {exc}") from exc
-
-        if not pending.event.wait(timeout=eff_timeout):
-            with self._pending_lock:
-                self._pending.pop(req_id, None)
-            self.last_error = f"Op '{op}' timed out after {eff_timeout:.1f}s"
-            # Recycle wedged worker so future frames recover cleanly
-            self.recycle(reason=self.last_error)
-            raise MlWorkerTimeoutError(f"ML worker pool '{self.pool_name}' op '{op}' timed out after {eff_timeout:.1f}s")
-
-        if pending.error is not None:
-            raise pending.error
-        if pending.response is None:
-            raise MlWorkerCrashedError(f"ML worker pool '{self.pool_name}' returned empty response")
-        self.last_used_mono = time.monotonic()
-        return pending.response
+        header, _payload = self.call_with_payload(op, params, payload=payload, timeout=timeout)
+        return header
 
     def sweep_if_idle(self, now_mono: float | None = None) -> bool:
         now = time.monotonic() if now_mono is None else now_mono
         with self._lifecycle_lock:
-            if not self._is_alive_locked():
+            child = self._child
+            if not self._is_child_alive(child) or child is None:
                 return False
             if self.last_used_mono is None or (now - self.last_used_mono) < self.idle_ttl_sec:
                 return False
-        with self._pending_lock:
-            if self._pending:
+            # Atomically refuse new calls and abort sweep if any call is currently inflight
+            if not child.try_close_if_idle():
                 return False
-        self.recycle(reason=f"Idle >{int(self.idle_ttl_sec)}s OS memory reclaim")
+            self._child = None
+
+        self._terminate_proc(child.proc)
+        child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' idle reclaimed"))
         return True
 
-    def recycle(self, *, reason: str | None = None) -> bool:
-        """Cleanly stops the child process (returning 100% of its RSS to macOS) so it respawns fresh on next call."""
+    def recycle(
+        self,
+        *,
+        reason: str | None = None,
+        expected_child: _ChildWorker | None = None,
+    ) -> bool:
+        """Cleanly stops ONE child process (returning 100% of its RSS to macOS) without affecting replacements."""
         with self._lifecycle_lock:
-            proc = self._proc
-            self._proc = None
-        if proc is None:
-            return False
-        self._terminate_proc(proc)
-        self._fail_all_pending(MlWorkerError(reason or f"ML worker pool '{self.pool_name}' recycled"))
+            child = self._child
+            if child is None:
+                return False
+            if expected_child is not None and child is not expected_child:
+                return False
+            child.expected_stop = True
+            with child.pending_lock:
+                child.accepting = False
+            self._child = None
+
+        self._terminate_proc(child.proc)
+        child.fail_pending(MlWorkerError(reason or f"ML worker pool '{self.pool_name}' recycled"))
         return True
 
     def stop(self) -> None:
         with self._lifecycle_lock:
             self._stopped = True
-            proc = self._proc
-            self._proc = None
-        if proc is not None:
-            self._terminate_proc(proc)
-        self._fail_all_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
+            child = self._child
+            if child is not None:
+                child.expected_stop = True
+                with child.pending_lock:
+                    child.accepting = False
+            self._child = None
+        if child is not None:
+            self._terminate_proc(child.proc)
+            child.fail_pending(MlWorkerError(f"ML worker pool '{self.pool_name}' stopped"))
 
     @staticmethod
     def _terminate_proc(proc: subprocess.Popen[bytes]) -> None:
@@ -356,10 +443,10 @@ class _ManagedWorkerPool:
 
     def status(self) -> dict[str, Any]:
         with self._lifecycle_lock:
-            alive = self._is_alive_locked()
-            pid = proc.pid if (alive and (proc := self._proc) is not None) else None
-        with self._pending_lock:
-            inflight = len(self._pending)
+            child = self._child
+            alive = self._is_child_alive(child)
+            pid = child.pid if (alive and child is not None) else None
+            inflight = child.inflight_count() if child is not None else 0
         age = round(time.monotonic() - self.last_used_mono, 1) if self.last_used_mono is not None else None
         return {
             "alive": alive,
@@ -381,7 +468,7 @@ class MlWorkerSupervisor:
     def __init__(
         self,
         *,
-        realtime_timeout: float = 18.0,
+        realtime_timeout: float = 25.0,
         heavy_timeout: float = 45.0,
         realtime_idle_ttl: float = 240.0,
         heavy_idle_ttl: float = 120.0,
@@ -400,6 +487,25 @@ class MlWorkerSupervisor:
                 max_workers=2,
             ),
         }
+        self._reaper_stop = threading.Event()
+        self._reaper_thread = threading.Thread(
+            target=self._idle_reaper_loop,
+            daemon=True,
+            name="ml-idle-reaper",
+        )
+        self._reaper_thread.start()
+
+    def _idle_reaper_loop(self) -> None:
+        """Background OS-memory reaper running independently of incoming image frames."""
+        while not self._reaper_stop.is_set():
+            min_ttl = min((p.idle_ttl_sec for p in self.pools.values()), default=60.0)
+            wait_s = max(0.15, min(2.0, float(min_ttl) * 0.5))
+            if self._reaper_stop.wait(timeout=wait_s):
+                break
+            try:
+                self.sweep_idle()
+            except Exception:
+                pass
 
     @staticmethod
     def resolve_pool_name(manifest_pool: str | None) -> str | None:
@@ -462,6 +568,23 @@ class MlWorkerSupervisor:
         result = resp.get("result")
         return result if isinstance(result, dict) else {"ok": True, "result": result}
 
+    def call_rpc_with_payload(
+        self,
+        pool_name: str,
+        op: str,
+        params: dict[str, Any] | None = None,
+        *,
+        payload: bytes = b"",
+        timeout: float | None = None,
+    ) -> tuple[dict[str, Any], bytes]:
+        resp, out_payload = self.get_pool(pool_name).call_with_payload(
+            op, params, payload=payload, timeout=timeout
+        )
+        if not resp.get("ok"):
+            return {"ok": False, "error": str(resp.get("error") or f"Worker op '{op}' failed")}, b""
+        result = resp.get("result")
+        return (result if isinstance(result, dict) else {"ok": True, "result": result}), out_payload
+
     def sweep_idle(self, now_mono: float | None = None) -> list[str]:
         reclaimed: list[str] = []
         for name, pool in self.pools.items():
@@ -484,6 +607,8 @@ class MlWorkerSupervisor:
         }
 
     def stop(self) -> None:
+        self._reaper_stop.set()
+        self._reaper_thread.join(timeout=1.0)
         # Stop both worker pools concurrently so `--replace` teardown never adds serial latency
         threads = [
             threading.Thread(target=pool.stop, daemon=True, name=f"ml-stop-{name}")
