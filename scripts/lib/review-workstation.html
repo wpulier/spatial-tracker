@@ -537,7 +537,7 @@ function renderInOutTable() {
       <td class="num">${outD}</td>
       <td class="num">${r.iouOverlap != null ? r.iouOverlap.toFixed(2) : "—"}</td>
       <td class="num">${r.flickerCount ?? "—"}</td>
-      <td><span class="pill verdict-${r.verdict}">${r.verdict}</span></td>
+      <td><span class="pill verdict-${r.verdict}">${r.verdict}</span>${r.note ? `<div style="font-size:10.5px;color:var(--muted);white-space:normal">${esc(r.note)}</div>` : ""}</td>
     </tr>`;
   });
 

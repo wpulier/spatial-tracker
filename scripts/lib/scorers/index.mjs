@@ -5,9 +5,11 @@
  *   pool(results)                                     -> pooled metrics for goal-evaluator
  *   toWorkstation(result, traceRows, {eventsJson})    -> { lanes[], ticks[], curves[], rows[] }
  */
+import * as aimHand from "./aim-hand.mjs";
 import * as gestureEvents from "./gesture-events.mjs";
+import * as holdStability from "./hold-stability.mjs";
 
-const SCORERS = new Map([[gestureEvents.id, gestureEvents]]);
+const SCORERS = new Map([gestureEvents, holdStability, aimHand].map((m) => [m.id, m]));
 
 export function getScorer(name) {
   const key = String(name || gestureEvents.id);

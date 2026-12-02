@@ -1,0 +1,30 @@
+{
+  "projectId": "my-app",
+  "surface": "main",
+  "about": "QA studies for this screen (spatial-tracker docs/QA_STUDIES.md). Starting definitions only; footage, requests added later, experiments and insights live in the tracker vault. `npm run qa:studies` creates any that are missing on the hub.",
+  "studies": [
+    {
+      "id": "select-dismiss",
+      "title": "Select and dismiss land, and nothing else fires",
+      "question": "Does a deliberate select land every time, and does nothing get selected or dismissed that the user didn't mean?",
+      "success": "Every deliberate select and dismiss registers within about 250 ms; nothing fires on near-misses.",
+      "scorer": "gesture-events",
+      "labels": {
+        "mode": "event_windows",
+        "kinds": ["select", "dismiss", "negative_select", "negative_dismiss"],
+        "howTo": "Mark each deliberate select and dismiss from when the hand starts the gesture (IN) to when it completes (OUT); mark negative_* around near-misses."
+      },
+      "approaches": [
+        { "label": "Current defaults", "change": "none" },
+        { "label": "Stricter select threshold", "change": "settings" }
+      ],
+      "requests": [
+        {
+          "ask": "60 s: 10 deliberate selects and 6 dismisses, with pauses between.",
+          "why": "Counts what lands.",
+          "expectedCounts": { "select": 10, "dismiss": 6, "negative_select": 0, "negative_dismiss": 0 }
+        }
+      ]
+    }
+  ]
+}

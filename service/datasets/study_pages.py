@@ -284,6 +284,7 @@ def workstation_scenario(clip: dict[str, Any], base: str) -> dict[str, Any]:
                         "iouOverlap": None,
                         "flickerCount": None,
                         "verdict": row.get("verdict"),
+                        "note": row.get("note"),
                     }
                     for row in ws.get("rows") or []
                 ],

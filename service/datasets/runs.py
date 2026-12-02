@@ -151,6 +151,8 @@ def score_run(clip_dir: Path, run_id: str, stage: str, *, timeout: float = 120.0
     mode, labels_file = labels_of(clip_dir)
     args = ["node", str(SCORE_SCRIPT), "--scorer", study_scorer(clip_dir), "--trace", str(trace), "--source", f"run:{doc['id']}"]
     args += ["--events" if mode == "event_windows" else "--timeline", str(labels_file)]
+    ed = (read_json(clip_dir / "manifest.json") or {}).get("evalDefaults") or {}
+    args += ["--mirror", "0" if ed.get("mirror") == 0 else "1"]
     if isinstance(doc.get("config"), dict) and doc["config"].get("models"):
         args += ["--models-json", json.dumps(doc["config"]["models"])]
     try:

@@ -219,3 +219,24 @@ buildMeta: () => ({
 | `GET /api/datasets/<clip>/page` | Redirects to the clip's page |
 | `GET /api/datasets/<clip>/record` | The clip's record as JSON (blind until locked) |
 | `GET /api/datasets` | Every clip, each with `clipStatus` (status, reasons, blockers with next steps) and its `study` |
+
+## 9. Adding QA to a new project
+
+Every app built on the tracker gets the same QA setup. Telescope (`/motor`) and hand-tremor are the reference implementations; templates live in `docs/templates/qa/`.
+
+1. **Register the project.** `<SpatialTrackerProvider project={MANIFEST}>` with a stable `id` (lowercase, dashes). Studies are filed under that id and show up in Studio › Powering under the project.
+2. **Allow the capture entry point.** Import `@spatial-tracker/sdk/capture` (no Studio, Three.js, MediaPipe or ONNX). If the app guards its SDK imports, add `/capture` to the allowlist.
+3. **Add a Record control.** `useSessionRecorder` with `projectId`, `surface` (the screen) and `study` in its metadata, plus the app's commit, SDK build and defaults (template: `RecordToStudy.example.tsx`). List studies with `fetchStudies` so the person can pick one, and see what footage each is asking for.
+4. **Write the questions down.** `qa/<surface>.studies.json` (template: `surface.studies.json`). Each study has a question, what success looks like, the approaches worth comparing, its label kinds and mode, its scorer (`gesture-events`, `hold-stability`, `aim-hand`, or a new one in `scripts/lib/scorers/`), and the first footage requests with expected counts. Add `"qa:studies": "node ../spatial-tracker/scripts/qa-studies.mjs --file qa/<surface>.studies.json"` to the app's scripts and run it once the hub is up; it also links `.local-data/tracker-footage` to the project's footage.
+5. **Say what good looks like.** `qa/<surface>.goal.json` (template: `surface.goal.json`):
+   - `baselineRecipe`: the app's single defaults file (models, bindings, settings) that experiments start from and promotions edit
+   - `replay`: profile, full-stack, and the tasks the app uses
+   - `hardChecks` and `hypothesisMetrics` on the study scorer's metrics
+   - `tunables`: models and gesture bindings included, otherwise changes to them are never promotable
+6. **Optional: sim-live.** If the app's behaviour can't be replayed offline (browser models, pose, app-specific responses), add the app-side hook (accept a hub clip as the video source, tap the trace, post the run) and declare `simLive.command` in the goal file (§3).
+7. **Check it end to end.**
+   1. The project's studies appear in Studio › Powering.
+   2. Record a clip into a study, then label and confirm it, then promote it.
+   3. Run `eval-footage --study <ref> --baseline`, then `study-experiment --study <ref> --experiment <spec>`.
+   4. Open the study page and confirm the gold footage, the graded runs and the leaderboard are there.
+
