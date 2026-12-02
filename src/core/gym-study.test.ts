@@ -94,3 +94,25 @@ describe("promoted here, not yet shipped", () => {
     expect(unshippedDefaults(factory, factory, { kind: "gym-stack", stackId: "expert-sky-solo" })).toEqual([]);
   });
 });
+
+describe("the scenario's saved defaults, apart from live tuning", () => {
+  it("ignores what was tuned live and includes what was promoted", async () => {
+    const { savedScenarioRecipe } = await import("./gym-study");
+    const defaults = createFactoryDefaultsState();
+    const solo = enterSoloGymSession(createInitialLabSession(defaults, [], "gym-solo"), defaults, "hands");
+    const tunedLive = {
+      ...solo,
+      calibration: { ...solo.calibration, pinchThreshold: 0.091 },
+      actionBindings: { ...solo.actionBindings, select: { enabled: true, primitiveId: "fist-drag" } },
+    } as typeof solo;
+    const plugin = { aim: { enabled: true, primitiveId: "relaxed-hand" }, select: { enabled: true, primitiveId: "pinch-down" } };
+    const saved = savedScenarioRecipe(tunedLive, defaults, "solo-hands", plugin)!;
+    expect(saved.actionBindings.select).toEqual({ enabled: true, primitiveId: "pinch-down" });
+    expect(saved.calibrationOverrides.pinchThreshold).not.toBe(0.091);
+    const promoted = { ...defaults, gymScenarioOverrides: { "solo-hands": { actionBindings: { select: { primitiveId: "pinch-release" } }, calibrationOverrides: { pinchThreshold: 0.06 } } } };
+    const after = savedScenarioRecipe(tunedLive, promoted, "solo-hands", plugin)!;
+    expect(after.actionBindings.select.primitiveId).toBe("pinch-release");
+    expect(after.calibrationOverrides.pinchThreshold).toBe(0.06);
+    expect(after.actionBindings.aim).toEqual({ enabled: true, primitiveId: "relaxed-hand" });
+  });
+});

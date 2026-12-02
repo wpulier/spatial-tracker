@@ -423,6 +423,9 @@ async function proposeUpstream(o) {
   const what = portable.map((c) => `${c.path} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join("; ");
   const gymRef = `tracker/gym/${stackId}`;
   const hub = o.trackerUrl;
+  // The Gym scenario that stack plays in (sky-navigation → stack-sky-nav), from the saved defaults if known.
+  const hubDefaults = await fetch(`${hub}/api/defaults`).then((r) => r.json()).catch(() => ({}));
+  const stackScenario = (hubDefaults?.defaults?.stacks || []).find((s) => s?.id === stackId)?.gymScenarioId || "";
   const exists = await fetch(`${hub}/api/studies/${gymRef}/record.json`).then((r) => r.ok).catch(() => false);
   if (!exists) {
     await hubJson(`${hub}/api/studies`, {
@@ -437,7 +440,7 @@ async function proposeUpstream(o) {
         success: `It wins on this stack's gold footage under the same gate it passed in ${o.study}, so it can ship in the stack (and to every app built on it).`,
         labels: source.labels ? { kinds: source.labels.kinds, mode: source.labels.mode } : undefined,
         scorer: source.scorer,
-        defaultsTarget: { kind: "gym-stack", stackId, scenarioId: "" },
+        defaultsTarget: { kind: "gym-stack", stackId, scenarioId: stackScenario },
         by: "study-experiment",
       }),
     });

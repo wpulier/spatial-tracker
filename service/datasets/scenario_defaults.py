@@ -14,9 +14,10 @@ place that Gym scenario reads its settings from:
 
 A setting with no home there is never dropped silently: promotion refuses and names it.
 
-The study's *current defaults* (the baseline every experiment is compared against) are the newest
-recording's own settings (its as-recorded run, stamped by the recorder) with the hub's saved values
-laid over them, so a promotion made since the recording counts.
+The study's *current defaults* (the baseline every experiment is compared against) are the scenario's
+saved defaults as the newest recording stamped them (`savedRecipe`: what the Gym runs on a fresh entry,
+without anything tuned live during that session), with the hub's saved values laid over them so a
+promotion made since counts. Recordings that predate `savedRecipe` fall back to their live settings.
 """
 from __future__ import annotations
 
@@ -71,8 +72,9 @@ def _merge(base: Any, over: Any) -> Any:
     return copy.deepcopy(over) if over is not None else copy.deepcopy(base)
 
 
-def recorded_recipe(study_d: Path) -> tuple[dict[str, Any], str | None]:
-    """The newest recording's own settings (as-recorded run), and which clip they came from."""
+def recorded_recipe(study_d: Path, *, live: bool = False) -> tuple[dict[str, Any], str | None]:
+    """The scenario's saved defaults as the newest recording stamped them (or, with live=True, what was
+    actually live in that session), and which clip they came from."""
     best: tuple[str, dict[str, Any], str] | None = None
     footage = study_d / "footage"
     if not footage.is_dir():
@@ -81,7 +83,8 @@ def recorded_recipe(study_d: Path) -> tuple[dict[str, Any], str | None]:
         if cd.is_symlink() or not cd.is_dir():
             continue
         run = read_json(cd / "runs" / "as-recorded" / "run.json") or {}
-        recipe = _obj(_obj(run.get("config")).get("recipe"))
+        cfg = _obj(run.get("config"))
+        recipe = _obj(cfg.get("recipe")) if live else (_obj(cfg.get("savedRecipe")) or _obj(cfg.get("recipe")))
         if not recipe:
             continue
         at = str(run.get("createdAt") or "")
@@ -124,6 +127,7 @@ def hub_sections(doc: dict[str, Any] | None, target: dict[str, str], recorded: d
 
 def current_defaults(study_d: Path, doc: dict[str, Any] | None, target: dict[str, str]) -> dict[str, Any]:
     recorded, clip = recorded_recipe(study_d)
+    live, _ = recorded_recipe(study_d, live=True)
     hub = hub_sections(doc, target, recorded)
     recipe = dict(recorded)
     for k, v in hub.items():
@@ -137,6 +141,8 @@ def current_defaults(study_d: Path, doc: dict[str, Any] | None, target: dict[str
         "recipe": recipe,
         "sha": recipe_sha(recipe),
         "recordedFrom": clip,
+        # What that session ran with that isn't saved (tuned live): context for its as-recorded grade.
+        "liveUnsaved": [c["path"] for c in diff_leaves(recorded, live)] if live and live is not recorded else [],
         "fromHub": sorted(hub),
         "hubHasTarget": bool(hub) or target["kind"] == "gym-solo" and bool(doc),
     }

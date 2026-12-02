@@ -77,6 +77,8 @@ def ensure_as_recorded_run(clip_dir: Path) -> bool:
             # The full settings that were live (recipe sections), when the recorder stamped them:
             # the study's baseline and what a promotion is compared against.
             **({"recipe": meta["recipe"]} if isinstance(meta.get("recipe"), dict) and meta["recipe"] else {}),
+            # Studio Gym: the scenario's saved defaults at record time (nothing tuned live): the baseline.
+            **({"savedRecipe": meta["savedRecipe"]} if isinstance(meta.get("savedRecipe"), dict) and meta["savedRecipe"] else {}),
         },
         "createdAt": meta.get("createdAt") or utc_now(),
     }

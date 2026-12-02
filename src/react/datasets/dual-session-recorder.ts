@@ -60,6 +60,8 @@ export interface DualSessionRecorderOptions {
     app?: { name: string; commit?: string | null; dirty?: boolean | null; sdk?: string | null };
     /** Snapshot of the project defaults the app ran with during the recording. */
     recipe?: Record<string, unknown>;
+    /** Studio Gym: the scenario's saved defaults (fresh entry, nothing tuned live): the study's baseline. */
+    savedRecipe?: Record<string, unknown>;
     /** Camera source the live session used (webcam, blackmagic, phone, recorded file...). */
     recordedFrom?: string;
     /**

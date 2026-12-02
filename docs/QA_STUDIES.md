@@ -365,7 +365,7 @@ The Gym is a project like any other (`projectId` `tracker`, surface `gym`), with
 - **Solo scenario** (e.g. Hands): study `tracker/gym/<scenarioId>` (`solo-hands`). Its defaults are the category's default model, that model's serving params, and `gymScenarioOverrides[<scenarioId>]` (bindings, calibration, action shapers) in the hub's defaults document. The Gym lays these over the scenario's built-in bindings whenever you enter it.
 - **Stack** (e.g. Expert sky): study `tracker/gym/<stackId>`. Its defaults are that stack in the hub's defaults document (`stacks[<id>]`), which is what Save to Stack also writes.
 
-**Rec Test** in the Gym files the recording into that study. It carries the full live settings (`recipe`), what was performed, where the defaults live (`defaultsTarget`), and label kinds from the actions that were live (`select`, `dismiss`, `rest`). After Stop it asks "What were you trying to do?" and "What felt wrong?" (skip leaves them explicitly missing). The study page link appears next to the saved chip, and Studio › Powering lists Gym studies under **Gym studies (this Studio)**.
+**Rec Test** in the Gym files the recording into that study. It carries the full live settings (`recipe`, what its as-recorded run is graded with), the scenario's saved defaults at that moment (`savedRecipe`: what the Gym runs on a fresh entry, without anything tuned live; the study's baseline), what was performed, where the defaults live (`defaultsTarget`), and label kinds from the actions that were live (`select`, `dismiss`, `rest`). After Stop it asks "What were you trying to do?" and "What felt wrong?" (skip leaves them explicitly missing). The study page link appears next to the saved chip, and Studio › Powering lists Gym studies under **Gym studies (this Studio)**.
 
 From there it's the same loop:
 
@@ -393,7 +393,7 @@ Promotion goes through the hub (`POST /api/studies/tracker/gym/<study>/promote`)
 - the scenario's defaults changed since the experiment ran (the experiment logs a `baselineSha`);
 - a change has no saved home in that scenario (e.g. a solo scenario's `interactionConfig`).
 
-`force: true` overrides the first three and records that it did. `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults and their fingerprint.
+`force: true` overrides the first three and records that it did. `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults (the newest recording's `savedRecipe` with anything promoted since laid over it), their fingerprint, and `liveUnsaved`: what that session ran that isn't saved. A whole-document save from a client that predates `gymScenarioOverrides` keeps them.
 
 ## 14. How it's organized: two zones, and where results flow
 

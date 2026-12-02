@@ -144,7 +144,7 @@ class TestArena(unittest.TestCase):
         out["_status"] = resp.status
         return out
 
-    def _record_gym(self, port: int, context: dict | None = None) -> str:
+    def _record_gym(self, port: int, context: dict | None = None, extra: dict | None = None) -> str:
         meta = {
             "origin": "gym-capture",
             "projectId": "tracker",
@@ -158,6 +158,7 @@ class TestArena(unittest.TestCase):
             "recipe": RECIPE,
             "activeModels": {"hands": "browser:mediapipe-hands"},
             **({"context": context} if context else {}),
+            **(extra or {}),
         }
         body, ctype = multipart([
             ("meta", "session_meta.json", "application/json", json.dumps(meta).encode()),
@@ -307,6 +308,28 @@ class TestArena(unittest.TestCase):
         self.assertEqual(rec["study"]["question"], "Does a resting hand click?", "the person's goal stays")
         row = next(s for s in self._call(port, "GET", "/api/studies?projectId=tracker")["studies"] if s["id"] == "solo-hands")
         self.assertEqual(row["defaultsTarget"], SOLO_TARGET)
+
+    def test_the_baseline_is_the_saved_defaults_not_what_was_tuned_live(self) -> None:
+        port = self._serve()
+        live = copy.deepcopy(RECIPE)
+        live["calibrationOverrides"]["pinchThreshold"] = 0.07  # tuned live during the take, never saved
+        self._record_gym(port, extra={"recipe": live, "savedRecipe": copy.deepcopy(RECIPE)})
+        first = self._call(port, "GET", f"{GYM}/defaults")
+        self.assertEqual(first["recipe"]["calibrationOverrides"]["pinchThreshold"], 0.055)
+        self.assertEqual(first["liveUnsaved"], ["calibrationOverrides.pinchThreshold"])
+        live2 = copy.deepcopy(RECIPE)
+        live2["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        self._record_gym(port, extra={"recipe": live2, "savedRecipe": copy.deepcopy(RECIPE)})
+        second = self._call(port, "GET", f"{GYM}/defaults")
+        self.assertEqual(second["sha"], first["sha"], "a new take with different live tuning doesn't move the baseline")
+
+    def test_saving_defaults_from_an_older_client_keeps_promoted_overrides(self) -> None:
+        doc = copy.deepcopy(HUB_DOC)
+        doc["gymScenarioOverrides"] = {"solo-hands": {"actionBindings": {"select": {"primitiveId": "pinch-release"}}}}
+        self.router.save_defaults(doc)
+        self.router.save_defaults(copy.deepcopy(HUB_DOC))  # a client that doesn't know the key
+        kept = self.router.get_defaults()["defaults"]["gymScenarioOverrides"]
+        self.assertEqual(kept["solo-hands"]["actionBindings"]["select"]["primitiveId"], "pinch-release")
 
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()

@@ -25,8 +25,20 @@ def original_video(clip_dir: Path) -> Path | None:
     return next((clip_dir / n for n in SOURCES if (clip_dir / n).is_file()), None)
 
 
+def _pil() -> Any:
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # noqa: F401
+
+        import PIL
+
+        return PIL
+    except ImportError as exc:
+        raise RuntimeError("Frame sheets need Pillow: .venv-tracker/bin/pip install -r service/requirements-cv.txt") from exc
+
+
 def _grab(video: Path, times: list[float], width: int) -> list[Any]:
     """One frame per time (nearest decodable frame at or after it), scaled to `width`."""
+    _pil()
     from PIL import Image
 
     ffmpeg = shutil.which("ffmpeg")

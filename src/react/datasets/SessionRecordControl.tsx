@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Check, Circle, ExternalLink, Flag, FolderOpen, Loader2, Square } from "lucide-react";
-import { getGymRecordTarget, gymContextKey, gymStudyStamp, type GymStudyStamp } from "../../core/gym-study";
+import { getGymRecordTarget, gymContextKey, gymStudyStamp, savedScenarioRecipe, type GymStudyStamp } from "../../core/gym-study";
+import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder } from "./dual-session-recorder";
@@ -147,6 +148,13 @@ export function SessionRecordControl({
               studyLabels: stamp.studyLabels,
               defaultsTarget: stamp.defaultsTarget,
               recipe: stamp.recipe as unknown as Record<string, unknown>,
+              // What the scenario runs with on a fresh entry: the baseline, apart from anything tuned live.
+              savedRecipe: (savedScenarioRecipe(
+                tracker.session,
+                tracker.defaults,
+                scenarioId as string,
+                getOrFallbackGymScenario(scenarioId as string).soloActionBindings as never,
+              ) ?? undefined) as unknown as Record<string, unknown> | undefined,
               performed: stamp.performed,
               gym: stamp.gym,
               recordedFrom: String(tracker.config.sourceKind ?? "camera"),

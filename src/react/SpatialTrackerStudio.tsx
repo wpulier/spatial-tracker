@@ -102,7 +102,7 @@ export function SpatialTrackerStudio({
         tracker.enterStackGym(t.stackId);
       }
       setActiveTab("gym");
-      setGymMount((m) => ({ key: m.key + 1, scenarioId: t.scenarioId ?? null }));
+      setGymMount((m) => ({ key: m.key + 1, scenarioId: t.scenarioId || null }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],

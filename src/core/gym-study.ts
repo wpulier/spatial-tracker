@@ -9,8 +9,15 @@
  * performed, and the label kinds the study's scorer can grade. It never carries a goal: that stays
  * empty until a person says it.
  */
-import type { StackActionBinding, GymScenarioOverride } from "./defaults-store";
-import type { LabSessionState } from "./session-store";
+import { mergeActionShapers } from "./serving-controls";
+import type { StackActionBinding, GymScenarioOverride, SpatialDefaultsState } from "./defaults-store";
+import {
+  createInitialLabSession,
+  enterSoloGymSession,
+  enterStackGymSession,
+  resolveSoloScenarioBindingOps,
+  type LabSessionState,
+} from "./session-store";
 
 export const GYM_PROJECT_ID = "tracker";
 export const GYM_SURFACE = "gym";
@@ -30,6 +37,41 @@ export type GymDefaultsTarget =
   | { kind: "gym-solo"; categoryId: string; scenarioId: string }
   | { kind: "gym-stack"; stackId: string; scenarioId: string };
 
+/**
+ * What the scenario runs with on a fresh entry: its saved defaults (stack, or category default +
+ * scenario bindings + promoted overrides), without anything tuned live during the session. Experiments
+ * compare against this, not against whatever happened to be live when a clip was recorded.
+ */
+export function savedScenarioRecipe(
+  session: LabSessionState,
+  defaults: SpatialDefaultsState,
+  scenarioId: string,
+  pluginBindings?: Partial<Record<string, { enabled: boolean; primitiveId: string }>>,
+): GymRecipe | null {
+  const base = createInitialLabSession(defaults, [], session.mode);
+  if (session.mode === "gym-stack" && session.activeStackId) {
+    return sessionRecipe(enterStackGymSession(base, defaults, session.activeStackId));
+  }
+  if (session.mode !== "gym-solo" || !session.soloCategoryId) return null;
+  const fresh = enterSoloGymSession(base, defaults, session.soloCategoryId);
+  const override = defaults.gymScenarioOverrides?.[scenarioId];
+  const bindings: Record<string, StackActionBinding> = { ...fresh.actionBindings };
+  const ops = resolveSoloScenarioBindingOps(bindings, mergeScenarioBindings(pluginBindings, override) as never);
+  for (const f of ops.flips) bindings[f.actionId] = { enabled: true, primitiveId: f.primitiveId } as StackActionBinding;
+  for (const a of ops.disables) bindings[a] = { ...bindings[a], enabled: false } as StackActionBinding;
+  return sessionRecipe({
+    ...fresh,
+    actionBindings: bindings,
+    calibration: {
+      ...fresh.calibration,
+      ...((override?.calibrationOverrides as object) ?? {}),
+      actionShapers: override?.actionShapers
+        ? mergeActionShapers(mergeActionShapers(undefined, fresh.calibration.actionShapers), override.actionShapers)
+        : fresh.calibration.actionShapers,
+    },
+  });
+}
+
 export interface GymStudyStamp {
   projectId: string;
   surface: string;
@@ -38,6 +80,8 @@ export interface GymStudyStamp {
   studyLabels: { kinds: string[]; howTo: string };
   defaultsTarget: GymDefaultsTarget;
   recipe: GymRecipe;
+  /** The scenario's saved defaults at record time (the baseline experiments compare against). */
+  savedRecipe?: GymRecipe | null;
   /** Gesture per action that was live, e.g. { select: "pinch-down" } (gesture A/B tests match on it). */
   performed: Record<string, string>;
   gym: { mode: "solo" | "stack"; scenarioId: string; categoryId: string | null; stackId: string | null };

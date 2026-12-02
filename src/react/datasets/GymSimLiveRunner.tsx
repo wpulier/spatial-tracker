@@ -71,8 +71,9 @@ export function GymSimLiveRunner({
         setStudyUrl(`${hub}/api/studies/${ref}/index.html`);
         const study = await fetch(`${hub}/api/studies/${ref}/record.json`).then((r) => r.json());
         const target = study?.study?.defaultsTarget;
-        if (target?.kind === "gym-solo") onEnterGym({ mode: "solo", categoryId: target.categoryId, scenarioId: target.scenarioId });
-        else if (target?.kind === "gym-stack") onEnterGym({ mode: "stack", stackId: target.stackId, scenarioId: target.scenarioId });
+        // An empty scenarioId means "the stack's own scenario": leave it to the Gym.
+        if (target?.kind === "gym-solo") onEnterGym({ mode: "solo", categoryId: target.categoryId, scenarioId: target.scenarioId || undefined });
+        else if (target?.kind === "gym-stack") onEnterGym({ mode: "stack", stackId: target.stackId, scenarioId: target.scenarioId || undefined });
         else throw new Error(`Study ${ref} isn't a Gym study (no Gym defaults target).`);
         // The seekable copy of the original footage; the original itself if that isn't made yet.
         const files = `${hub}/api/datasets/${encodeURIComponent(request.clipId)}/files`;

@@ -534,7 +534,13 @@ class PerceptionRouter:
         if not isinstance(payload, dict):
             return {"ok": False, "error": "Defaults payload must be a JSON object"}
         with self._lock:
-            self._defaults_state = dict(payload)
+            incoming = dict(payload)
+            # QA promotions write per-scenario Gym overrides on the hub. A client that predates them (an
+            # older Studio tab, an app on an older SDK) saves the whole document without that key: keep it.
+            prev = self._defaults_state or {}
+            if "gymScenarioOverrides" not in incoming and isinstance(prev.get("gymScenarioOverrides"), dict):
+                incoming["gymScenarioOverrides"] = prev["gymScenarioOverrides"]
+            self._defaults_state = incoming
             try:
                 self._defaults_path.parent.mkdir(parents=True, exist_ok=True)
                 self._defaults_path.write_text(json.dumps(self._defaults_state, indent=2), encoding="utf-8")
