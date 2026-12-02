@@ -172,6 +172,22 @@ export function actionRates(action, scoresByClip, { positive, negative }, durati
 }
 
 /**
+ * Whether a gesture variant may be promoted. Its comparison runs on different footage than the
+ * baseline's, outside the goal gate, so it needs its own evidence bar: a clean commit, enough
+ * deliberate actions of both gestures, and real negative footage (a missing phantom rate is
+ * "unknown", never zero).
+ */
+export function gestureVariantPromotable({ verdict, candRates, baseRates, reproducibility, minExpected = 10 }) {
+  const reasons = [];
+  if (verdict !== "BETTER") reasons.push(`verdict ${verdict}`);
+  if (reproducibility !== "CLEAN_COMMIT") reasons.push("uncommitted changes (exploratory run)");
+  if ((candRates?.expected ?? 0) < minExpected) reasons.push(`only ${candRates?.expected ?? 0} deliberate actions of the new gesture (need ${minExpected})`);
+  if ((baseRates?.expected ?? 0) < minExpected) reasons.push(`only ${baseRates?.expected ?? 0} deliberate actions of the current gesture (need ${minExpected})`);
+  if (candRates?.phantomsPerMin == null || baseRates?.phantomsPerMin == null) reasons.push("no negative footage, so phantoms are unknown");
+  return { promotable: reasons.length === 0, reasons };
+}
+
+/**
  * Gesture A vs. B (different clips, so no same-clip gate): better only if it misses less (or no
  * worse) and fires fewer or no more phantoms, with at least one of those strictly better.
  */
