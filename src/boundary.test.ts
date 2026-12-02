@@ -65,7 +65,7 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
     }
   });
 
-  it("ensures lightweight provider, overlay & phone entrypoints never statically import Three.js or VRM", () => {
+  it("ensures lightweight provider, overlay & phone entrypoints never statically import Three.js, VRM, or Lab abc-benchmark", () => {
     const providerEntry = fs.readFileSync(path.join(PKG_SRC, "provider.ts"), "utf8");
     const overlayEntry = fs.readFileSync(path.join(PKG_SRC, "overlay.ts"), "utf8");
     const phoneEntry = fs.readFileSync(path.join(PKG_SRC, "phone.ts"), "utf8");
@@ -83,6 +83,25 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
       for (const re of forbiddenHeavy) {
         expect(re.test(src), `${label} must not statically import heavy Studio/3D deps (${re})`).toBe(false);
       }
+    }
+
+    // Consumer provider & core runtime must keep LabBenchmarkController / abc-benchmark behind dynamic import()
+    const consumerRuntimeFiles = [
+      "provider.ts",
+      "react/provider.tsx",
+      "runtime/tracker-store.ts",
+      "runtime/frame-pipeline.ts",
+      "runtime/controllers/connection-controller.ts",
+      "runtime/controllers/projects-defaults-controller.ts",
+      "runtime/controllers/camera-source-controller.ts",
+    ];
+    const staticValueImportAbc = /^\s*import\s+(?!type\b)[^;]*?from\s+["'][^"']*(?:abc-benchmark|lab-benchmark-controller)["']/m;
+    for (const rel of consumerRuntimeFiles) {
+      const src = fs.readFileSync(path.join(PKG_SRC, rel), "utf8");
+      expect(
+        staticValueImportAbc.test(src),
+        `${rel} must not statically value-import abc-benchmark or lab-benchmark-controller`,
+      ).toBe(false);
     }
   });
 

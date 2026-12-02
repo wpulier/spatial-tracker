@@ -45,6 +45,8 @@ export * from "./sources/phone-qr-source";
 export * from "./sources/recorded-video-source";
 export * from "./sources/webaudio-vad-source";
 export * from "./sources/backend-client";
+export { TrackerStore } from "./runtime/tracker-store";
+export type { TrackerStoreOptions } from "./runtime/controllers/types";
 export * from "./react/provider";
 export { SpatialOverlayCanvas, type SpatialOverlayCanvasProps } from "./react/SpatialOverlayCanvas";
 export { BlackmagicConnectCard, type BlackmagicConnectCardProps } from "./react/BlackmagicConnectCard";
