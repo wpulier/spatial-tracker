@@ -35,6 +35,18 @@ STATUS_WORDS = {
     "INVALID": "Trust broken: excluded until redone",
 }
 HIDDEN = '<span class="dim">hidden until a person locks this clip\'s labels</span>'
+READINESS_COLORS = {"ready": "#1f9d6b", "needs-baseline": "#2b59c3", "needs-gold": "#c98a06", "empty": "#888"}
+
+
+def readiness_pill(r: dict[str, Any] | None) -> str:
+    if not r:
+        return ""
+    color = READINESS_COLORS.get(r.get("state"), "#888")
+    return '<span class="badge" style="color:' + color + '">' + esc(r.get("label")) + "</span>"
+
+
+def grade_text(g: dict[str, Any] | None) -> str:
+    return f"{g['grade']} ({g['mean']})" if g and g.get("grade") else "—"
 
 CSS = """
 :root{--bg:#f7f7f5;--panel:#fff;--border:#e3e2de;--text:#1c1c1a;--dim:#6b6a65;--accent:#2b59c3}
@@ -260,6 +272,25 @@ def render_clip_page(
             '<tr><td class="mono">' + esc(ev.get("createdAt")) + "</td><td>" + esc(ev.get("source")) + "</td><td>"
             + esc(lab) + "</td><td>" + nums + "</td></tr>"
         )
+    run_rows = []
+    for r in rec.get("runs") or []:
+        sc = r.get("score") or {}
+        if not locked:
+            cell = HIDDEN
+        elif not sc:
+            cell = dim("not scored yet")
+        elif sc.get("superseded"):
+            cell = dim("superseded: scored against older labels")
+        else:
+            cell = "<b>" + esc(sc.get("grade")) + "</b> " + esc(sc.get("composite")) + "<br>" + fmt_metrics(sc.get("metrics"), 6)
+        run_rows.append(
+            "<tr><td><b>" + esc(r.get("label")) + '</b><div class="mono dim">' + esc(r["id"]) + " · " + esc(r.get("kind")) + "</div></td><td>" + cell + "</td></tr>"
+        )
+    parts.append(
+        '<div class="card"><h2>Runs: what the app did, graded against gold</h2>'
+        + ("<table><tr><th>Run</th><th>Against gold</th></tr>" + "".join(run_rows) + "</table>" if run_rows else '<p class="dim">No runs yet. Footage recorded outside the app gets one from a baseline replay.</p>')
+        + "</div>"
+    )
     qa = '<div class="card"><h2>QA results on this recording</h2>'
     if not runs and not evals:
         qa += '<p class="dim">No experiments have used this recording yet.</p>'
@@ -295,6 +326,7 @@ def _redact_clip(rec: dict[str, Any]) -> dict[str, Any]:
         return rec
     out = dict(rec)
     out["evals"] = [{"id": e.get("id"), "source": e.get("source"), "createdAt": e.get("createdAt")} for e in rec.get("evals") or []]
+    out["runs"] = [{"id": r.get("id"), "kind": r.get("kind"), "label": r.get("label")} for r in rec.get("runs") or []]
     return out
 
 
@@ -313,6 +345,13 @@ def render_study_page(rec: dict[str, Any]) -> str:
     head = '<div class="card"><h1>' + esc(doc["title"]) + '</h1><p style="font-size:16px;margin:8px 0 0">' + esc(doc["question"]) + "</p>"
     if doc.get("success"):
         head += '<p class="dim" style="margin:6px 0 0">Success looks like: ' + esc(doc["success"]) + "</p>"
+    rd = rec.get("readiness") or {}
+    head += (
+        '<p style="margin:10px 0 0">' + readiness_pill(rd) + " " + dim(rd.get("next") or "")
+        + '</p><p style="margin:6px 0 0">Best: <b>' + esc(grade_text(rd.get("best")))
+        + (" · " + esc((rd.get("best") or {}).get("label") or "") if rd.get("best") else "")
+        + "</b> &nbsp; As recorded: <b>" + esc(grade_text(rd.get("asRecorded"))) + "</b></p>"
+    )
     head += (
         '<p style="margin:10px 0 0">' + badge("VALID") + f" {counts.get('VALID', 0)} &nbsp; " + badge("INCOMPLETE")
         + f" {counts.get('INCOMPLETE', 0)} &nbsp; " + badge("INVALID") + f" {counts.get('INVALID', 0)} &nbsp;"
@@ -333,6 +372,20 @@ def render_study_page(rec: dict[str, Any]) -> str:
     if notes:
         insight_card += '<h2 style="margin-top:12px">Notes</h2><ul>' + notes + "</ul>"
     parts.append(insight_card + "</div>")
+    board_rows = "".join(
+        "<tr><td><b>" + esc(r.get("label") or r["runId"]) + '</b><div class="mono dim">' + esc(r["runId"]) + " · " + esc(r.get("kind")) + "</div></td>"
+        + "<td><b>" + esc(r.get("grade")) + "</b></td><td>" + esc(r.get("mean")) + "</td><td>" + esc(r.get("floor")) + "</td><td>" + esc(r.get("clipCount")) + "</td></tr>"
+        for r in rec.get("leaderboard") or []
+    )
+    parts.append(
+        '<div class="card"><h2>Leaderboard (gold clips only)</h2>'
+        + (
+            "<table><tr><th>Run / config</th><th>Grade</th><th>Mean</th><th>Floor</th><th>Clips</th></tr>" + board_rows + "</table>"
+            if board_rows
+            else '<p class="dim">No scored runs on gold footage yet.</p>'
+        )
+        + "</div>"
+    )
 
     approaches = "".join(
         "<li><b>" + esc(a["label"]) + "</b>" + (" " + dim("(" + str(a["change"]) + ")") if a.get("change") else "")
@@ -480,6 +533,9 @@ def render_study_readme(rec: dict[str, Any]) -> str:
     for c in rec["clips"]:
         for b in c["status"]["blockers"]:
             lines.append(f"- `{c['id']}`: {b['reason']}. Next: {b['fix']}")
+    rd = rec.get("readiness") or {}
+    if rd:
+        lines.append(f"- Study: **{rd.get('label')}**. {rd.get('next')}")
     if not rec["clips"]:
         lines.append("- No footage yet. Ask the person for the recordings this study needs (add a footage request, below).")
     elif counts.get("VALID", 0) == 0:
@@ -503,6 +559,8 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "```bash",
         "# what each clip still needs",
         f"node scripts/eval-footage.mjs --clip-status --study {ref}",
+        "# give footage without a run a baseline (replay with the project's current defaults; graded once gold locks)",
+        f"node scripts/eval-footage.mjs --study {ref} --baseline --goal <app>/qa/<surface>.goal.json",
         "# ask the person for footage (shows up next to Record in the app)",
         f"curl -s -X POST {api}/requests -H 'content-type: application/json' \\",
         "  -d '{\"ask\": \"30 s: ...\", \"why\": \"...\", \"by\": \"<your name>\"}'",

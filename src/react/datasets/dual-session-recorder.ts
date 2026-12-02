@@ -81,6 +81,21 @@ export interface DualSessionRecorderOptions {
   onTick?: (elapsedMs: number, traceFrames: number, flagCount: number) => void;
 }
 
+/**
+ * Shift trace rows recorded against `start()` onto the original video's clock, whose 0 is the
+ * recorder's first encoded frame (`offsetMs` later). Rows from before the video began are dropped.
+ */
+export function rebaseTraceToVideoStart(rows: Record<string, unknown>[], offsetMs: number): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const r of rows) {
+    const t = Number(r.tMs ?? 0) - offsetMs;
+    if (t < -50) continue;
+    const tMs = Math.max(0, t);
+    out.push({ ...r, tMs: Number(tMs.toFixed(1)), videoTimeSec: Number((tMs / 1000).toFixed(4)) });
+  }
+  return out;
+}
+
 function pickRecorderMimeType(): string {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
     return "video/webm";
@@ -233,7 +248,9 @@ export class DualSessionRecorder {
   private ovRecorder: MediaRecorder | null = null;
   private rawChunks: Blob[] = [];
   private ovChunks: Blob[] = [];
-  private traceLines: string[] = [];
+  private traceRows: Record<string, unknown>[] = [];
+  /** performance.now() when the raw recorder actually started: the original video's time 0. */
+  private videoStartPerfMs: number | null = null;
   private flags: DualCaptureFlag[] = [];
   private pendingFlag = false;
   private lastSeq = -1;
@@ -291,7 +308,8 @@ export class DualSessionRecorder {
 
     this.rawChunks = [];
     this.ovChunks = [];
-    this.traceLines = [];
+    this.traceRows = [];
+    this.videoStartPerfMs = null;
     this.flags = [];
     this.pendingFlag = false;
     this.lastSeq = -1;
@@ -305,6 +323,10 @@ export class DualSessionRecorder {
     };
     this.rawRecorder = new MediaRecorder(rawStream, recOpts);
     this.ovRecorder = new MediaRecorder(ovStream, recOpts);
+    // The video's first frame is encoded when the recorder starts, not when start() was called.
+    this.rawRecorder.onstart = () => {
+      if (this.videoStartPerfMs === null) this.videoStartPerfMs = performance.now();
+    };
 
     this.rawRecorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) this.rawChunks.push(ev.data);
@@ -338,7 +360,7 @@ export class DualSessionRecorder {
       const tMs = Math.max(0, performance.now() - this.t0PerfMs);
       const row = serializeFrameToTraceRow(frame, tMs, this.pendingFlag, uniqueHandsTick);
       this.pendingFlag = false;
-      this.traceLines.push(JSON.stringify(row));
+      this.traceRows.push(row);
     });
 
     const loop = () => {
@@ -350,7 +372,7 @@ export class DualSessionRecorder {
 
     this.tickTimer = setInterval(() => {
       if (!this.recording) return;
-      this.opts.onTick?.(performance.now() - this.t0PerfMs, this.traceLines.length, this.flags.length);
+      this.opts.onTick?.(performance.now() - this.t0PerfMs, this.traceRows.length, this.flags.length);
     }, 200);
   }
 
@@ -430,7 +452,7 @@ export class DualSessionRecorder {
     };
     this.flags.push(flag);
     this.pendingFlag = true;
-    this.opts.onTick?.(tMs, this.traceLines.length, this.flags.length);
+    this.opts.onTick?.(tMs, this.traceRows.length, this.flags.length);
     return flag;
   }
 
@@ -439,7 +461,7 @@ export class DualSessionRecorder {
       throw new Error("Recorder is not active.");
     }
     this.recording = false;
-    const durationMs = Math.max(0, performance.now() - this.t0PerfMs);
+    const stopPerfMs = performance.now();
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -477,24 +499,32 @@ export class DualSessionRecorder {
     this.rawCanvas = null;
     this.ovCanvas = null;
 
+    // Trace and flags on the original video's clock (0 = the recorder's first frame).
+    const videoStartOffsetMs = this.videoStartPerfMs === null ? 0 : Math.max(0, this.videoStartPerfMs - this.t0PerfMs);
+    const rows = rebaseTraceToVideoStart(this.traceRows, videoStartOffsetMs);
+    const flags = this.flags.map((f) => ({ ...f, tMs: Number(Math.max(0, f.tMs - videoStartOffsetMs).toFixed(1)) }));
+    const durationMs = Math.max(0, stopPerfMs - this.t0PerfMs - videoStartOffsetMs);
+    const traceLines = rows.map((r) => JSON.stringify(r));
+
     return {
       rawBlob,
       overlayBlob,
-      liveTraceJsonl: this.traceLines.join("\n") + (this.traceLines.length ? "\n" : ""),
-      frameCount: this.traceLines.length,
+      liveTraceJsonl: traceLines.join("\n") + (traceLines.length ? "\n" : ""),
+      frameCount: traceLines.length,
       durationMs: Math.round(durationMs),
       width: this.width,
       height: this.height,
-      flags: [...this.flags],
+      flags,
       meta: {
         ...this.opts.meta,
-        t0EpochMs: this.t0EpochMs,
+        t0EpochMs: this.t0EpochMs + videoStartOffsetMs,
+        videoStartOffsetMs: Math.round(videoStartOffsetMs),
         durationMs: Math.round(durationMs),
         width: this.width,
         height: this.height,
         mirrorX: this.opts.getMirrorX(),
-        traceFrames: this.traceLines.length,
-        userFlags: [...this.flags],
+        traceFrames: traceLines.length,
+        userFlags: flags,
       },
     };
   }

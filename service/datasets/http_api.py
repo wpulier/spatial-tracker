@@ -24,6 +24,8 @@ from .schemas import list_schemas
 from .spotcheck_cli import build_spotcheck_sample, render_spotcheck_html, score_spotcheck_answers
 from .clip_status import read_json
 from .label_page import render_label_page
+from .prepare import prepare_frames
+from .runs import add_run, list_runs, score_all_runs, score_run
 from .studies import (
     add_request,
     append_log,
@@ -121,6 +123,10 @@ class DatasetHttpApi:
         self._jobs_lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._hub_identity = _probe_hub_git_identity()
+        self._scoring: dict[str, str] = {}
+        self._scoring_lock = threading.Lock()
+        # Gold locked or promoted: score every run on that clip in the background (node, outside the vault lock).
+        self.vault.gold_listeners.append(lambda d, stage: self._schedule_scoring(d, stage))
 
     def _emit_event(self, event: str, payload: dict[str, Any]) -> None:
         if self._broadcast is not None:
@@ -296,6 +302,83 @@ class DatasetHttpApi:
                 handler.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    # ── Runs (docs/QA_STUDIES.md): what the app did on a clip, scored against its gold ────────────
+
+    def _score_clip_now(self, d: Path, stage: str, run_id: str | None = None) -> list[dict[str, Any]]:
+        results = [score_run(d, run_id, stage)] if run_id else score_all_runs(d, stage)
+        graded = ", ".join(f"{r['runId']}={r.get('grade')}" for r in results if r.get("ok"))
+        self.vault._changed(d, stage, "runs_scored" if graded else None, grades=graded or None)
+        self._emit_event("datasets_updated", {"datasetId": d.name, "action": "runs_scored"})
+        return results
+
+    def _schedule_scoring(self, d: Path, stage: str, run_id: str | None = None) -> str:
+        key = d.name
+        with self._scoring_lock:
+            if self._scoring.get(key) == "running" and not run_id:
+                return "already scoring"
+            self._scoring[key] = "running"
+
+        def work() -> None:
+            try:
+                self._score_clip_now(d, stage, run_id)
+            finally:
+                with self._scoring_lock:
+                    self._scoring[key] = "done"
+
+        threading.Thread(target=work, name=f"score-runs-{key}", daemon=True).start()
+        return "queued"
+
+    def _runs_get(self, handler: Any, stage: str, d: Path) -> None:
+        from .clip_status import clip_status
+
+        locked = clip_status(d, stage)["labelsLocked"]
+        runs = list_runs(d, stage)
+        if not locked:  # blind gold pass: no scores until a person locks the labels
+            runs = [{k: r.get(k) for k in ("id", "kind", "label", "approach", "createdAt")} for r in runs]
+        handler._send_json({"ok": True, "labelsLocked": locked, "scoring": self._scoring.get(d.name), "runs": runs})
+
+    def _runs_post(self, handler: Any, stage: str, d: Path, parts: list[str], query: dict[str, list[str]]) -> None:
+        from .clip_status import clip_status
+
+        wait = (query.get("wait") or ["0"])[0] in ("1", "true")
+        if len(parts) == 3 and parts[2] == "score":
+            if not clip_status(d, stage)["labelsLocked"]:
+                handler._send_json({"ok": False, "error": "Labels aren't locked yet; runs are scored once a person confirms gold."}, HTTPStatus.CONFLICT)
+                return
+            if wait:
+                handler._send_json({"ok": True, "results": self._score_clip_now(d, stage)})
+            else:
+                handler._send_json({"ok": True, "scoring": self._schedule_scoring(d, stage)})
+            return
+        ctype = (handler.headers.get("Content-Type") or "").lower()
+        try:
+            if ctype.startswith("multipart/form-data"):
+                clen = int(handler.headers.get("Content-Length") or "0")
+                if clen <= 0 or clen > MAX_INGEST_BYTES:
+                    raise ValueError(f"Invalid upload size ({clen} bytes)")
+                fields = parse_multipart_form(handler.headers.get("Content-Type") or "", handler.rfile.read(clen))
+                spec = json.loads(fields["run"][1].decode("utf-8", "replace")) if "run" in fields else {}
+                trace_text = fields["trace"][1].decode("utf-8", "replace") if "trace" in fields else None
+                overlay = (fields["overlay"][0] or "overlay.mp4", fields["overlay"][1]) if "overlay" in fields and fields["overlay"][1] else None
+                doc = add_run(d, spec, trace_text=trace_text, overlay=overlay)
+            else:
+                clen = int(handler.headers.get("Content-Length") or "0")
+                raw_b = handler.rfile.read(min(max(0, clen), 64_000_000)) if clen > 0 else b"{}"
+                body = json.loads(raw_b.decode("utf-8", "replace") or "{}")
+                doc = add_run(d, body if isinstance(body, dict) else {})
+        except (ValueError, KeyError) as exc:
+            handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.vault._changed(d, stage, "run_added", run=doc["id"], kind=doc["kind"], approach=doc.get("approach"))
+        if not clip_status(d, stage)["labelsLocked"]:
+            scoring = "waiting for gold labels"
+        elif wait:
+            self._score_clip_now(d, stage, doc["id"])
+            scoring = "scored"
+        else:
+            scoring = self._schedule_scoring(d, stage, doc["id"])
+        handler._send_json({"ok": True, "run": doc, "scoring": scoring}, HTTPStatus.CREATED)
+
     # ── QA studies (docs/QA_STUDIES.md) ─────────────────────────────────────────────────────────
 
     def _send_html(self, handler: Any, doc: str, ctype: str = "text/html; charset=utf-8") -> None:
@@ -337,6 +420,12 @@ class DatasetHttpApi:
             events_doc=read_json(d / "events.json"),
             how_to=labels.get("howTo") or ((study or {}).get("question") and f"Study question: {study['question']}"),
             expected_counts=manifest.get("studyRequestCounts") if isinstance(manifest.get("studyRequestCounts"), dict) else None,
+            notice=(
+                "This clip has frame-by-frame labels (timeline.json). Windows confirmed here replace them as gold; "
+                "to keep the frame labels, pass the spot-check instead: /api/datasets/" + dataset_id + "/spotcheck"
+            )
+            if (d / "timeline.json").is_file() and not (d / "events.json").is_file()
+            else None,
             status=st["status"],
             reasons=st["reasons"],
             locked=bool(st["labelsLocked"]),
@@ -552,6 +641,18 @@ class DatasetHttpApi:
             handler.wfile.write(html_doc)
             return True
 
+        if len(parts) == 2 and parts[1] == "runs":
+            try:
+                found = self.vault.find_dataset(dataset_id)
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{dataset_id}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            self._runs_get(handler, found[0], found[1])
+            return True
+
         if len(parts) == 2 and parts[1] in ("page", "label", "record"):
             try:
                 found = self.vault.find_dataset(dataset_id)
@@ -578,6 +679,16 @@ class DatasetHttpApi:
                 from .studies import clip_record
 
                 handler._send_json({"ok": True, "clip": _redact_clip(clip_record(d, stage))})
+                return True
+            where = study_of_clip(d, self.vault.root)
+            mode = ((load_study(d.parent.parent) or {}).get("labels") or {}).get("mode") if where else None
+            if mode == "frame_exact":
+                # Frame-by-frame gold comes from the blind spot-check, not from windows.
+                handler.send_response(HTTPStatus.FOUND)
+                handler._send_cors_pna()
+                handler.send_header("Location", f"/api/datasets/{urllib.parse.quote(dataset_id)}/spotcheck")
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
                 return True
             self._send_html(handler, self._label_page(dataset_id, stage, d))
             return True
@@ -718,6 +829,21 @@ class DatasetHttpApi:
 
         rest = path[len("/api/datasets/"):]
         parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
+        if len(parts) in (2, 3) and parts[1] == "runs":
+            try:
+                found = self.vault.find_dataset(parts[0])
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{parts[0]}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            self._runs_post(handler, found[0], found[1], parts, query)
+            return True
+        if len(parts) == 2 and parts[1] == "prepare":
+            res = prepare_frames(self.vault, parts[0])
+            handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+            return True
         if len(parts) != 2:
             handler._send_json({"ok": False, "error": "Unknown dataset POST route"}, HTTPStatus.NOT_FOUND)
             return True

@@ -469,11 +469,11 @@ class TestDatasetVaultAndEvaluator(unittest.TestCase):
             [
                 "node",
                 "--test",
-                *(str(repo_root / "scripts" / "lib" / f) for f in ("qa-v4-core.test.mjs", "thesis-check.test.mjs", "clip-status.test.mjs")),
+                *(str(repo_root / "scripts" / "lib" / f) for f in ("qa-v4-core.test.mjs", "thesis-check.test.mjs", "clip-status.test.mjs", "infer-spec.test.mjs", "scorers.test.mjs")),
             ],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
             check=False,
         )
         self.assertEqual(proc.returncode, 0, f"node QA tests failed:\n{proc.stdout}\n{proc.stderr}")

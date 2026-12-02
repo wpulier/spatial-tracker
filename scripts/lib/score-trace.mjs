@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { evaluateDatasetTraceCanonical, SCORER_VERSION } from "./in-out-matcher.mjs";
+import { getScorer } from "./scorers/index.mjs";
 
 function parseTraceText(text) {
   const trimmed = String(text || "").trim();
@@ -44,6 +45,7 @@ function main() {
   let modelsUsed = {};
   let notes = "";
   let runId = null;
+  let scorerName = null;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -59,6 +61,7 @@ function main() {
       }
     } else if (a === "--notes" && args[i + 1]) notes = args[++i];
     else if (a === "--run-id" && args[i + 1]) runId = args[++i];
+    else if (a === "--scorer" && args[i + 1]) scorerName = args[++i];
     else if (a === "--version") {
       console.log(SCORER_VERSION);
       return;
@@ -80,6 +83,15 @@ function main() {
     traceText = fs.readFileSync(0, "utf8");
   }
   const traceRows = parseTraceText(traceText);
+
+  // Study runs (docs/QA_STUDIES.md): the study's scorer, plus what the review workstation draws.
+  if (scorerName) {
+    const scorer = getScorer(scorerName);
+    const result = scorer.score({ traceRows, eventsJson, timelineJson, sourceLabel, modelsUsed, runId });
+    const workstation = scorer.toWorkstation(result, traceRows, { eventsJson });
+    process.stdout.write(JSON.stringify({ ...result, workstation }));
+    return;
+  }
 
   const evalDoc = evaluateDatasetTraceCanonical({
     traceRows,

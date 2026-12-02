@@ -35,7 +35,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <div class="dim">status: <b id="status">__STATUS__</b> · <a id="pageLink" href="#">recording page</a></div></div>
 <ul id="reasons" class="dim" style="margin:8px 0 0;font-size:12.5px"></ul>
 <p class="rule" style="margin:10px 0 0">Original video only. The overlay, the live trace and every score stay hidden until you lock these labels, so the gold standard isn't shaped by what the system did.</p>
-<p class="dim" style="margin:8px 0 0">__HOWTO__</p></div>
+<p class="dim" style="margin:8px 0 0">__HOWTO__</p>__NOTICE__</div>
 <div class="stage">
 <div class="card"><video id="v" src="__VIDEO__" controls playsinline preload="auto"></video>
 <div class="row" style="margin-top:10px">
@@ -53,6 +53,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <div class="row" style="margin-top:8px"><label class="dim">Drafted from <input id="drafted" style="width:220px"></label></div>
 <div class="row" style="margin-top:8px"><label class="dim">Your name <input id="who" style="width:160px" placeholder="person, not an agent"></label></div>
 <div class="row" style="margin-top:10px"><button id="save">Save draft</button><button class="primary" id="confirm" disabled>Confirm all &amp; lock</button>
+<button id="none" title="A person watched the whole clip and nothing in it should trigger anything (negative control)">Nothing happens in this clip</button>
 <button id="promote" style="display:none">Promote to gold</button></div>
 <p id="msg" style="margin:8px 0 0"></p></div></div>
 </main>
@@ -96,7 +97,10 @@ function render(){
   if (!windows.length) tb.innerHTML = '<tr><td colspan="5" class="dim">No windows yet. Mark IN and OUT on the video.</td></tr>';
   sync();
 }
-function sync(){ $('confirm').disabled = !windows.length || !windows.every(w => w.checked && w.endSec > w.startSec); }
+function sync(){
+  $('confirm').disabled = !windows.length || !windows.every(w => w.checked && w.endSec > w.startSec);
+  $('none').style.display = windows.length ? 'none' : '';
+}
 let stopAt = null;
 function playWindow(w){ v.currentTime = Math.max(0, w.startSec - 0.5); stopAt = w.endSec + 0.5; v.play(); }
 v.addEventListener('timeupdate', () => { $('tc').textContent = fmt(v.currentTime) + ' s'; if (stopAt !== null && v.currentTime >= stopAt) { v.pause(); stopAt = null; } });
@@ -144,7 +148,7 @@ $('promote').onclick = async () => {
   else { const r = await fetch(D.pageUrl.replace(/page$/, 'record')).then(x => x.json()).catch(() => null);
          if (r && r.clip) showStatus(r.clip.status.status, r.clip.status.reasons); }
 };
-async function save(confirmAll){
+async function save(confirmAll, noEvents = false){
   const who = $('who').value.trim();
   if (!confirmAll && locked && !unlockArmed) { unlockArmed = true; msg('These labels are locked (gold). Saving edits unlocks them until a person confirms again. Click again to save.', 'bad'); return; }
   unlockArmed = false;
@@ -154,7 +158,9 @@ async function save(confirmAll){
   const doc = {...D.events, draftedFrom: drafted, durationSec: isFinite(v.duration) && v.duration > 0 ? +v.duration.toFixed(3) : (D.durationSec || D.events.durationSec),
     windows: windows.map(({checked, ...w}) => confirmAll ? {...w, confirmed: true, confirmedBy: who} : {...w, confirmed: false, confirmedBy: undefined})};
   if (confirmAll) doc.confirmedBy = who; else delete doc.confirmedBy;
+  if (noEvents) { doc.windows = []; doc.confirmedNoEvents = true; } else delete doc.confirmedNoEvents;
   const counts = {}; document.querySelectorAll('[data-count]').forEach(i => { if (i.value !== '') counts[i.dataset.count] = +i.value; });
+  if (noEvents) D.kinds.forEach(k => { counts[k] = 0; });
   if (Object.keys(counts).length) doc.scriptedCounts = counts; else delete doc.scriptedCounts;
   const res = await fetch(D.saveUrl, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(doc)});
   const body = await res.json().catch(() => ({}));
@@ -166,6 +172,7 @@ async function save(confirmAll){
 }
 $('save').onclick = () => save(false);
 $('confirm').onclick = () => save(true);
+$('none').onclick = () => save(true, true);
 render();
 </script></body></html>
 """
@@ -186,6 +193,7 @@ def render_label_page(
     locked: bool = False,
     duration_sec: float | None = None,
     expected_counts: dict[str, int] | None = None,
+    notice: str | None = None,
 ) -> str:
     events = dict(events_doc or {})
     events.setdefault("windows", [])
@@ -210,6 +218,7 @@ def render_label_page(
         "__STATUS__": html.escape(status),
         "__HOWTO__": html.escape(how_to or "Mark each window from where the action starts (IN) to where it ends (OUT)."),
         "__VIDEO__": html.escape(video_url),
+        "__NOTICE__": f'<p class="rule" style="margin:8px 0 0">{html.escape(notice)}</p>' if notice else "",
         "__DATA__": json.dumps(data).replace("</", "<\\/"),
     }
     out = TEMPLATE

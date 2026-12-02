@@ -107,7 +107,9 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             or (duration_sec > 0 and e > duration_sec + 0.5)
         ):
             bad_windows += 1
-    c2_pass = len(windows) > 0 and bad_windows == 0
+    # A clip a person confirmed has no events (negative control) passes with zero windows.
+    no_events = len(windows) == 0 and bool(doc.get("confirmedNoEvents"))
+    c2_pass = (len(windows) > 0 and bad_windows == 0) or no_events
     checks.append(
         {
             "id": "events_valid",
@@ -134,7 +136,9 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             unconfirmed += 1
         else:
             reviewers.add(w_rev)
-    c3_pass = len(windows) > 0 and unconfirmed == 0
+    c3_pass = (len(windows) > 0 and unconfirmed == 0) or (
+        no_events and bool(doc_reviewer) and doc_reviewer.lower() not in ("agent", "auto", "ai")
+    )
     checks.append(
         {
             "id": "human_confirmed_windows",

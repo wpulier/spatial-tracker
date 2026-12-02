@@ -617,6 +617,17 @@ export function matchIdealVsActualInOut(idealSpec, actualTimeline, opts = {}) {
  * Computes a single 0..100 composite quality score for ranking candidate models/configs
  * across both offline and real-Chrome runs (penalizing 0H dropouts, flickers, and false clicks!).
  */
+/**
+ * Headline grade for a composite score against gold (A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F below).
+ * Display only: promotion verdicts come from goal-evaluator, never from the grade.
+ */
+export function gradeOf(composite) {
+  if (composite === null || composite === undefined || composite === "") return null;
+  const n = Number(composite);
+  if (!Number.isFinite(n)) return null;
+  return n >= 90 ? "A" : n >= 80 ? "B" : n >= 70 ? "C" : n >= 60 ? "D" : "F";
+}
+
 export function computeCompositeQualityScore(metrics) {
   const f1 = Number(metrics.debouncedMacroF1 ?? 0); // 0..100
   const lagF1 = Number(metrics.lagAlignedMacroF1 ?? f1);
@@ -1199,6 +1210,7 @@ export function evaluateDatasetTraceCanonical({
       recipeSnapshot: recipeSnapshot || null,
       notes: notes || "",
       compositeScore,
+      grade: gradeOf(compositeScore),
       metrics: {
         frameAccuracy: null,
         macroF1: null,
@@ -1406,6 +1418,7 @@ export function evaluateDatasetTraceCanonical({
     recipeSnapshot: recipeSnapshot || null,
     notes: notes || "",
     compositeScore,
+    grade: gradeOf(compositeScore),
     metrics: {
       frameAccuracy: frameEval.strict?.frameAccuracy ?? 0,
       macroF1: frameEval.strict?.macroF1 ?? 0,

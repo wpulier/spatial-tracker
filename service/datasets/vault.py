@@ -26,6 +26,7 @@ from router.engine_router import resolve_tracker_data_dir
 
 from .clip_status import clip_status
 from .rubric import evaluate_rubric
+from .runs import ensure_as_recorded_run
 from .studies import (
     append_log,
     attach_clip,
@@ -117,6 +118,9 @@ def labels_locked(d: Path, label_mode: str) -> bool:
 def events_confirmed_by_person(ev_doc: dict[str, Any]) -> bool:
     wins = ev_doc.get("windows") if isinstance(ev_doc.get("windows"), list) else []
     doc_rev = str(ev_doc.get("confirmedBy") or "").strip()
+    if not wins:
+        # A person watched it and confirmed nothing happens (empty room, bystander only, negative control).
+        return bool(ev_doc.get("confirmedNoEvents")) and bool(doc_rev) and doc_rev.lower() not in ("agent", "auto", "ai")
     return bool(wins) and all(
         isinstance(w, dict)
         and bool(w.get("confirmed"))
@@ -147,44 +151,69 @@ def _status_summary(d: Path, stage: str) -> dict[str, Any]:
     return {k: st[k] for k in ("status", "reasons", "blockers", "notes", "labelMode", "labelsFile", "labelsSha256", "labelsLocked")}
 
 
-def _start_playback_copy(d: Path, raw: Path) -> None:
-    """Browser recordings (WebM) often can't be seeked frame by frame. Make a seekable playback.mp4 of
-    the same footage (no overlay) in the background, keeping the original timestamps; Forge may redo it."""
-    if raw.suffix.lower() != ".webm" or (d / "playback.mp4").exists():
+GOLD_EVENTS = {"labels_locked", "promoted_verified", "spotcheck"}
+
+
+def _is_seekable_h264(video: Path) -> bool:
+    probe = shutil.which("ffprobe")
+    if not probe or video.suffix.lower() != ".mp4":
+        return False
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            [probe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(video)],
+            capture_output=True, text=True, timeout=15,
+        ).stdout.strip()
+        return out == "h264"
+    except Exception:
+        return False
+
+
+def _start_playback_copy(d: Path, src: Path, out_name: str) -> None:
+    """Browser recordings (WebM) and phone footage (HEVC .mov) often can't be stepped frame by frame
+    in a browser. Make a seekable H.264 copy of the same footage in the background, keeping the
+    original timestamps. The original file is never touched; frame prep may redo the copy."""
+    if (d / out_name).exists():
         return
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return
 
     def run() -> None:
-        tmp = d / "playback.tmp.mp4"
+        if _is_seekable_h264(src):
+            return
+        tmp = d / (out_name + ".tmp.mp4")
         try:
             import subprocess
 
             res = subprocess.run(
-                [ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-an", "-fps_mode", "passthrough",
+                [ffmpeg, "-y", "-loglevel", "error", "-i", str(src), "-an", "-fps_mode", "passthrough",
                  "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-g", "15", "-bf", "0",
                  "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
                 capture_output=True,
-                timeout=600,
+                timeout=900,
             )
-            if res.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0 and not (d / "playback.mp4").exists():
-                tmp.replace(d / "playback.mp4")
+            if res.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0 and not (d / out_name).exists():
+                tmp.replace(d / out_name)
         except Exception:
             pass
         finally:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
 
-    threading.Thread(target=run, name=f"playback-copy-{d.name}", daemon=True).start()
+    threading.Thread(target=run, name=f"playback-copy-{d.name}-{out_name}", daemon=True).start()
 
 
 class DatasetVault:
     """Thread-safe manager for ~/.spatial-tracker/datasets/."""
 
+    gold_listeners: list[Any]
+
     def __init__(self, root: Path | None = None) -> None:
         self.root = resolve_datasets_dir(root)
         self._lock = threading.RLock()
+        self.gold_listeners = []
         self.ensure_layout()
 
     @property
@@ -208,6 +237,12 @@ class DatasetVault:
         with self._lock:
             for st in STAGES:
                 cand = self.root / st / cid
+                if cand.is_symlink():
+                    # Alias left where a clip used to live before it was adopted into a study.
+                    real = cand.resolve()
+                    if real.is_dir():
+                        return clip_stage(real), real
+                    continue
                 if cand.is_dir():
                     return st, cand
             in_study = find_study_clip(self.root, cid)
@@ -223,6 +258,13 @@ class DatasetVault:
             refresh_for_clip(self.root, d, stage)
         except Exception:
             pass
+        # Gold just changed: whoever scores runs (the hub's background jobs) rescores this clip.
+        if event in GOLD_EVENTS:
+            for listener in list(self.gold_listeners):
+                try:
+                    listener(d, stage)
+                except Exception:
+                    pass
 
     def _detect_media_files(self, d: Path) -> dict[str, str | None]:
         raw_file = None
@@ -496,7 +538,7 @@ class DatasetVault:
                 sdir = self.root / st
                 if not sdir.is_dir():
                     continue
-                dirs = [p for p in sdir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+                dirs = [p for p in sdir.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")]
                 dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
                 for d in dirs:
                     item = self._summarize_dir(st, d)
@@ -718,7 +760,10 @@ class DatasetVault:
             )
             if study_d is not None:
                 attach_clip(study_d, cid, request_id=request_id, by=str(sm.get("recordedBy") or ""))
-            _start_playback_copy(target, raw_dest)
+            ensure_as_recorded_run(target)
+            _start_playback_copy(target, raw_dest, "playback.mp4")
+            if ov_dest is not None:
+                _start_playback_copy(target, ov_dest, "overlay_playback.mp4")
             self._changed(target, "untagged")
             return self._summarize_dir("untagged", target)
 
@@ -766,6 +811,12 @@ class DatasetVault:
                 raise FileExistsError(f"{dest} already exists")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(d), str(dest))
+            # Leave an alias at the old path so links made before the move (QA ledger media,
+            # review pages, scripts that build paths) keep working. Listings skip aliases.
+            try:
+                os.symlink(dest, d, target_is_directory=True)
+            except OSError:
+                pass
             manifest_path = dest / "manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {"id": dest.name}
             manifest["stage"] = stage

@@ -56,6 +56,7 @@ import {
   evaluateGoalAbsolute,
 } from "./lib/goal-evaluator.mjs";
 import { judgeThesis, slimTraceRows } from "./lib/thesis-check.mjs";
+import { buildInferSpec } from "./lib/infer-spec.mjs";
 
 const REPLAYABLE_PURE_TS_FILES = new Set([
   "src/processors/gesture-engine.ts",
@@ -89,6 +90,7 @@ function parseArgs(argv) {
     thesisPath: null,
     clipStatus: false,
     studyRef: null,
+    baseline: false,
     approach: null,
     change: null,
     by: null,
@@ -155,6 +157,8 @@ function parseArgs(argv) {
       opts.clipStatus = true;
     } else if (arg === "--study") {
       opts.studyRef = String(argv[++i] || "").trim();
+    } else if (arg === "--baseline") {
+      opts.baseline = true;
     } else if (arg === "--approach") {
       opts.approach = String(argv[++i] || "").trim() || null;
     } else if (arg === "--change") {
@@ -203,7 +207,7 @@ function parseArgs(argv) {
       positional.push(arg);
     }
   }
-  if (!positional[0] && !opts.suite && !opts.vaultVerified && !opts.goalPath && !opts.clipStatus) {
+  if (!positional[0] && !opts.suite && !opts.vaultVerified && !opts.goalPath && !opts.clipStatus && !opts.baseline) {
     printUsage();
     process.exit(1);
   }
@@ -221,6 +225,7 @@ function printUsage() {
   node scripts/eval-footage.mjs --suite <suite.json> [options]
   node scripts/eval-footage.mjs --vault-verified [options]
   node scripts/eval-footage.mjs --clip-status [--study <project/surface/study>] [--json]
+  node scripts/eval-footage.mjs --study <project/surface/study> --baseline [--goal <goal.json> | --recipe <recipe.json>]
   node scripts/eval-footage.mjs --goal <goal.json> --study <project/surface/study> --approach <id> [--candidate <recipe.json>] [--thesis <thesis.json>]
 
 Options:
@@ -237,6 +242,8 @@ Options:
   --landmarks-cache <f>   Scratch analysis: replay this exact eval-cache file, or <datasetId>=<file> in goal mode (never promotable)
   --vault-verified        Evaluate all verified train datasets from ~/.spatial-tracker/datasets/verified/
   --clip-status           List every vault clip as VALID / INCOMPLETE / INVALID with the reasons (no scoring)
+  --baseline              With --study: replay each clip with the project's current defaults (from --goal or --recipe)
+                          and store it on the hub as run replay-defaults; graded once the clip's gold is locked
   --study <p/s/study>     Score that QA study's footage instead of the goal's clip list, and log the run to the study
                           as an experiment (docs/QA_STUDIES.md). --approach <id> names the approach being tried,
                           --change says what kind of change it is (settings, code, swap model, stack model, gesture)
@@ -258,12 +265,12 @@ Options:
   --json                  Print full JSON report to stdout`);
 }
 
-function resolveDataset(inputPath) {
+function resolveDataset(inputPath, { allowUnlabeled = false } = {}) {
   const ref = resolveDatasetRef(inputPath);
   const datasetDir = ref.dir;
   const timelinePath = ref.timelinePath;
   const eventsPath = ref.eventsPath;
-  if (!timelinePath && !eventsPath) {
+  if (!timelinePath && !eventsPath && !allowUnlabeled) {
     throw new Error(`Could not locate timeline.json, gesture_timeline.json, or events.json under ${inputPath}`);
   }
   const timeline = timelinePath ? JSON.parse(fs.readFileSync(timelinePath, "utf8")) : null;
@@ -494,29 +501,6 @@ function inspectRawHandGeometry(rawHand, aspectRatio = 16 / 9) {
   return { pad2d, tip2d, tip3d, dzNorm };
 }
 
-function buildInferSpec(engineId, fullStack = false, recipe = null) {
-  const recEngines = recipe?.modelOverrides || {};
-  const recParams = recipe?.modelParamOverrides || {};
-  if (fullStack) {
-    const engines = {
-      hands: engineId,
-      face: recEngines.face || "backend:apple-vision-face",
-      depth: recEngines.depth || "backend:da2-coreml",
-      subjects: recEngines.subjects || "backend:botsort",
-    };
-    const modelParams = {
-      subjects: { operatorLockMode: "auto-active", maxSubjects: 4 },
-      ...recParams,
-    };
-    return { tasks: ["hands", "face", "depth", "subjects"], engines, modelParams };
-  }
-  const engines = { hands: engineId };
-  const modelParams = {};
-  if (recParams[engineId]) modelParams[engineId] = recParams[engineId];
-  if (recParams.hands) modelParams.hands = recParams.hands;
-  return { tasks: ["hands"], engines, modelParams };
-}
-
 function getCachePath(datasetDir, totalFrames, inferSpec, trackingCodeHash) {
   const dirHash = crypto.createHash("sha1").update(datasetDir).digest("hex").slice(0, 8);
   const baseName = slugify(path.basename(datasetDir));
@@ -547,11 +531,12 @@ async function extractOrLoadLandmarks({
   repoState = null,
   allowDirty = false,
   mirrored = false,
+  replayTasks = null,
 }) {
   const framesRows = (timeline.frames || []).slice(0, maxFrames || undefined);
   const totalFrames = framesRows.length;
   // Same mirror flag the live pipeline sends to the hub for this camera.
-  const inferSpec = { ...buildInferSpec(engineId, fullStack, recipe), ...(mirrored ? { mirrorX: true } : {}) };
+  const inferSpec = { ...buildInferSpec(engineId, fullStack, recipe, replayTasks), ...(mirrored ? { mirrorX: true } : {}) };
   const trackingCodeHash = repoState?.serviceCodeHash || "unknown";
   const cachePath = getCachePath(datasetDir, totalFrames, inferSpec, trackingCodeHash);
 
@@ -1078,6 +1063,14 @@ function replayAndScore({ sdk, timeline, cache, profileName, overrides = {}, rec
       leftPinchRatio: leftHandInfo?.pinchRatio ?? null,
       rightPinchRatio: rightHandInfo?.pinchRatio ?? null,
       rootCause: cause,
+      // Same per-hand shape as live recordings (dual-session-recorder), for hand-identity scorers.
+      hands: builtHands.map((h) => ({
+        id: h.id,
+        handedness: h.handedness,
+        score: Number((h.score ?? 0).toFixed(3)),
+        cx: Number((h.palmCenter?.x ?? 0.5).toFixed(4)),
+        cy: Number((h.palmCenter?.y ?? 0.5).toFixed(4)),
+      })),
     };
     trace.push(traceRow);
     frameDetails.push({
@@ -1549,16 +1542,18 @@ function loadTraceRows(tracePath) {
 }
 
 async function runSingleDataset(datasetInput, opts, sdk, baseline = null, extra = {}) {
-  const resolvedDs = resolveDataset(datasetInput);
+  const resolvedDs = resolveDataset(datasetInput, { allowUnlabeled: Boolean(extra.allowUnlabeled) });
   const { ref, datasetDir, eventsDoc, resolveFramePath } = resolvedDs;
   // Truth is the human-confirmed events.json when present; otherwise the frame-exact timeline.
   const eventWindowTruth = ref.labelMode === "event_windows" && Boolean(eventsDoc);
   const truthTimeline = eventWindowTruth ? null : resolvedDs.timeline;
-  if (!eventWindowTruth && !truthTimeline) {
+  // Baselines replay footage that has no labels yet: the trace is kept and scored once gold exists.
+  const labelled = eventWindowTruth || Boolean(truthTimeline);
+  if (!labelled && !extra.allowUnlabeled) {
     throw new Error(`Dataset '${ref.id}' has no labels (events.json or timeline.json).`);
   }
-  const timeline = eventWindowTruth
-    ? buildReplayTimelineForEventWindows(datasetDir, resolvedDs.timeline)
+  const timeline = eventWindowTruth || !labelled
+    ? buildReplayTimelineForEventWindows(datasetDir, labelled ? resolvedDs.timeline : null)
     : truthTimeline;
   const mirrored = Number(ref.evalDefaults?.mirror ?? 0) === 1;
   const idealSpec = extractIdealSegments(timeline);
@@ -1580,6 +1575,7 @@ async function runSingleDataset(datasetInput, opts, sdk, baseline = null, extra 
       refreshCache: opts.refreshCache,
       maxFrames: opts.maxFrames,
       fullStack: opts.fullStack,
+      replayTasks: opts.replayTasks || null,
       recipe,
       repoState,
       allowDirty: opts.allowDirty,
@@ -1616,6 +1612,13 @@ async function runSingleDataset(datasetInput, opts, sdk, baseline = null, extra 
     report.trackerCommit = repoState?.commit || null;
     report.recipeId = recipe?.id || null;
     report.feel = computeFeelMetricsFromTrace(report.trace);
+    if (!labelled) {
+      report.canonicalEval = null;
+      report.inOut = null;
+      report.compositeScore = null;
+      allReports.push(report);
+      continue;
+    }
     report.canonicalEval = evaluateDatasetTraceCanonical({
       traceRows: report.trace,
       timelineJson: truthTimeline,
@@ -1863,6 +1866,7 @@ async function runGoalSplit({ goalCtx, recipe, sdk, opts, repoState, split = "tr
     landmarksCache: opts.landmarksCache?.id ? opts.landmarksCache : null,
     profile: goal.replay?.profile || opts.profile,
     fullStack: goal.replay?.fullStack ?? opts.fullStack,
+    replayTasks: goal.replay?.tasks || opts.replayTasks || null,
   };
   const scenarioEvals = [];
   const evaluated = [];
@@ -2437,11 +2441,93 @@ async function runGoalMode(opts, repoState, cliRecipe) {
   return payload;
 }
 
+/**
+ * Baseline for a study's footage (docs/QA_STUDIES.md): replay each clip with the project's current
+ * defaults and store the result on the hub as run `replay-defaults`. Footage recorded outside the
+ * app has no run of its own; this is its starting comparison. The hub scores runs once gold is
+ * locked, so this works on footage that isn't labelled yet.
+ */
+async function runStudyBaseline(opts) {
+  const goalCtx = opts.goalPath ? loadGoalContext(opts.goalPath) : null;
+  const goal = goalCtx?.goal || {};
+  const repoState = getGitRepoState(REPO_ROOT);
+  const recipe = opts.recipePath ? loadRecipe(opts.recipePath) : goalCtx?.baselineRecipe || {};
+  const sdk = await loadSdkProcessors(REPO_ROOT, opts.adapterPath || goalCtx?.adapterPath);
+  const handsEngine = recipe?.modelOverrides?.hands || opts.engines[0];
+  const runOpts = {
+    ...opts,
+    engines: [handsEngine],
+    outDir: null,
+    sweep: false,
+    profile: goal.replay?.profile || opts.profile,
+    fullStack: goal.replay?.fullStack ?? opts.fullStack,
+    replayTasks: goal.replay?.tasks || opts.replayTasks || null,
+  };
+  const hub = opts.trackerUrl.replace(/\/+$/, "");
+  const refs = listVaultDatasets({ study: opts.studyRef });
+  if (!refs.length) throw new Error(`Study ${opts.studyRef} has no footage yet.`);
+  const results = [];
+  for (const ref of refs) {
+    const st = computeClipStatus(ref);
+    if (st.status === "INVALID") {
+      results.push({ id: ref.id, skipped: `INVALID: ${st.reasons[0]}` });
+      continue;
+    }
+    if (!fs.existsSync(path.join(ref.dir, "frames"))) {
+      const prep = await fetch(`${hub}/api/datasets/${encodeURIComponent(ref.id)}/prepare`, { method: "POST" }).then((r) => r.json()).catch((e) => ({ ok: false, error: String(e) }));
+      if (!prep.ok) {
+        results.push({ id: ref.id, skipped: `couldn't extract frames: ${prep.error || "hub unreachable"}` });
+        continue;
+      }
+    }
+    const reps = await runSingleDataset(ref.dir, runOpts, sdk, null, { recipe, repoState, allowUnlabeled: true });
+    const trace = reps[0]?.trace || [];
+    const body = {
+      runId: "replay-defaults",
+      kind: "replay",
+      approach: "current defaults",
+      config: {
+        recipeId: recipe?.id || null,
+        models: { hands: handsEngine, ...(recipe?.modelOverrides || {}) },
+        profile: runOpts.profile,
+        fullStack: runOpts.fullStack,
+        replayTasks: runOpts.replayTasks,
+      },
+      commits: { tracker: repoState.commit, project: goalCtx?.consumerRepoState?.commit || null },
+      trace,
+    };
+    const res = await fetch(`${hub}/api/datasets/${encodeURIComponent(ref.id)}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+      .then((r) => r.json())
+      .catch((e) => ({ ok: false, error: String(e) }));
+    results.push({ id: ref.id, rows: trace.length, stored: Boolean(res.ok), error: res.ok ? null : res.error, scoring: res.scoring || null });
+  }
+  if (opts.json) console.log(JSON.stringify({ study: opts.studyRef, results }, null, 2));
+  else {
+    console.log(`# Baseline for ${opts.studyRef} (current defaults, ${handsEngine})\n`);
+    for (const r of results) {
+      console.log(
+        r.skipped
+          ? `- ${r.id}: skipped (${r.skipped})`
+          : `- ${r.id}: ${r.rows} trace rows, ${r.stored ? `stored as run replay-defaults${r.scoring ? ` (${r.scoring})` : ""}` : `NOT stored: ${r.error}`}`,
+      );
+    }
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.studyRef) studyDirFor(opts.studyRef); // validates the reference early
-  if (opts.studyRef && !opts.clipStatus && !opts.goalPath) {
-    throw new Error("--study picks the footage; pair it with --goal <goal.json> (the checks to score) or --clip-status.");
+  if (opts.studyRef && !opts.clipStatus && !opts.goalPath && !opts.baseline) {
+    throw new Error("--study picks the footage; pair it with --goal <goal.json> (the checks to score), --baseline or --clip-status.");
+  }
+  if (opts.baseline) {
+    if (!opts.studyRef) throw new Error("--baseline needs --study <project/surface/study>.");
+    await runStudyBaseline(opts);
+    return;
   }
   if (opts.clipStatus) {
     const list = listVaultDatasets({ study: opts.studyRef }).map((ref) => computeClipStatus(ref));

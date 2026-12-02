@@ -90,6 +90,9 @@ def human_verified(d: Path, label_mode: str, events_doc: Any = None) -> bool:
         doc = events_doc if isinstance(events_doc, dict) else read_json(d / "events.json")
         wins = doc.get("windows") if isinstance(doc, dict) and isinstance(doc.get("windows"), list) else []
         doc_rev = (doc or {}).get("confirmedBy") if isinstance(doc, dict) else None
+        if not wins:
+            # A person watched the clip and confirmed nothing happens in it (a negative control).
+            return isinstance(doc, dict) and bool(doc.get("confirmedNoEvents")) and _is_person(doc_rev)
         return bool(wins) and all(
             isinstance(w, dict) and bool(w.get("confirmed")) and _is_person(w.get("confirmedBy") or doc_rev)
             for w in wins
