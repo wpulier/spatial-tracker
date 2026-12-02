@@ -847,6 +847,23 @@ export function DatasetsView({
                     {ds.labelsLocked && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">LABELS LOCKED</span>
                     )}
+                    {ds.clipStatus && (
+                      <span
+                        title={ds.clipStatus.reasons.join("\n") || "Gold: counts for QA"}
+                        className={`rounded px-1.5 py-0.5 ${
+                          ds.clipStatus.status === "VALID"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : ds.clipStatus.status === "INVALID"
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-white/[0.06] text-white/55"
+                        }`}
+                      >
+                        {ds.clipStatus.status === "VALID" ? "GOLD" : ds.clipStatus.status}
+                      </span>
+                    )}
+                    {ds.study && (
+                      <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-sky-300">{ds.study.surface}/{ds.study.id}</span>
+                    )}
                   </div>
                   {job?.status === "running" && (
                     <div className="mt-2">

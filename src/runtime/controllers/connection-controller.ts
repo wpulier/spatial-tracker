@@ -57,6 +57,8 @@ export class ConnectionController {
   public bridgeStarting = false;
   public bridgeLocalSupported = false;
   public backendEngines: RouterEngineDescriptor[] = [];
+  /** Bumped whenever the hub reports QA studies or vault clips changed; views refetch on change. */
+  public qaRevision = 0;
   public backendModels: BackendModelSlot[] = [];
   public installingModelKey: string | null = null;
 
@@ -356,6 +358,11 @@ export class ConnectionController {
                 }
               })
               .catch(() => {});
+            break;
+          case "studies_updated":
+          case "datasets_updated":
+            this.qaRevision += 1;
+            this.host.notify();
             break;
           case "projects_updated":
             void this.host.serviceClient

@@ -15,6 +15,29 @@ export interface FootageRequest {
   state?: "open" | "recorded" | "gold" | "closed";
 }
 
+export type StudyReadinessState = "empty" | "needs-gold" | "needs-baseline" | "ready";
+
+export interface StudyReadiness {
+  state: StudyReadinessState;
+  label: string;
+  next: string;
+  goldClips: number;
+  best: { runId: string; label?: string | null; mean: number; grade: string | null } | null;
+  asRecorded: { mean: number; grade: string | null } | null;
+}
+
+/** RAW: no labels · LABELLING: drafted, not confirmed · GOLD: VALID · INVALID: trust broken. */
+export type StudyClipChip = "RAW" | "LABELLING" | "GOLD" | "INVALID";
+
+export interface StudyClipSummary {
+  id: string;
+  title: string;
+  status: "VALID" | "INCOMPLETE" | "INVALID";
+  chip: StudyClipChip;
+  /** Only once the clip's labels are locked (blind gold pass). */
+  asRecordedGrade: string | null;
+}
+
 export interface StudySummary {
   projectId: string;
   surface: string;
@@ -27,6 +50,10 @@ export interface StudySummary {
   experimentCount: number;
   latestInsight?: string | null;
   labelKinds: string[];
+  labelMode?: "event_windows" | "frame_exact";
+  scorer?: string;
+  readiness?: StudyReadiness;
+  clips?: StudyClipSummary[];
 }
 
 export interface NewStudy {
@@ -37,7 +64,9 @@ export interface NewStudy {
   title?: string;
   success?: string;
   approaches?: Array<string | { label: string; change?: string; notes?: string }>;
-  labels?: { kinds?: string[]; howTo?: string };
+  labels?: { kinds?: string[]; howTo?: string; mode?: "event_windows" | "frame_exact" };
+  /** Study scorer (scripts/lib/scorers): gesture-events by default. */
+  scorer?: string;
   requests?: Array<{ ask: string; why?: string; expectedCounts?: Record<string, number> }>;
   by?: string;
 }
@@ -59,6 +88,63 @@ export function studyPageUrl(serviceUrl: string, s: { projectId: string; surface
 
 export function clipPageUrl(serviceUrl: string, clipId: string): string {
   return `${base(serviceUrl)}/api/datasets/${encodeURIComponent(clipId)}/page`;
+}
+
+/** Every study of a project (all its screens). Returns null when the hub predates studies or is unreachable. */
+export async function fetchProjectStudies(serviceUrl: string, projectId: string): Promise<StudySummary[] | null> {
+  try {
+    const res = await fetch(`${base(serviceUrl)}/api/studies?${new URLSearchParams({ projectId })}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok?: boolean; studies?: StudySummary[] };
+    return body.ok && Array.isArray(body.studies) ? body.studies : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AddFootageOptions {
+  projectId: string;
+  surface: string;
+  study: string;
+  file: Blob & { name?: string };
+  /** Was the footage mirrored like a selfie camera? Without it the clip can never reach gold. */
+  mirrorX: boolean;
+  /** What was performed, e.g. { select: "pinch-down" }; lets gesture A/B tests use matching footage only. */
+  performed?: Record<string, string>;
+  title?: string;
+  recordedBy?: string;
+}
+
+/**
+ * Add footage recorded outside the app to a study. It arrives with no run of its own (no live
+ * trace); a baseline replay or sim-live run gives it one.
+ */
+export async function addFootageToStudy(serviceUrl: string, opts: AddFootageOptions): Promise<{ ok: boolean; datasetId?: string; error?: string }> {
+  const name = opts.file.name || "footage.mp4";
+  const ext = (name.match(/\.(webm|mp4|mov|mkv)$/i)?.[1] || "mp4").toLowerCase();
+  const meta = {
+    title: opts.title || name.replace(/\.[^.]+$/, ""),
+    origin: "external-import",
+    schemaId: "hand-4state-v1",
+    projectId: opts.projectId,
+    surface: opts.surface,
+    study: opts.study,
+    mirrorX: opts.mirrorX,
+    ...(opts.performed && Object.keys(opts.performed).length ? { performed: opts.performed } : {}),
+    ...(opts.recordedBy ? { recordedBy: opts.recordedBy } : {}),
+  };
+  const form = new FormData();
+  form.append("meta", new Blob([JSON.stringify(meta)], { type: "application/json" }), "session_meta.json");
+  form.append("raw", opts.file, `raw.${ext}`);
+  try {
+    const res = await fetch(`${base(serviceUrl)}/api/datasets/ingest`, { method: "POST", body: form });
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; summary?: { id?: string }; error?: string };
+    return res.ok && body.ok && body.summary?.id
+      ? { ok: true, datasetId: body.summary.id }
+      : { ok: false, error: body.error || `Upload failed (HTTP ${res.status})` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Hub unreachable" };
+  }
 }
 
 /** Studies for one app screen. Returns [] when the hub is older than studies or unreachable. */

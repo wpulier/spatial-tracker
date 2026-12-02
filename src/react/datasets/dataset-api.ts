@@ -122,6 +122,18 @@ export interface DatasetSummary {
   bestEval?: DatasetEvalSummary | null;
   userFlagsCount: number;
   dirPath: string;
+  /** Gold status worked out from the clip's files (docs/QA_STUDIES.md §2), with the next step per blocker. */
+  clipStatus?: {
+    status: "VALID" | "INCOMPLETE" | "INVALID";
+    reasons: string[];
+    blockers?: { code: string; reason: string; fix: string; severity: "invalid" | "incomplete" }[];
+    labelsLocked?: boolean;
+    labelsSha256?: string | null;
+  };
+  /** The QA study the clip belongs to, if any. */
+  study?: { projectId: string; surface: string; id: string } | null;
+  /** Hub path of the clip's review page. */
+  pageUrl?: string;
 }
 
 export interface ForgeJobStatus {
