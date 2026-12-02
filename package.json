@@ -9,6 +9,7 @@
   },
   "files": [
     "src",
+    "manifest",
     "README.md"
   ],
   "exports": {

@@ -788,6 +788,8 @@ export interface RouterEngineDescriptor {
   tier?: EngineAvailabilityTier;
   /** Execution cadence lane on Apple Silicon / local router */
   lane?: EngineLane;
+  /** Execution worker pool on local router (`ane` | `inproc-fast` | `worker-onnx` | `worker-heavy`) */
+  workerPool?: "ane" | "inproc-fast" | "worker-onnx" | "worker-heavy";
   /** Optional 1-click download model key for POST /api/models/install */
   downloadKey?: string | null;
   setupCommand?: string;

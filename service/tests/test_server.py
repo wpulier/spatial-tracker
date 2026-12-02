@@ -1914,6 +1914,31 @@ class TrackerRouterServerTests(unittest.TestCase):
                 if proc is not None and proc.stderr is not None:
                     proc.stderr.close()
 
+    def test_manifest_single_source_of_truth_parity(self) -> None:
+        from router.manifest_loader import VALID_WORKER_POOLS, validate_registry_parity
+        from scripts.fetch_models import CATALOG
+
+        errors = validate_registry_parity(self.router.registry, CATALOG)
+        self.assertEqual(errors, [], f"Manifest parity errors: {errors}")
+
+        # Verify /api/router exposes workerPool + manifest-hydrated dimensionSupport
+        st, _hdrs, raw = self._req("GET", "/api/router")
+        self.assertEqual(st, 200)
+        data = json.loads(raw.decode("utf-8"))
+        engines = data.get("engines") or []
+        self.assertGreaterEqual(len(engines), 60)
+        by_id = {e["id"]: e for e in engines}
+        for e in engines:
+            self.assertIn(e.get("workerPool"), VALID_WORKER_POOLS, f"Invalid workerPool for {e['id']}")
+        self.assertEqual(by_id["backend:apple-vision-hands"]["workerPool"], "ane")
+        self.assertEqual(by_id["backend:opencv-clahe-gamma"]["workerPool"], "inproc-fast")
+        self.assertEqual(by_id["backend:depth-anything-v2-onnx"]["workerPool"], "worker-onnx")
+        self.assertEqual(by_id["backend:mlx-smolvlm2"]["workerPool"], "worker-heavy")
+        self.assertEqual(
+            by_id["backend:apple-vision-hands"].get("dimensionSupport", {}).get("hands:cursor"),
+            "native",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

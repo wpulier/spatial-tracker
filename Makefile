@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := tracker
-.PHONY: tracker studio studio-build stop status setup setup-apple setup-sota setup-all bench audit stress test check help
+.PHONY: tracker studio studio-build stop status setup setup-apple setup-sota setup-all manifest-sync manifest-check bench audit stress test check help
 
 TRACKER_PY := $(shell [ -x .venv-tracker/bin/python3 ] && echo .venv-tracker/bin/python3 || echo python3)
 SETUP_PY := $(shell command -v /opt/homebrew/bin/python3.12 || command -v /opt/homebrew/bin/python3.11 || command -v python3.12 || command -v python3.11 || command -v python3)
@@ -70,6 +70,14 @@ setup-all: setup-apple setup-sota
 	@.venv-tracker/bin/python3 service/scripts/fetch_models.py --all
 	@echo "All SOTA models & Studio ready! Run 'make' to launch http://127.0.0.1:8770/studio/"
 
+## Regenerate canonical manifest/spatial-tracker-manifest.json & src/core/generated-manifest.ts
+manifest-sync:
+	@$(TRACKER_PY) service/scripts/export_manifest.py
+
+## Verify manifest/spatial-tracker-manifest.json & src/core/generated-manifest.ts have zero drift
+manifest-check:
+	@$(TRACKER_PY) service/scripts/export_manifest.py --check
+
 ## Headless 12-domain backend benchmark scorecard
 bench:
 	@$(TRACKER_PY) service/scripts/benchmark_suite.py --runs 4
@@ -87,8 +95,9 @@ test:
 	@npm run test
 	@$(TRACKER_PY) -m unittest discover -s service/tests -v
 
-## Full verification: TypeScript typecheck + Vitest + Studio build + Python Router tests
+## Full verification: Manifest parity + TypeScript typecheck + Vitest + Studio build + Python Router tests
 check:
+	@$(MAKE) manifest-check
 	@npm run check
 	@npm run studio:build
 	@$(TRACKER_PY) -m unittest discover -s service/tests -v
