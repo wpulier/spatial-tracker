@@ -721,25 +721,18 @@ export function GymView({
                     </>
                   ) : (
                     <>
-                      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                      <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[10.5px]">
                         {activeSoloSuperpowers.length > 0 ? (
                           <>
-                            <span className="shrink-0 text-[10.5px] font-medium text-white/40">
-                              Unlocks
+                            <span className="shrink-0 font-medium text-white/38">
+                              Tracks
                             </span>
-                            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-                              {activeSoloSuperpowers.slice(0, 3).map((chip) => (
-                                <span
-                                  key={chip}
-                                  className="shrink-0 truncate rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-white/75"
-                                >
-                                  {chip}
-                                </span>
-                              ))}
-                            </div>
+                            <span className="min-w-0 truncate text-white/62">
+                              {activeSoloSuperpowers.slice(0, 3).join(" · ")}
+                            </span>
                           </>
                         ) : (
-                          <span className="min-w-0 truncate text-[10.5px] text-white/55">
+                          <span className="min-w-0 truncate text-white/55">
                             {activeSoloModelNote}
                           </span>
                         )}

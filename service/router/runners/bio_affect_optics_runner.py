@@ -16,6 +16,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 HSEMOTION_LABELS = ("anger", "contempt", "disgust", "fear", "happy", "neutral", "sad", "surprised")
 
@@ -99,8 +101,9 @@ class BioAffectOpticsRunner:
                 sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
                 self._ort_sessions[filename] = sess
                 return sess
-            except Exception:
+            except Exception as exc:
                 self._ort_failed.add(filename)
+                record_runner_load_error("BioAffectOpticsRunner", filename, exc)
                 return None
 
     def run_hsemotion(self, img_bgr: Any, face_bbox: dict[str, Any] | None = None) -> dict[str, Any] | None:

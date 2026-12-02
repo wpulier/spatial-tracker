@@ -17,6 +17,11 @@ import {
   classifyVisemeFromBlendshapes,
   computeBlendshapeAsymmetry,
 } from "./mediapipe-face.plugin";
+import {
+  MediaPipeFailureGuard,
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 type HolisticLandmarkerType = import("@mediapipe/tasks-vision").HolisticLandmarker;
 
@@ -38,6 +43,7 @@ export class MediaPipeHolisticPlugin implements BrowserEnginePlugin {
   private loading: Promise<void> | null = null;
   private lastError: string | null = null;
   private delegateLabel = "GPU";
+  private guard = new MediaPipeFailureGuard();
 
   isLoaded(): boolean {
     return this.landmarker !== null;
@@ -49,35 +55,60 @@ export class MediaPipeHolisticPlugin implements BrowserEnginePlugin {
 
   warmup(ctx: BrowserPluginContext): void {
     if (this.landmarker || this.loading || this.lastError) return;
-    ctx.setStatus(this.descriptor.id, "loading", "Downloading pinned HolisticLandmarker (553 pts)…");
+    ctx.setStatus(
+      this.descriptor.id,
+      "loading",
+      this.guard.forceCpu
+        ? "Loading HolisticLandmarker on CPU WASM…"
+        : "Downloading pinned HolisticLandmarker (553 pts)…",
+    );
     this.loading = (async () => {
       try {
         const { mp, fileset } = await ctx.loadVisionFileset();
         const modelPath = ctx.assets.holisticModelUrl ?? DEFAULT_MEDIAPIPE_MODELS.holistic;
         await ctx.runAsyncGuarded(async () => {
-          try {
-            this.landmarker = await mp.HolisticLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
-              runningMode: "VIDEO",
-              outputFaceBlendshapes: true,
-              outputPoseSegmentationMasks: true,
-            });
-            this.delegateLabel = "GPU";
-            ctx.setStatus(this.descriptor.id, "active", "Live · GPU (553 pts + person mask)");
-          } catch {
-            this.landmarker = await mp.HolisticLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
-              runningMode: "VIDEO",
-              outputFaceBlendshapes: true,
-              outputPoseSegmentationMasks: true,
-            });
-            this.delegateLabel = "CPU";
-            ctx.setStatus(this.descriptor.id, "active", "Live · CPU WASM (553 pts + person mask)");
+          if (!this.guard.forceCpu) {
+            try {
+              // MediaPipe @0.10.17 WebGL ML-Drift hits `UNIMPLEMENTED: No support of const` inside
+              // Holistic's `faceblendshapesgraph` when `outputFaceBlendshapes: true` on GPU.
+              // Disabling blendshapes on Holistic GPU keeps full 553-pt Pose+Hands+Face+Mask at 60fps!
+              this.landmarker = await mp.HolisticLandmarker.createFromOptions(fileset as never, {
+                baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
+                runningMode: "VIDEO",
+                outputFaceBlendshapes: false,
+                outputPoseSegmentationMasks: true,
+              });
+              this.delegateLabel = "GPU";
+              ctx.setStatus(this.descriptor.id, "active", "Live · GPU (553 pts + person mask)");
+              return;
+            } catch (gpuErr) {
+              this.guard.forceCpu = true;
+              recordBrowserDiagnosticEvent({
+                level: "warn",
+                source: this.descriptor.id,
+                event: "gpu_fallback_cpu",
+                message: `GPU init failed (${summarizeMediaPipeError(gpuErr)}); falling back to CPU WASM`,
+              });
+            }
           }
+          this.landmarker = await mp.HolisticLandmarker.createFromOptions(fileset as never, {
+            baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
+            runningMode: "VIDEO",
+            outputFaceBlendshapes: true,
+            outputPoseSegmentationMasks: true,
+          });
+          this.delegateLabel = "CPU";
+          ctx.setStatus(this.descriptor.id, "active", "Live · CPU WASM (553 pts + person mask)");
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Offline or WASM init failed";
+        const msg = summarizeMediaPipeError(err);
         this.lastError = msg;
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: this.descriptor.id,
+          event: "warmup_failed",
+          message: `HolisticLandmarker load failed: ${msg}`,
+        });
         ctx.setStatus(this.descriptor.id, "error", `Load failed: ${msg}`);
       } finally {
         this.loading = null;
@@ -116,6 +147,7 @@ export class MediaPipeHolisticPlugin implements BrowserEnginePlugin {
         this.landmarker!.detectForVideo(input.source as HTMLVideoElement, input.timestampMs),
       );
       const dt = performance.now() - t0;
+      this.guard.onSuccess();
       ctx.setStatus(this.descriptor.id, "active", `Live · ${dt.toFixed(1)}ms`, dt);
 
       const reqCats = input.requestedCategories;
@@ -349,13 +381,67 @@ export class MediaPipeHolisticPlugin implements BrowserEnginePlugin {
       }
 
       return patch;
-    } catch {
+    } catch (err) {
+      const decision = this.guard.onRuntimeError(this.descriptor.id, this.delegateLabel, err);
+      if (decision.action === "fallback-cpu" || decision.action === "trip-breaker") {
+        try {
+          this.landmarker?.close();
+        } catch {
+          // ignore close errors on broken graph
+        }
+        this.landmarker = null;
+        if (decision.action === "fallback-cpu") {
+          ctx.setStatus(this.descriptor.id, "loading", "WebGL graph error — switching to CPU WASM…");
+          this.warmup(ctx);
+          const status = {
+            requestedModelId: this.descriptor.id,
+            actualModelId: null,
+            runtimeTag: "WASM",
+            state: "warming" as const,
+            epoch: 0,
+            latencyMs: null,
+            reason: "Switching to CPU WASM after WebGL graph error…",
+            framesFromModel: 0,
+            signature: this.descriptor.signature,
+          };
+          return {
+            routingStatus: {
+              pose: { ...status },
+              hands: { ...status },
+              segmentation: { ...status },
+              face: { ...status },
+            },
+          };
+        }
+        this.lastError = decision.reason;
+        ctx.setStatus(this.descriptor.id, "error", decision.reason);
+        const status = {
+          requestedModelId: this.descriptor.id,
+          actualModelId: null,
+          runtimeTag: this.delegateLabel === "CPU" ? "WASM" : (this.descriptor.runtimeTag ?? "WebGL"),
+          state: "unavailable" as const,
+          epoch: 0,
+          latencyMs: null,
+          reason: decision.reason,
+          framesFromModel: 0,
+          signature: this.descriptor.signature,
+        };
+        return {
+          routingStatus: {
+            pose: { ...status },
+            hands: { ...status },
+            segmentation: { ...status },
+            face: { ...status },
+          },
+        };
+      }
       return null;
     }
   }
 
   flush(): void {
     this.lastError = null;
+    this.guard.resetTransient();
   }
 
   dispose(): void {

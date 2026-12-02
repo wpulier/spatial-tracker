@@ -9,6 +9,11 @@ import type {
   BrowserPluginContext,
 } from "../../core/plugin-types";
 import { buildSpatialHandFromLandmarks } from "../gesture-engine";
+import {
+  MediaPipeFailureGuard,
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 type GestureRecognizerType = import("@mediapipe/tasks-vision").GestureRecognizer;
 
@@ -29,6 +34,7 @@ export class MediaPipeGesturePlugin implements BrowserEnginePlugin {
   private appliedMaxHands = 2;
   private appliedMinConf = 0.5;
   private delegateLabel = "GPU";
+  private guard = new MediaPipeFailureGuard();
 
   isLoaded(): boolean {
     return this.recognizer !== null;
@@ -40,38 +46,60 @@ export class MediaPipeGesturePlugin implements BrowserEnginePlugin {
 
   warmup(ctx: BrowserPluginContext): void {
     if (this.recognizer || this.loading || this.lastError) return;
-    ctx.setStatus(this.descriptor.id, "loading", "Downloading MediaPipe GestureRecognizer…");
+    ctx.setStatus(
+      this.descriptor.id,
+      "loading",
+      this.guard.forceCpu
+        ? "Loading MediaPipe GestureRecognizer on CPU WASM…"
+        : "Downloading MediaPipe GestureRecognizer…",
+    );
     this.loading = (async () => {
       try {
         const { mp, fileset } = await ctx.loadVisionFileset();
         await ctx.runAsyncGuarded(async () => {
-          try {
-            this.recognizer = await mp.GestureRecognizer.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: DEFAULT_GESTURE_RECOGNIZER_URL, delegate: "GPU" },
-              runningMode: "VIDEO",
-              numHands: this.appliedMaxHands,
-              minHandDetectionConfidence: this.appliedMinConf,
-              minHandPresenceConfidence: this.appliedMinConf,
-              minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.15),
-            });
-            this.delegateLabel = "GPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · GPU delegate (up to ${this.appliedMaxHands} hands, 7 signs)`);
-          } catch {
-            this.recognizer = await mp.GestureRecognizer.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: DEFAULT_GESTURE_RECOGNIZER_URL, delegate: "CPU" },
-              runningMode: "VIDEO",
-              numHands: this.appliedMaxHands,
-              minHandDetectionConfidence: this.appliedMinConf,
-              minHandPresenceConfidence: this.appliedMinConf,
-              minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.15),
-            });
-            this.delegateLabel = "CPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM fallback (up to ${this.appliedMaxHands} hands, 7 signs)`);
+          if (!this.guard.forceCpu) {
+            try {
+              this.recognizer = await mp.GestureRecognizer.createFromOptions(fileset as never, {
+                baseOptions: { modelAssetPath: DEFAULT_GESTURE_RECOGNIZER_URL, delegate: "GPU" },
+                runningMode: "VIDEO",
+                numHands: this.appliedMaxHands,
+                minHandDetectionConfidence: this.appliedMinConf,
+                minHandPresenceConfidence: this.appliedMinConf,
+                minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.15),
+              });
+              this.delegateLabel = "GPU";
+              ctx.setStatus(this.descriptor.id, "active", `Live · GPU delegate (up to ${this.appliedMaxHands} hands, 7 signs)`);
+              return;
+            } catch (gpuErr) {
+              this.guard.forceCpu = true;
+              recordBrowserDiagnosticEvent({
+                level: "warn",
+                source: this.descriptor.id,
+                event: "gpu_fallback_cpu",
+                message: `GPU init failed (${summarizeMediaPipeError(gpuErr)}); falling back to CPU WASM`,
+              });
+            }
           }
+          this.recognizer = await mp.GestureRecognizer.createFromOptions(fileset as never, {
+            baseOptions: { modelAssetPath: DEFAULT_GESTURE_RECOGNIZER_URL, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: this.appliedMaxHands,
+            minHandDetectionConfidence: this.appliedMinConf,
+            minHandPresenceConfidence: this.appliedMinConf,
+            minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.15),
+          });
+          this.delegateLabel = "CPU";
+          ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM fallback (up to ${this.appliedMaxHands} hands, 7 signs)`);
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "GestureRecognizer init failed";
+        const msg = summarizeMediaPipeError(err);
         this.lastError = msg;
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: this.descriptor.id,
+          event: "warmup_failed",
+          message: `GestureRecognizer load failed: ${msg}`,
+        });
         ctx.setStatus(this.descriptor.id, "error", `Load failed: ${msg}`);
       } finally {
         this.loading = null;
@@ -124,6 +152,7 @@ export class MediaPipeGesturePlugin implements BrowserEnginePlugin {
         this.recognizer!.recognizeForVideo(input.source as HTMLVideoElement, input.timestampMs),
       );
       const dt = performance.now() - t0;
+      this.guard.onSuccess();
       const hands: SpatialHand[] = [];
       const count = res.landmarks?.length ?? 0;
       for (let i = 0; i < count; i++) {
@@ -183,13 +212,59 @@ export class MediaPipeGesturePlugin implements BrowserEnginePlugin {
           },
         },
       };
-    } catch {
+    } catch (err) {
+      const decision = this.guard.onRuntimeError(this.descriptor.id, this.delegateLabel, err);
+      if (decision.action === "fallback-cpu" || decision.action === "trip-breaker") {
+        try {
+          this.recognizer?.close();
+        } catch {
+          // ignore
+        }
+        this.recognizer = null;
+        if (decision.action === "fallback-cpu") {
+          ctx.setStatus(this.descriptor.id, "loading", "WebGL error — switching to CPU WASM…");
+          this.warmup(ctx);
+          return {
+            routingStatus: {
+              hands: {
+                requestedModelId: this.descriptor.id,
+                actualModelId: null,
+                runtimeTag: "WASM",
+                state: "warming",
+                epoch: 0,
+                latencyMs: null,
+                reason: "Switching to CPU WASM after WebGL error…",
+                framesFromModel: 0,
+                signature: this.descriptor.signature,
+              },
+            },
+          };
+        }
+        this.lastError = decision.reason;
+        ctx.setStatus(this.descriptor.id, "error", decision.reason);
+        return {
+          routingStatus: {
+            hands: {
+              requestedModelId: this.descriptor.id,
+              actualModelId: null,
+              runtimeTag: this.delegateLabel === "CPU" ? "WASM" : (this.descriptor.runtimeTag ?? "WebGPU"),
+              state: "unavailable",
+              epoch: 0,
+              latencyMs: null,
+              reason: decision.reason,
+              framesFromModel: 0,
+              signature: this.descriptor.signature,
+            },
+          },
+        };
+      }
       return null;
     }
   }
 
   flush(): void {
     this.lastError = null;
+    this.guard.resetTransient();
   }
 
   dispose(): void {

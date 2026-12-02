@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := tracker
-.PHONY: tracker studio studio-build stop status setup setup-apple setup-sota setup-all manifest-sync manifest-check bench audit stress test check help
+.PHONY: tracker studio studio-build stop status logs setup setup-apple setup-sota setup-all manifest-sync manifest-check bench audit stress test check help
 
 TRACKER_PY := $(shell [ -x .venv-tracker/bin/python3 ] && echo .venv-tracker/bin/python3 || echo python3)
 SETUP_PY := $(shell command -v /opt/homebrew/bin/python3.12 || command -v /opt/homebrew/bin/python3.11 || command -v python3.12 || command -v python3.11 || command -v python3)
@@ -39,6 +39,10 @@ stop:
 ## Quick live health probe
 status:
 	@curl -fsS http://127.0.0.1:8770/api/health 2>/dev/null || echo "Spatial Tracker (:8770) is NOT LIVE — run 'make' to start."
+
+## Pretty-print recent structured hub logs from ~/.spatial-tracker/logs/hub.jsonl
+logs:
+	@$(TRACKER_PY) -c 'import json, os, pathlib; p = pathlib.Path(os.environ.get("SPATIAL_TRACKER_DATA_DIR") or (pathlib.Path.home() / ".spatial-tracker")) / "logs" / "hub.jsonl"; lines = p.read_text(encoding="utf-8", errors="replace").splitlines()[-60:] if p.is_file() else []; print(f"No hub logs yet at {p}") if not lines else [print(f"{e.get(\"iso\",\"\")[11:23]} [{str(e.get(\"level\",\"info\")).upper():5s}] {e.get(\"source\",\"hub\")}.{e.get(\"event\",\"\")}: {e.get(\"message\",\"\")}" + (f" (x{e[\"repeatCount\"]})" if e.get("repeatCount", 1) > 1 else "")) for raw in lines for e in [json.loads(raw)]]'
 
 ## Create .venv-tracker and install core CV/ONNX extras (OpenCV/MediaPipe/ORT)
 setup:
@@ -110,6 +114,7 @@ help:
 	@echo "  make studio       Start Studio Vite HMR dev server (:8775)"
 	@echo "  make studio-build Build static Studio SPA into studio/dist/"
 	@echo "  make status       Check whether :8770 is live"
+	@echo "  make logs         Print recent structured logs (~/.spatial-tracker/logs/hub.jsonl)"
 	@echo "  make stop         Cleanly stop :8770, ANE worker, and SRT listeners"
 	@echo "  make setup-all    Full setup: Apple ANE + .venv-tracker + SOTA weights + Studio build"
 	@echo "  make check        Run typecheck, Vitest, Studio build, and Python Router unit tests"

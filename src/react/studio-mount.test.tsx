@@ -108,7 +108,7 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
 
     // 1. Gym Solo categories + Discover gallery + Experiment pills + ActiveGesturePill + GestureFlipStrip + Stacks
     expect(container.textContent).toContain("Spatial Tracker");
-    expect(container.textContent).toContain("Unlocks");
+    expect(container.textContent).toContain("Tracks");
     expect(container.textContent).toContain("Experiment");
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();
     const aside = container.querySelector("aside")!;

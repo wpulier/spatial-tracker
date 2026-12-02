@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 
+from router.hub_logs import get_hub_logs
 from router.manifest_loader import (
     MANIFEST_LEGACY_ALIASES,
     get_dimension_support,
@@ -604,6 +605,7 @@ class BackendPluginRegistry:
             except Exception as exc:
                 err_msg = f"{type(exc).__name__}: {exc}"
                 self.record_direct_run(p.id, None, 0, error=err_msg)
+                get_hub_logs().record("error", "plugin", "plugin_error", f"{p.id}: {err_msg}")
                 sub["routingStatus"][p.category] = {
                     "requestedModelId": raw_req,
                     "actualModelId": None,
@@ -700,8 +702,13 @@ class BackendPluginRegistry:
                 try:
                     sub = fut.result(timeout=45.0)
                     _merge_subpatch(patch, sub)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    get_hub_logs().record(
+                        "error",
+                        "router",
+                        "parallel_future_error",
+                        f"Parallel inference task failed: {type(exc).__name__}: {exc}",
+                    )
         patch.pop("_auditMeta", None)
 
     def sweep_idle_runners(self, now_mono: float | None = None, active_ids: set[str] | None = None) -> list[str]:

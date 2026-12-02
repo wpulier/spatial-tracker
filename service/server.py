@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 
 SERVICE_DIR = Path(__file__).resolve().parent
@@ -37,6 +38,7 @@ if str(SERVICE_DIR) not in sys.path:
 from blackmagic import TrackerBlackmagicIngest, TrackerPhoneError
 from qr import svg as render_qr_svg
 from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
+from router.hub_logs import HubLogRing, get_hub_logs, set_hub_logs
 from router.vmc_bridge import VmcOscBridge
 from router.ws_transport import WsTransport
 from scripts.fetch_models import download_model, list_models
@@ -223,8 +225,10 @@ def build_health_payload(
     vmc: VmcOscBridge | None,
     ws: WsTransport | None,
     resolved_studio_dir: Path,
+    hub_logs: HubLogRing | None = None,
 ) -> dict:
     cad = ingest.cadence()
+    active_logs = hub_logs or get_hub_logs()
     return {
         "ok": True,
         "owner": "tracker",
@@ -255,6 +259,7 @@ def build_health_payload(
         "vmc": vmc.status() if vmc else {"listening": False},
         "ws": ws.status() if ws else {"active": False},
         "workers": router.worker_status(),
+        "logSummary": active_logs.summary(),
         "settingsUrl": ingest.settings_url(),
         "settingsFilename": ingest.settings_filename(),
         "studioUrl": f"http://127.0.0.1:{port}/studio",
@@ -271,8 +276,10 @@ def make_handler(
     vmc: VmcOscBridge | None = None,
     ws: WsTransport | None = None,
     studio_dist_dir: Path | None = None,
+    hub_logs: HubLogRing | None = None,
 ):
     resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
+    active_logs = hub_logs or get_hub_logs()
 
     class TrackerHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -316,12 +323,23 @@ def make_handler(
                     pass
 
         def _send_internal_error(self, exc: Exception) -> None:
+            tb_text = traceback.format_exc()
+            req_method = getattr(self, "command", "HTTP") or "HTTP"
+            req_path = urllib.parse.urlsplit(getattr(self, "path", "/") or "/").path
+            active_logs.record(
+                "error",
+                "http",
+                "internal_error",
+                f"{req_method} {req_path} -> {type(exc).__name__}: {exc}",
+                detail=tb_text[-1800:] if tb_text else None,
+            )
             if getattr(self, "_response_started", False):
                 return
             try:
                 self._send_json(
                     {"ok": False, "error": f"Router internal error: {type(exc).__name__}: {exc}"},
                     HTTPStatus.INTERNAL_SERVER_ERROR,
+                    _skip_error_log=True,
                 )
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
@@ -332,7 +350,19 @@ def make_handler(
             status: HTTPStatus = HTTPStatus.OK,
             *,
             extra_headers: dict[str, str] | None = None,
+            _skip_error_log: bool = False,
         ) -> None:
+            code = int(status)
+            if code >= 400 and not _skip_error_log:
+                req_method = getattr(self, "command", "HTTP") or "HTTP"
+                req_path = urllib.parse.urlsplit(getattr(self, "path", "/") or "/").path
+                err_msg = str(payload.get("error") or HTTPStatus(code).phrase) if isinstance(payload, dict) else ""
+                active_logs.record(
+                    "error" if code >= 500 else "warn",
+                    "http",
+                    f"http_{code}",
+                    f"{req_method} {req_path} -> {code}: {err_msg}",
+                )
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self._send_cors_pna()
@@ -381,7 +411,33 @@ def make_handler(
             query = urllib.parse.parse_qs(parsed.query)
 
             if path == "/api/health":
-                self._send_json(build_health_payload(ingest, router, port, vmc, ws, resolved_studio_dir))
+                self._send_json(build_health_payload(ingest, router, port, vmc, ws, resolved_studio_dir, active_logs))
+                return
+
+            if path == "/api/logs":
+                try:
+                    limit = int(query.get("limit", ["100"])[0])
+                except ValueError:
+                    limit = 100
+                try:
+                    since_seq = int(query.get("sinceSeq", ["0"])[0])
+                except ValueError:
+                    since_seq = 0
+                level = (query.get("level", [""])[0] or "").strip() or None
+                source = (query.get("source", [""])[0] or "").strip() or None
+                summary = active_logs.summary()
+                entries = active_logs.query(limit=limit, level=level, source=source, since_seq=since_seq)
+                self._send_json(
+                    {
+                        "ok": True,
+                        "logPath": summary["logPath"],
+                        "totalRecorded": summary["total"],
+                        "warnings": summary["warnings"],
+                        "errors": summary["errors"],
+                        "lastSeq": summary["lastSeq"],
+                        "entries": entries,
+                    }
+                )
                 return
 
             if path in ("/api/router", "/api/config"):
@@ -779,11 +835,16 @@ def make_handler(
 
             if path == "/api/defaults":
                 res = router.save_defaults(body)
+                if res.get("ok"):
+                    active_logs.record("info", "server", "defaults_saved", "Saved Studio defaults")
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
             if path == "/api/projects/register":
                 res = router.register_project(body)
+                if res.get("ok"):
+                    proj_id = str(body.get("id") or body.get("name") or "project")
+                    active_logs.record("info", "server", "project_registered", f"Registered project '{proj_id}'")
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
@@ -823,8 +884,16 @@ def make_handler(
                 res["models"] = list_models()
                 res["engines"] = router.engine_catalog()
                 if res.get("ok"):
+                    active_logs.record("info", "server", "model_install", f"Installed model weights '{key}'")
                     router.broadcast_control_event(
                         {"type": "models_updated", "key": key, "updatedAtMs": int(time.time() * 1000)}
+                    )
+                else:
+                    active_logs.record(
+                        "warn",
+                        "server",
+                        "model_install",
+                        f"Model install '{key}' did not complete: {res.get('error') or 'manual export required'}",
                     )
                 self._send_json(res, HTTPStatus.OK if res.get("ok") or res.get("manualExportRequired") else HTTPStatus.BAD_GATEWAY)
                 return
@@ -985,6 +1054,7 @@ def make_handler(
 
             if path == "/api/workers/recycle":
                 pool_name = str(body.get("pool") or "all").strip() or "all"
+                active_logs.record("info", "server", "workers_recycle", f"Recycled ML workers (pool='{pool_name}')")
                 self._send_json(router.recycle_workers(pool_name))
                 return
 
@@ -1003,6 +1073,7 @@ def make_handler(
             if path == "/api/restart":
                 reset_q = query.get("reset", ["0"])[0] in ("1", "true", "yes")
                 reset = reset_q or bool(body.get("reset", False))
+                active_logs.record("info", "server", "ingest_restart", f"Restarted camera ingest (reset={reset})")
                 self._send_json(ingest.restart(reset_phone_stream=reset))
                 return
 
@@ -1164,6 +1235,8 @@ def make_handler(
                     pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
                     if pid and "/" not in pid:
                         res = router.delete_project(pid)
+                        if res.get("ok"):
+                            active_logs.record("info", "server", "project_deleted", f"Deleted project '{pid}'")
                         self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
                         return
                 self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -1181,8 +1254,17 @@ class TrackerThreadingServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def handle_error(self, request, client_address) -> None:
-        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
             return
+        if exc is not None:
+            get_hub_logs().record(
+                "error",
+                "http",
+                "server_error",
+                f"Socket error from {client_address}: {type(exc).__name__}: {exc}",
+                detail=traceback.format_exc()[-1800:],
+            )
         super().handle_error(request, client_address)
 
 
@@ -1204,7 +1286,21 @@ def create_server(
     enable_ws: bool = True,
     enable_vmc: bool = True,
     worker_mode: str | None = None,
+    log_dir: Path | None = None,
 ):
+    resolved_log_dir = log_dir
+    if resolved_log_dir is None:
+        if profiles_path is not None:
+            resolved_log_dir = profiles_path.parent / "logs"
+        elif projects_path is not None:
+            resolved_log_dir = projects_path.parent / "logs"
+        elif phone_state_path is not None and phone_state_path.parent != DEFAULT_DATA_DIR:
+            resolved_log_dir = phone_state_path.parent / "logs"
+        else:
+            resolved_log_dir = resolve_tracker_data_dir() / "logs"
+    hub_logs = HubLogRing(resolved_log_dir)
+    set_hub_logs(hub_logs)
+
     ingest = TrackerBlackmagicIngest(
         srt_port=srt_port,
         settings_port=settings_port,
@@ -1241,7 +1337,7 @@ def create_server(
             "type": "hub.snapshot",
             "bootId": ingest.boot_id,
             "updatedAtMs": int(time.time() * 1000),
-            "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir),
+            "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir, hub_logs),
             "doctor": ingest.doctor(),
             "engines": router_state.get("engines") or [],
             "models": list_models(),
@@ -1255,7 +1351,7 @@ def create_server(
                 "type": "hub.blackmagic",
                 "bootId": ingest.boot_id,
                 "updatedAtMs": int(time.time() * 1000),
-                "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir),
+                "health": build_health_payload(ingest, router, port, vmc, ws_ref[0], resolved_studio_dir, hub_logs),
                 "doctor": ingest.doctor(),
             }
         )
@@ -1303,6 +1399,7 @@ def create_server(
                 if cleanup_done:
                     return
                 cleanup_done = True
+                hub_logs.record("info", "server", "shutdown", f"Shutting down Spatial Perception Router (bootId={ingest.boot_id})")
                 ingest.remove_state_listener(_emit_blackmagic_update)
                 if ws is not None:
                     router.remove_broadcast_listener(ws.broadcast_serialized)
@@ -1329,9 +1426,26 @@ def create_server(
 
     server = TrackerThreadingServer(
         (host, port),
-        make_handler(ingest, router, port, shutdown_cb=shutdown, vmc=vmc, ws=ws, studio_dist_dir=studio_dist_dir),
+        make_handler(
+            ingest,
+            router,
+            port,
+            shutdown_cb=shutdown,
+            vmc=vmc,
+            ws=ws,
+            studio_dist_dir=studio_dist_dir,
+            hub_logs=hub_logs,
+        ),
     )
     server_ref.append(server)
+    bound_port = server.server_address[1]
+    hub_logs.record(
+        "info",
+        "server",
+        "boot",
+        f"Spatial Perception Router v{SERVICE_VERSION} listening on {host}:{bound_port} "
+        f"(bootId={ingest.boot_id}, capabilities={len(router.capabilities())})",
+    )
     return server, ingest, router, shutdown
 
 

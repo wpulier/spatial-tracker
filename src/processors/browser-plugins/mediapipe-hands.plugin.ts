@@ -10,6 +10,11 @@ import type {
   BrowserPluginContext,
 } from "../../core/plugin-types";
 import { buildSpatialHandFromLandmarks } from "../gesture-engine";
+import {
+  MediaPipeFailureGuard,
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 type HandLandmarkerType = import("@mediapipe/tasks-vision").HandLandmarker;
 
@@ -27,6 +32,7 @@ export class MediaPipeHandsPlugin implements BrowserEnginePlugin {
   private appliedMaxHands = 2;
   private appliedMinConf = 0.55;
   private delegateLabel = "GPU";
+  private guard = new MediaPipeFailureGuard();
 
   isLoaded(): boolean {
     return this.landmarker !== null;
@@ -38,39 +44,61 @@ export class MediaPipeHandsPlugin implements BrowserEnginePlugin {
 
   warmup(ctx: BrowserPluginContext): void {
     if (this.landmarker || this.loading || this.lastError) return;
-    ctx.setStatus(this.descriptor.id, "loading", "Downloading pinned MediaPipe HandLandmarker…");
+    ctx.setStatus(
+      this.descriptor.id,
+      "loading",
+      this.guard.forceCpu
+        ? "Loading MediaPipe HandLandmarker on CPU WASM…"
+        : "Downloading pinned MediaPipe HandLandmarker…",
+    );
     this.loading = (async () => {
       try {
         const { mp, fileset } = await ctx.loadVisionFileset();
         const modelPath = ctx.assets.handModelUrl ?? DEFAULT_MEDIAPIPE_MODELS.hands;
         await ctx.runAsyncGuarded(async () => {
-          try {
-            this.landmarker = await mp.HandLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
-              runningMode: "VIDEO",
-              numHands: this.appliedMaxHands,
-              minHandDetectionConfidence: this.appliedMinConf,
-              minHandPresenceConfidence: this.appliedMinConf,
-              minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.18),
-            });
-            this.delegateLabel = "GPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · GPU delegate (up to ${this.appliedMaxHands} hands)`);
-          } catch {
-            this.landmarker = await mp.HandLandmarker.createFromOptions(fileset as never, {
-              baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
-              runningMode: "VIDEO",
-              numHands: this.appliedMaxHands,
-              minHandDetectionConfidence: this.appliedMinConf,
-              minHandPresenceConfidence: this.appliedMinConf,
-              minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.18),
-            });
-            this.delegateLabel = "CPU";
-            ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM fallback (up to ${this.appliedMaxHands} hands)`);
+          if (!this.guard.forceCpu) {
+            try {
+              this.landmarker = await mp.HandLandmarker.createFromOptions(fileset as never, {
+                baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
+                runningMode: "VIDEO",
+                numHands: this.appliedMaxHands,
+                minHandDetectionConfidence: this.appliedMinConf,
+                minHandPresenceConfidence: this.appliedMinConf,
+                minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.18),
+              });
+              this.delegateLabel = "GPU";
+              ctx.setStatus(this.descriptor.id, "active", `Live · GPU delegate (up to ${this.appliedMaxHands} hands)`);
+              return;
+            } catch (gpuErr) {
+              this.guard.forceCpu = true;
+              recordBrowserDiagnosticEvent({
+                level: "warn",
+                source: this.descriptor.id,
+                event: "gpu_fallback_cpu",
+                message: `GPU init failed (${summarizeMediaPipeError(gpuErr)}); falling back to CPU WASM`,
+              });
+            }
           }
+          this.landmarker = await mp.HandLandmarker.createFromOptions(fileset as never, {
+            baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: this.appliedMaxHands,
+            minHandDetectionConfidence: this.appliedMinConf,
+            minHandPresenceConfidence: this.appliedMinConf,
+            minTrackingConfidence: Math.max(0.25, this.appliedMinConf - 0.18),
+          });
+          this.delegateLabel = "CPU";
+          ctx.setStatus(this.descriptor.id, "active", `Live · CPU WASM fallback (up to ${this.appliedMaxHands} hands)`);
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Offline or WASM init failed";
+        const msg = summarizeMediaPipeError(err);
         this.lastError = msg;
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: this.descriptor.id,
+          event: "warmup_failed",
+          message: `HandLandmarker load failed: ${msg}`,
+        });
         ctx.setStatus(this.descriptor.id, "error", `Load failed: ${msg}`);
       } finally {
         this.loading = null;
@@ -123,6 +151,7 @@ export class MediaPipeHandsPlugin implements BrowserEnginePlugin {
         this.landmarker!.detectForVideo(input.source as HTMLVideoElement, input.timestampMs),
       );
       const dt = performance.now() - t0;
+      this.guard.onSuccess();
       ctx.setStatus(this.descriptor.id, "active", `Live · ${dt.toFixed(1)}ms`, dt);
       const hands: SpatialHand[] = [];
       const count = res.landmarks?.length ?? 0;
@@ -166,13 +195,59 @@ export class MediaPipeHandsPlugin implements BrowserEnginePlugin {
           },
         },
       };
-    } catch {
+    } catch (err) {
+      const decision = this.guard.onRuntimeError(this.descriptor.id, this.delegateLabel, err);
+      if (decision.action === "fallback-cpu" || decision.action === "trip-breaker") {
+        try {
+          this.landmarker?.close();
+        } catch {
+          // ignore
+        }
+        this.landmarker = null;
+        if (decision.action === "fallback-cpu") {
+          ctx.setStatus(this.descriptor.id, "loading", "WebGL error — switching to CPU WASM…");
+          this.warmup(ctx);
+          return {
+            routingStatus: {
+              hands: {
+                requestedModelId: this.descriptor.id,
+                actualModelId: null,
+                runtimeTag: "WASM",
+                state: "warming",
+                epoch: 0,
+                latencyMs: null,
+                reason: "Switching to CPU WASM after WebGL error…",
+                framesFromModel: 0,
+                signature: this.descriptor.signature,
+              },
+            },
+          };
+        }
+        this.lastError = decision.reason;
+        ctx.setStatus(this.descriptor.id, "error", decision.reason);
+        return {
+          routingStatus: {
+            hands: {
+              requestedModelId: this.descriptor.id,
+              actualModelId: null,
+              runtimeTag: this.delegateLabel === "CPU" ? "WASM" : (this.descriptor.runtimeTag ?? "WebGL"),
+              state: "unavailable",
+              epoch: 0,
+              latencyMs: null,
+              reason: decision.reason,
+              framesFromModel: 0,
+              signature: this.descriptor.signature,
+            },
+          },
+        };
+      }
       return null;
     }
   }
 
   flush(): void {
     this.lastError = null;
+    this.guard.resetTransient();
   }
 
   dispose(): void {

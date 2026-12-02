@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("select", re.compile(r"\b(select|click|pick|confirm|yes|shoot|fire|go)\b", re.I)),
@@ -111,6 +113,7 @@ class AcousticSpeechRunner:
             except Exception as exc:
                 self._yamnet_failed = True
                 self._last_error = f"YAMNet init failed: {type(exc).__name__}: {exc}"
+                record_runner_load_error("AcousticSpeechRunner", "yamnet", exc)
                 return None
 
     def run_yamnet(
@@ -195,6 +198,7 @@ class AcousticSpeechRunner:
             except Exception as exc:
                 self._mlx_failed.add(engine_id)
                 self._last_error = f"{engine_id} load failed: {type(exc).__name__}: {exc}"
+                record_runner_load_error("AcousticSpeechRunner", engine_id, exc)
                 return None
 
     def run_mlx_stt(

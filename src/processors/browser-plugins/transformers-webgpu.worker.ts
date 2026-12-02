@@ -20,6 +20,8 @@ type TransformersMod = typeof import("@huggingface/transformers");
 
 let tfMod: TransformersMod | null = null;
 const pipelines = new Map<string, unknown>();
+const pipelineDevices = new Map<string, "webgpu" | "wasm">();
+let forceWasm = false;
 
 async function ensureTransformers(): Promise<TransformersMod> {
   if (!tfMod) {
@@ -32,24 +34,55 @@ async function ensureTransformers(): Promise<TransformersMod> {
 }
 
 function hasWebGpu(): boolean {
-  return typeof navigator !== "undefined" && "gpu" in navigator;
+  return !forceWasm && typeof navigator !== "undefined" && "gpu" in navigator;
 }
 
 async function getOrCreatePipeline(key: string, task: string, modelId: string): Promise<unknown> {
   const existing = pipelines.get(key);
   if (existing) return existing;
   const mod = await ensureTransformers();
-  const device = hasWebGpu() ? "webgpu" : "wasm";
-  const pipe = await (mod.pipeline as unknown as (
+  const buildPipeline = mod.pipeline as unknown as (
     t: string,
     m: string,
     opts?: Record<string, unknown>,
-  ) => Promise<unknown>)(task, modelId, {
-    device,
-    dtype: device === "webgpu" ? "fp32" : "q8",
-  });
+  ) => Promise<unknown>;
+
+  if (hasWebGpu()) {
+    try {
+      const pipe = await buildPipeline(task, modelId, { device: "webgpu", dtype: "fp32" });
+      pipelines.set(key, pipe);
+      pipelineDevices.set(key, "webgpu");
+      return pipe;
+    } catch {
+      forceWasm = true;
+    }
+  }
+  const pipe = await buildPipeline(task, modelId, { device: "wasm", dtype: "q8" });
   pipelines.set(key, pipe);
+  pipelineDevices.set(key, "wasm");
   return pipe;
+}
+
+async function runWithWebGpuFallback<T>(
+  key: string,
+  task: string,
+  modelId: string,
+  exec: (pipe: unknown) => Promise<T>,
+): Promise<T> {
+  const pipe = await getOrCreatePipeline(key, task, modelId);
+  try {
+    return await exec(pipe);
+  } catch (err) {
+    if (pipelineDevices.get(key) === "webgpu") {
+      // Lazy WebGPU failure on first inference — evict broken WebGPU pipeline and retry once on WASM
+      forceWasm = true;
+      pipelines.delete(key);
+      pipelineDevices.delete(key);
+      const wasmPipe = await getOrCreatePipeline(key, task, modelId);
+      return await exec(wasmPipe);
+    }
+    throw err;
+  }
 }
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
@@ -60,19 +93,19 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.task === "dispose") {
       pipelines.clear();
+      pipelineDevices.clear();
       self.postMessage({ id: msg.id, ok: true });
       return;
     }
 
     if (msg.task === "rmbg" && msg.rgba && msg.width && msg.height) {
       const mod = await ensureTransformers();
-      const seg = (await getOrCreatePipeline(
-        "rmbg",
-        "image-segmentation",
-        "briaai/RMBG-1.4",
-      )) as (img: unknown) => Promise<Array<{ mask?: { data: Uint8Array; width: number; height: number } }>>;
       const rawImg = new mod.RawImage(msg.rgba, msg.width, msg.height, 4);
-      const out = await seg(rawImg);
+      const out = await runWithWebGpuFallback("rmbg", "image-segmentation", "briaai/RMBG-1.4", (pipe) =>
+        (pipe as (img: unknown) => Promise<Array<{ mask?: { data: Uint8Array; width: number; height: number } }>>)(
+          rawImg,
+        ),
+      );
       const mask = out?.[0]?.mask;
       if (!mask) {
         self.postMessage({ id: msg.id, ok: false, error: "Empty RMBG mask" });
@@ -93,14 +126,6 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
 
     if (msg.task === "florence2" && msg.rgba && msg.width && msg.height) {
       const mod = await ensureTransformers();
-      const det = (await getOrCreatePipeline(
-        "florence2",
-        "zero-shot-object-detection",
-        "Xenova/owlvit-base-patch32",
-      )) as (
-        img: unknown,
-        labels: string[],
-      ) => Promise<Array<{ label: string; score: number; box: { xmin: number; ymin: number; xmax: number; ymax: number } }>>;
       const rawImg = new mod.RawImage(msg.rgba, msg.width, msg.height, 4);
       const rawPrompt = (msg.prompt || "phone, person, cup").trim();
       const cleaned = rawPrompt
@@ -109,7 +134,18 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         .map((s) => s.trim())
         .filter(Boolean);
       const labels = cleaned.length > 0 ? cleaned.slice(0, 6) : ["phone", "cup", "person"];
-      const results = await det(rawImg, labels);
+      const results = await runWithWebGpuFallback(
+        "florence2",
+        "zero-shot-object-detection",
+        "Xenova/owlvit-base-patch32",
+        (pipe) =>
+          (
+            pipe as (
+              img: unknown,
+              lbls: string[],
+            ) => Promise<Array<{ label: string; score: number; box: { xmin: number; ymin: number; xmax: number; ymax: number } }>>
+          )(rawImg, labels),
+      );
       const boxes = (results ?? [])
         .filter((r) => r.score >= 0.14)
         .slice(0, 10)
@@ -140,12 +176,12 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.task === "moonshine" && msg.pcm && msg.pcm.length > 400) {
-      const asr = (await getOrCreatePipeline(
+      const out = await runWithWebGpuFallback(
         "moonshine",
         "automatic-speech-recognition",
         "onnx-community/moonshine-tiny-ONNX",
-      )) as (audio: Float32Array) => Promise<{ text?: string }>;
-      const out = await asr(msg.pcm);
+        (pipe) => (pipe as (audio: Float32Array) => Promise<{ text?: string }>)(msg.pcm!),
+      );
       self.postMessage({
         id: msg.id,
         ok: true,

@@ -8,6 +8,8 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 class FaceGazeHandsRunner:
     def __init__(self, models_dir: Path) -> None:
@@ -43,8 +45,9 @@ class FaceGazeHandsRunner:
                 sess = ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
                 self._sessions[filename] = sess
                 return sess
-            except Exception:
+            except Exception as exc:
                 self._failed.add(filename)
+                record_runner_load_error("FaceGazeHandsRunner", filename, exc)
                 return None
 
     def _ensure_insightface(self) -> Any:
@@ -59,8 +62,9 @@ class FaceGazeHandsRunner:
                 app = FaceAnalysis(name="buffalo_s", root=str(self.models_dir), providers=["CPUExecutionProvider"])
                 app.prepare(ctx_id=-1, det_size=(320, 320))
                 self._insight_app = app
-            except Exception:
+            except Exception as exc:
                 self._insight_failed = True
+                record_runner_load_error("FaceGazeHandsRunner", "insightface:buffalo_s", exc)
             return self._insight_app
 
     def run_insightface_reid(
@@ -278,9 +282,10 @@ class FaceGazeHandsRunner:
                 self._mp_hands_cfg = desired
                 self._mp_hands_failed = False
                 self._mp_last_ts_ms = 0
-            except Exception:
+            except Exception as exc:
                 self._mp_hands_cfg = desired
                 self._mp_hands_failed = True
+                record_runner_load_error("FaceGazeHandsRunner", "mediapipe:hand_landmarker.task", exc)
             return self._mp_hands
 
     def run_mediapipe_hands(

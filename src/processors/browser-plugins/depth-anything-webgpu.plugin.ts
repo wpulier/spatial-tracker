@@ -11,6 +11,10 @@ import type {
   BrowserFramePatch,
   BrowserPluginContext,
 } from "../../core/plugin-types";
+import {
+  recordBrowserDiagnosticEvent,
+  summarizeMediaPipeError,
+} from "./mediapipe-runtime-guard";
 
 const DESCRIPTOR = BROWSER_ENGINE_CATALOG.find((e) => e.id === "browser:depth-anything-webgpu")!;
 const OUT_W = 96;
@@ -44,6 +48,9 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
   private lastLatencyMs: number | undefined;
   private lastError: string | null = null;
   private providerTag = "WebGPU";
+  private forceWasm = false;
+  private triedWasmFallback = false;
+  private cachedBytes: Uint8Array | null = null;
   private runEpoch = 0;
   private sampleCanvas: HTMLCanvasElement | null = null;
   private sampleCtx: CanvasRenderingContext2D | null = null;
@@ -54,25 +61,35 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
   }
 
   isWarming(): boolean {
-    return this.loading !== null || (this.session !== null && this.latestDepth === null);
+    return this.loading !== null || (this.session !== null && this.latestDepth === null && !this.lastError);
   }
 
   warmup(ctx: BrowserPluginContext): void {
     if (this.session || this.loading || this.lastError) return;
-    ctx.setStatus(this.descriptor.id, "loading", "Downloading FP16 Depth Anything V2 Small (WebGPU)…");
+    ctx.setStatus(
+      this.descriptor.id,
+      "loading",
+      this.forceWasm
+        ? "Loading FP16 Depth Anything V2 Small (WASM)…"
+        : "Downloading FP16 Depth Anything V2 Small (WebGPU)…",
+    );
     this.loading = (async () => {
       try {
-        const hasWebGpu = typeof navigator !== "undefined" && "gpu" in navigator;
+        const hasWebGpu = !this.forceWasm && typeof navigator !== "undefined" && "gpu" in navigator;
         const ort = hasWebGpu
           ? await import("onnxruntime-web/webgpu").catch(() => import("onnxruntime-web/wasm"))
           : await import("onnxruntime-web/wasm");
         this.ortModule = ort;
         ort.env.logLevel = "error";
         ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-        const modelUrl = ctx.assets.depthOnnxUrl ?? DEFAULT_MEDIAPIPE_MODELS.depthOnnx;
-        const resp = await fetch(modelUrl);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ONNX depth model`);
-        const bytes = new Uint8Array(await resp.arrayBuffer());
+        let bytes = this.cachedBytes;
+        if (!bytes) {
+          const modelUrl = ctx.assets.depthOnnxUrl ?? DEFAULT_MEDIAPIPE_MODELS.depthOnnx;
+          const resp = await fetch(modelUrl);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ONNX depth model`);
+          bytes = new Uint8Array(await resp.arrayBuffer());
+          this.cachedBytes = bytes;
+        }
         let providerLabel = "WASM";
         await ctx.runAsyncGuarded(async () => {
           if (hasWebGpu) {
@@ -82,24 +99,35 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
                 logSeverityLevel: 3,
               });
               providerLabel = "WebGPU";
-            } catch {
-              this.session = await ort.InferenceSession.create(bytes, {
-                executionProviders: ["wasm"],
-                logSeverityLevel: 3,
+              return;
+            } catch (gpuErr) {
+              this.forceWasm = true;
+              this.triedWasmFallback = true;
+              recordBrowserDiagnosticEvent({
+                level: "warn",
+                source: this.descriptor.id,
+                event: "webgpu_fallback_wasm",
+                message: `WebGPU session init failed (${summarizeMediaPipeError(gpuErr)}); falling back to WASM`,
               });
             }
-          } else {
-            this.session = await ort.InferenceSession.create(bytes, {
-              executionProviders: ["wasm"],
-              logSeverityLevel: 3,
-            });
           }
+          this.session = await ort.InferenceSession.create(bytes, {
+            executionProviders: ["wasm"],
+            logSeverityLevel: 3,
+          });
+          providerLabel = "WASM";
         });
         this.providerTag = providerLabel;
         ctx.setStatus(this.descriptor.id, "active", `Live · Depth Anything V2 FP16 (${providerLabel})`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "ONNX Depth load failed";
+        const msg = summarizeMediaPipeError(err);
         this.lastError = msg;
+        recordBrowserDiagnosticEvent({
+          level: "error",
+          source: this.descriptor.id,
+          event: "warmup_failed",
+          message: `Depth Anything load failed: ${msg}`,
+        });
         ctx.setStatus(this.descriptor.id, "error", `Unavailable: ${msg}`);
       } finally {
         this.loading = null;
@@ -137,7 +165,7 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
     wantNormals: boolean,
     ctx: BrowserPluginContext,
   ): void {
-    if (!this.session || this.busy) return;
+    if (!this.session || this.busy || this.lastError) return;
     const rawSize = Number(modelParams?.inputSize ?? 252);
     // Align cleanly to ViT patch size 14 (196 / 252 / 378)
     const size = rawSize >= 320 ? 378 : rawSize <= 210 ? 196 : 252;
@@ -339,9 +367,34 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
           engineId: this.descriptor.id,
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Depth inference failed";
-        this.lastError = msg;
-        ctx.setStatus(this.descriptor.id, "error", msg);
+        const msg = summarizeMediaPipeError(err);
+        const failedSess = this.session as { release?: () => Promise<void> } | null;
+        this.session = null;
+        if (failedSess && typeof failedSess.release === "function") {
+          void failedSess.release().catch(() => {});
+        }
+        if (this.providerTag === "WebGPU" && !this.triedWasmFallback) {
+          this.triedWasmFallback = true;
+          this.forceWasm = true;
+          this.lastError = null;
+          recordBrowserDiagnosticEvent({
+            level: "warn",
+            source: this.descriptor.id,
+            event: "webgpu_fallback_wasm",
+            message: `WebGPU depth inference failed (${msg}); switching to WASM`,
+          });
+          ctx.setStatus(this.descriptor.id, "loading", "WebGPU depth failed — switching to WASM…");
+          this.warmup(ctx);
+        } else {
+          this.lastError = msg;
+          recordBrowserDiagnosticEvent({
+            level: "error",
+            source: this.descriptor.id,
+            event: "circuit_breaker",
+            message: `Depth Anything halted after runtime failure: ${msg}`,
+          });
+          ctx.setStatus(this.descriptor.id, "error", msg);
+        }
       } finally {
         this.busy = false;
       }
@@ -350,7 +403,9 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
 
   runFrame(input: BrowserFrameInput, ctx: BrowserPluginContext): BrowserFramePatch | null {
     if (!this.session) {
-      this.warmup(ctx);
+      if (!this.lastError) {
+        this.warmup(ctx);
+      }
       return {
         depth: null,
         routingStatus: {
@@ -437,5 +492,6 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
     this.session = null;
     this.loading = null;
     this.ortModule = null;
+    this.cachedBytes = null;
   }
 }

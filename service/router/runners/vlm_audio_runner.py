@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any
 
+from router.hub_logs import record_runner_load_error
+
 
 MLX_MODEL_IDS = {
     "backend:mlx-fastvlm": "mlx-community/FastVLM-0.5B-bf16",
@@ -73,8 +75,9 @@ class VlmAudioRunner:
                 )
                 self._silero_state = None
                 return self._silero_sess
-            except Exception:
+            except Exception as exc:
                 self._silero_failed = True
+                record_runner_load_error("VlmAudioRunner", "silero_vad.onnx", exc)
                 return None
 
     def score_pcm_silero(self, pcm_samples: list[float], sample_rate: int = 16000) -> float | None:
