@@ -211,6 +211,7 @@ buildMeta: () => ({
 | `POST /api/studies/<p>/<s>/<study>/requests/<id>/close` | Retire a request |
 | `POST /api/studies/<p>/<s>/<study>/log` | Log an `experiment`, `insight` or `note` |
 | `POST /api/studies/<p>/<s>/<study>/adopt` | Move an existing vault clip into the study |
+| `POST /api/studies/<p>/<s>/<study>/definition` | Update what the study is (title, question, success, scorer, replay, labels, approaches) and append missing notes; footage, requests and log stay. `qa-studies.mjs` calls it for studies that already exist. |
 | `GET /api/datasets/<clip>/label` | The labelling page (original video only; frame-exact studies go to the spot-check) |
 | `GET /api/datasets/<clip>/runs` | Runs on a clip; scores only once its labels are locked |
 | `POST /api/datasets/<clip>/runs[?wait=1]` | Store a run: JSON `{runId, kind, config, approach?, experimentId?, commits?, trace: [rows]}`, or multipart `run` + `trace` + `overlay`. Paths are never accepted. |

@@ -35,6 +35,7 @@ from .studies import (
     load_study,
     log_experiment,
     log_insight,
+    update_study_definition,
     projects_root,
     slug,
     study_dir,
@@ -550,6 +551,8 @@ class DatasetHttpApi:
                     result = {"entry": append_log(d, "note", text=text, by=by or None)}
                 else:
                     raise ValueError("event must be 'experiment', 'insight' or 'note'")
+            elif action == "definition":
+                result = update_study_definition(d, body, by=by)
             elif action == "adopt":
                 result = {"summary": self.vault.adopt_into_study(str(body.get("clipId") or ""), d, by=by)}
             else:

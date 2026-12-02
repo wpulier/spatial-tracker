@@ -183,6 +183,7 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
     if not rd.is_dir():
         return []
     current_sha = None
+    current_scorer = study_scorer(clip_dir)
     if include_score:
         _, labels_file = labels_of(clip_dir)
         if labels_file is not None:
@@ -216,7 +217,9 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
                     "labelsSha256": score.get("labelsSha256"),
                     "clipStatusAtScore": score.get("clipStatusAtScore"),
                     "scoredAt": score.get("scoredAt"),
-                    "superseded": bool(current_sha) and score.get("labelsSha256") != current_sha,
+                    # Stale if the labels changed since, or the study now uses a different scorer.
+                    "superseded": (bool(current_sha) and score.get("labelsSha256") != current_sha)
+                    or (bool(score.get("scorer")) and score.get("scorer") != current_scorer),
                 }
             else:
                 item["score"] = None

@@ -104,3 +104,32 @@ test("aim-hand: flips inside a window, deliberate handover latency, and the hand
   assert.deepEqual(ws.rows.map((r) => r.verdict), ["FLICKER", "MATCH"]);
   assert.ok(ws.lanes[0].segments.some((s) => s.kind === "flipped"));
 });
+
+test("the goal gate judges a non-gesture study's metrics through its scorer's pool()", async () => {
+  const { compareCandidateAgainstBaseline } = await import("./goal-evaluator.mjs");
+  const scorer = getScorer("hold-stability");
+  const goal = {
+    hardChecks: [
+      { id: "hold_tracked", label: "held hand tracked", metric: "holdCoveragePct", op: ">=", target: 98, requiresCoverage: "hold", minRegressionMargin: 0 },
+      { id: "no_phantom_hands", label: "no phantom hands", metric: "phantomHandFrames", op: "<=", target: 0, requiresCoverage: "no_hand", minRegressionMargin: 0 },
+    ],
+    hypothesisMetrics: { holdDropoutFrames: { direction: "lower", minGain: 1, requiresCoverage: ["hold"] } },
+  };
+  const eventsJson = { windows: [{ kind: "hold_still", startSec: 0, endSec: 3 }, { kind: "no_hand", startSec: 3.1, endSec: 4 }] };
+  const run = (dropFrom, dropTo) => {
+    const rows = [];
+    for (let f = 0; f < 120; f++) {
+      const t = f / 30;
+      const hand = t <= 3 && !(f >= dropFrom && f < dropTo);
+      rows.push({ videoTimeSec: t, handsCount: hand ? 1 : 0, hands: hand ? [{ cx: 0.5, cy: 0.5 }] : [] });
+    }
+    return scorer.score({ traceRows: rows, eventsJson });
+  };
+  const baselinePooled = scorer.pool([run(10, 20)]); // 10 dropped frames during the hold
+  const candidatePooled = scorer.pool([run(0, 0)]);
+  const v = compareCandidateAgainstBaseline({ goal, baselinePooled, candidatePooled, hypothesisMetric: "holdDropoutFrames", reproducibility: "CLEAN_COMMIT" });
+  assert.equal(v.hypothesisCheck?.improvement, 10, JSON.stringify(v));
+  assert.ok(v.eligible, `${v.verdict}: ${v.reason}`);
+  const worse = compareCandidateAgainstBaseline({ goal, baselinePooled: candidatePooled, candidatePooled: baselinePooled, hypothesisMetric: "holdDropoutFrames", reproducibility: "CLEAN_COMMIT" });
+  assert.ok(!worse.eligible, "a config that drops frames is not eligible");
+});

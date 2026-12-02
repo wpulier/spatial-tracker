@@ -59,7 +59,20 @@ async function main() {
   for (const s of spec.studies) {
     const page = `${o.hub}/api/studies/${spec.projectId}/${spec.surface}/${s.id}/`;
     if (existing.has(s.id)) {
-      console.log(`= ${s.id} exists: ${page}`);
+      if (o.dryRun) {
+        console.log(`= ${s.id} exists (would update its definition if it changed): ${page}`);
+        continue;
+      }
+      // Keep the hub's study in line with this file: question, scorer, labels, approaches, notes.
+      const upd = await fetch(`${o.hub}/api/studies/${spec.projectId}/${spec.surface}/${s.id}/definition`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...s, by: path.relative(o.appRoot, o.file) }),
+      });
+      const out = await upd.json().catch(() => ({}));
+      if (!upd.ok || !out.ok) throw new Error(`Updating ${s.id} failed: ${out.error || `HTTP ${upd.status}`}`);
+      const what = [out.changed?.length ? `updated ${out.changed.join(", ")}` : null, out.notesAdded ? `${out.notesAdded} note(s) added` : null].filter(Boolean);
+      console.log(`${what.length ? "~" : "="} ${s.id} ${what.join("; ") || "up to date"}: ${page}`);
       continue;
     }
     if (o.dryRun) {
