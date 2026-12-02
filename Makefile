@@ -42,7 +42,7 @@ status:
 
 ## Pretty-print recent structured hub logs from ~/.spatial-tracker/logs/hub.jsonl
 logs:
-	@$(TRACKER_PY) -c 'import json, os, pathlib; p = pathlib.Path(os.environ.get("SPATIAL_TRACKER_DATA_DIR") or (pathlib.Path.home() / ".spatial-tracker")) / "logs" / "hub.jsonl"; lines = p.read_text(encoding="utf-8", errors="replace").splitlines()[-60:] if p.is_file() else []; print(f"No hub logs yet at {p}") if not lines else [print(f"{e.get(\"iso\",\"\")[11:23]} [{str(e.get(\"level\",\"info\")).upper():5s}] {e.get(\"source\",\"hub\")}.{e.get(\"event\",\"\")}: {e.get(\"message\",\"\")}" + (f" (x{e[\"repeatCount\"]})" if e.get("repeatCount", 1) > 1 else "")) for raw in lines for e in [json.loads(raw)]]'
+	@$(TRACKER_PY) -c "import json, os, pathlib; p = pathlib.Path(os.environ.get('SPATIAL_TRACKER_DATA_DIR') or (pathlib.Path.home() / '.spatial-tracker')) / 'logs' / 'hub.jsonl'; lines = p.read_text(encoding='utf-8', errors='replace').splitlines()[-60:] if p.is_file() else []; print('No hub logs yet at', p) if not lines else [print('%s [%-5s] %s.%s: %s%s' % (e.get('iso','')[11:23], str(e.get('level','info')).upper(), e.get('source','hub'), e.get('event',''), e.get('message',''), (' (x%d)' % e['repeatCount']) if e.get('repeatCount', 1) > 1 else '')) for raw in lines for e in [json.loads(raw)]]"
 
 ## Create .venv-tracker and install core CV/ONNX extras (OpenCV/MediaPipe/ORT)
 setup:
