@@ -85,6 +85,7 @@ export class CameraSourceController {
   public playbackDurationSec = 12;
   public playbackSpeed: 0.5 | 1 | 1.5 = 1;
   public playbackLoop = true;
+  public videoEnded = false;
   public recordedPhaseLabel: string | null = null;
   public uploadedVideoName: string | null = null;
   public capturedClipReady = false;
@@ -101,6 +102,7 @@ export class CameraSourceController {
 
   private phoneQrReceiver: TrackerPhoneQrReceiver | null = null;
   private uploadedVideoUrl: string | null = null;
+  private uploadedVideoUrlOwned = false;
   private capturedVideoUrl: string | null = null;
   private ownedClipStream: MediaStream | null = null;
   private clipRecordAbort: AbortController | null = null;
@@ -415,12 +417,45 @@ export class CameraSourceController {
       if (isFileClip && clipUrl && typeof document !== "undefined") {
         this.pauseRecordedVideo();
         const vid = document.createElement("video");
+        vid.crossOrigin = "anonymous";
         vid.muted = true;
         vid.playsInline = true;
         vid.loop = p.playbackLoop;
         vid.playbackRate = p.playbackSpeed;
+        vid.preload = "auto";
         vid.src = clipUrl;
+        this.videoEnded = false;
+        vid.onloadedmetadata = () => {
+          if (this.disposed || mySeq !== this.startSeq) return;
+          if (Number.isFinite(vid.duration) && vid.duration > 0) {
+            p.playbackDurationSec = vid.duration;
+            this.playbackDurationSec = vid.duration;
+            this.host.notify();
+          }
+        };
+        vid.onended = () => {
+          if (this.disposed || mySeq !== this.startSeq) return;
+          if (!vid.loop) {
+            this.videoEnded = true;
+            this.playbackPlaying = false;
+            p.playbackPlaying = false;
+            this.host.notify();
+          }
+        };
         p.recordedVideoEl = vid;
+        p.recordedVideoFrameSeq = 0;
+        p.forceNextRecordedFrame = true;
+        const vidWithRvfc = vid as HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: () => void) => number;
+        };
+        if (typeof vidWithRvfc.requestVideoFrameCallback === "function") {
+          const onVideoFrame = () => {
+            if (this.disposed || mySeq !== this.startSeq || p.recordedVideoEl !== vid) return;
+            p.recordedVideoFrameSeq += 1;
+            vidWithRvfc.requestVideoFrameCallback?.(onVideoFrame);
+          };
+          vidWithRvfc.requestVideoFrameCallback(onVideoFrame);
+        }
         this.previewSource = vid;
         p.playbackPlaying = true;
         this.playbackPlaying = true;
@@ -432,7 +467,7 @@ export class CameraSourceController {
         }
         this.sourceLabel =
           scenId === "uploaded"
-            ? `Real Clip · ${this.uploadedVideoName ?? "Uploaded"}`
+            ? `Sim Clip · ${this.uploadedVideoName ?? "Uploaded"}`
             : "Real Webcam Clip (6s)";
       } else {
         this.pauseRecordedVideo();
@@ -883,6 +918,7 @@ export class CameraSourceController {
     const p = this.host.getPipeline();
     p.playbackPlaying = playing;
     this.playbackPlaying = playing;
+    if (playing) this.videoEnded = false;
     if (p.recordedVideoEl) {
       if (playing) void p.recordedVideoEl.play().catch(() => {});
       else p.recordedVideoEl.pause();
@@ -895,6 +931,8 @@ export class CameraSourceController {
     const clamped = Math.max(0, Math.min(p.playbackDurationSec, timeSec));
     p.playbackTimeSec = clamped;
     this.playbackTimeSec = clamped;
+    this.videoEnded = false;
+    p.forceNextRecordedFrame = true;
     if (p.recordedVideoEl) {
       try {
         p.recordedVideoEl.currentTime = clamped;
@@ -927,11 +965,43 @@ export class CameraSourceController {
   }
 
   async loadUploadedVideoFile(file: File): Promise<void> {
-    if (this.uploadedVideoUrl) URL.revokeObjectURL(this.uploadedVideoUrl);
+    if (this.uploadedVideoUrl && this.uploadedVideoUrlOwned) {
+      URL.revokeObjectURL(this.uploadedVideoUrl);
+    }
     this.uploadedVideoUrl = URL.createObjectURL(file);
+    this.uploadedVideoUrlOwned = true;
     this.uploadedVideoName = file.name;
+    this.videoEnded = false;
     this.host.notify();
     await this.selectRecordedScenario("uploaded");
+  }
+
+  async loadVideoUrl(
+    url: string,
+    name?: string,
+    opts?: { loop?: boolean; playbackRate?: 0.5 | 1 | 1.5; autoPlay?: boolean },
+  ): Promise<void> {
+    if (this.uploadedVideoUrl && this.uploadedVideoUrlOwned) {
+      URL.revokeObjectURL(this.uploadedVideoUrl);
+    }
+    const p = this.host.getPipeline();
+    if (typeof opts?.loop === "boolean") {
+      p.playbackLoop = opts.loop;
+      this.playbackLoop = opts.loop;
+    }
+    if (opts?.playbackRate) {
+      p.playbackSpeed = opts.playbackRate;
+      this.playbackSpeed = opts.playbackRate;
+    }
+    this.uploadedVideoUrl = url;
+    this.uploadedVideoUrlOwned = false;
+    this.uploadedVideoName = name ?? url.split("/").pop()?.split("?")[0] ?? "Sim Clip";
+    this.videoEnded = false;
+    this.host.notify();
+    await this.selectRecordedScenario("uploaded");
+    if (opts?.autoPlay === false) {
+      this.setPlaybackPlaying(false);
+    }
   }
 
   async captureWebcamVideoClip(durationMs = 6000): Promise<void> {
@@ -1133,8 +1203,9 @@ export class CameraSourceController {
     this.phoneQrReceiver?.dispose();
     this.phoneQrReceiver = null;
     if (this.uploadedVideoUrl) {
-      URL.revokeObjectURL(this.uploadedVideoUrl);
+      if (this.uploadedVideoUrlOwned) URL.revokeObjectURL(this.uploadedVideoUrl);
       this.uploadedVideoUrl = null;
+      this.uploadedVideoUrlOwned = false;
     }
     if (this.capturedVideoUrl) {
       URL.revokeObjectURL(this.capturedVideoUrl);

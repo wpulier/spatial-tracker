@@ -32,6 +32,7 @@ from router.manifest_loader import MANIFEST_MODALITIES
 from router.ml_supervisor import MlWorkerError, MlWorkerSupervisor
 from router.plugin_registry import BackendPluginRegistry, InferContext, ModelRunnerPlugin
 from router.preprocess import DarkRoomPreprocessor
+from router.runners.geometry_motion_runner import _compute_flow_physics
 from router.scene_graph import MultiSubjectSceneGraph
 from router.sota_runners import SotaRunnerPool
 
@@ -281,6 +282,7 @@ class _NativeAneCameraBridge:
         self.active = False
         self.device_name: str | None = None
         self.last_error: str | None = None
+        self.requested_signals: set[str] = set()
 
     def available(self) -> bool:
         return self.binary_path.is_file() and os.access(self.binary_path, os.X_OK)
@@ -314,6 +316,9 @@ class _NativeAneCameraBridge:
                 cmd.append("--no-mirror")
             self.last_error = None
             self.device_name = None
+            self.requested_signals = {
+                str(s).strip() for s in (requested_signals or []) if isinstance(s, str) and s.strip()
+            }
             self._proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -432,6 +437,10 @@ class PerceptionRouter:
         self._vmc_bridge: Any = None
         self._broadcast_listeners: list[Any] = []
         self._apple_vision = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
+        # Dedicated CoreML depth worker so medium-lane da2-coreml (34ms) never holds
+        # self._apple_vision._lock behind fast-lane apple-vision-hands (16ms)!
+        self._apple_depth_vision = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
+        self._stage0_solo_cache: dict[str, Any] | None = None
         self._native_cam = _NativeAneCameraBridge(
             APPLE_VISION_BIN,
             MODELS_DIR,
@@ -1246,7 +1255,12 @@ class PerceptionRouter:
             "timingsMs": {},
             "routingStatus": {},
         }
-        self._apply_apple_vision_result(av_res, dt_ms, patch)
+        self._apply_apple_vision_result(
+            av_res,
+            dt_ms,
+            patch,
+            requested_signals=self._native_cam.requested_signals,
+        )
         src_w = float(patch["source"]["width"] or 1280)
         src_h = float(patch["source"]["height"] or 720)
         enrich_hands_list(
@@ -1273,6 +1287,7 @@ class PerceptionRouter:
         dt_ms: float,
         patch: dict[str, Any],
         av_tasks: list[str] | None = None,
+        requested_signals: set[str] | None = None,
     ) -> None:
         tasks_set = set(av_tasks or [])
         if "hands" in av_res:
@@ -1320,7 +1335,14 @@ class PerceptionRouter:
             patch["timingsMs"].setdefault(seg_eng, round(dt_ms, 2))
             self._record_latency(seg_eng, dt_ms)
         if "motionFlow" in av_res and av_res["motionFlow"] is not None:
-            patch["motionFlow"] = av_res["motionFlow"]
+            mf = dict(av_res["motionFlow"])
+            if requested_signals and "flowPhysics" in requested_signals:
+                vecs = mf.get("vectors")
+                cols = int(mf.get("gridCols") or 0)
+                rows = int(mf.get("gridRows") or 0)
+                if isinstance(vecs, list) and cols >= 3 and rows >= 3 and len(vecs) >= cols * rows:
+                    mf.update(_compute_flow_physics(vecs, cols, rows))
+            patch["motionFlow"] = mf
             patch["activeEngines"]["motion"] = "backend:apple-vision-flow"
             patch["timingsMs"]["backend:apple-vision-flow"] = round(dt_ms, 2)
             self._record_latency("backend:apple-vision-flow", dt_ms)
@@ -2216,13 +2238,15 @@ class PerceptionRouter:
                 if ok_enc:
                     ctx.operator_isolated_jpeg = enc_buf.tobytes()
 
-            # 2. Adaptive hands ROI crop + upscale when operator is distant / standing up
+            # 2. Adaptive hands ROI crop + upscale ONLY when operator is genuinely distant/standing
+            #    across the room (bw < 0.46 and bh < 0.78) OR when a bystander was masked — never crop
+            #    normal solo close-up/seated desk users whose outstretched hands reach past their torso!
             if primary_bbox is not None:
                 bx = max(0.0, min(0.95, float(primary_bbox.get("x", 0.0))))
                 by = max(0.0, min(0.95, float(primary_bbox.get("y", 0.0))))
                 bw = max(0.08, min(1.0 - bx, float(primary_bbox.get("w", 1.0))))
                 bh = max(0.10, min(1.0 - by, float(primary_bbox.get("h", 1.0))))
-                if bw < 0.72 or bh < 0.82:
+                if (bw < 0.46 and bh < 0.78) or (masked_any and (bw < 0.68 or bh < 0.80)):
                     x0 = max(0, min(w - 64, int(round(bx * w))))
                     y0 = max(0, min(h - 64, int(round(by * h))))
                     x1 = max(x0 + 64, min(w, int(round((bx + bw) * w))))
@@ -2259,6 +2283,7 @@ class PerceptionRouter:
         patch: dict[str, Any],
         routing_snap: dict[str, Any],
         eff_model_params: dict[str, Any],
+        helper_modalities: set[str] | None = None,
     ) -> list[str]:
         """Stage-0: Run ANE person-instances + body2d first, identify single operator, mask bystanders."""
         subj_slot = routing_snap.get("subjects") or {}
@@ -2279,6 +2304,47 @@ class PerceptionRouter:
             return []
 
         stage0_tasks = ["person-instances", "body2d"]
+        seg_slot = routing_snap.get("segmentation") or {}
+        pose_slot = routing_snap.get("pose") or {}
+        pose_primary = str(pose_slot.get("primaryEngineId") or "")
+
+        # Fast-lane solo-operator Stage-0 cache (180ms TTL):
+        # When running 60Hz hands and a fresh (<180ms) Stage-0 check confirmed 0 bystanders
+        # in the same scene (no explicit user pose/segmentation enabled), reuse the cached
+        # Stage-0 operator detections so fast-lane hands runs in ~16ms instead of ~46ms!
+        # Any bystander presence immediately clears the cache so multi-person masking runs every frame.
+        helper_cats: list[str] = []
+        if not seg_slot.get("enabled") and "segmentation" not in ctx.req_tasks and "person-instances" not in ctx.req_tasks:
+            helper_cats.append("segmentation")
+        if not pose_slot.get("enabled") and "pose" not in ctx.req_tasks and "body2d" not in ctx.req_tasks:
+            helper_cats.append("pose")
+
+        now_mono = time.monotonic()
+        cache = self._stage0_solo_cache
+        jpeg_len = len(ctx.infer_jpeg)
+        h_mods = helper_modalities or set()
+        user_wants_seg = bool(seg_slot.get("enabled")) and ("segmentation" not in h_mods) and bool((self.routing.get("segmentation") or {}).get("enabled"))
+        user_wants_pose = bool(pose_slot.get("enabled")) and ("pose" not in h_mods) and bool((self.routing.get("pose") or {}).get("enabled"))
+        can_reuse_solo = (
+            cache is not None
+            and "hands" in ctx.req_tasks
+            and not user_wants_seg
+            and not user_wants_pose
+            and (now_mono - float(cache.get("at", 0.0))) < 0.18
+            and bool(cache.get("mirror_x")) == bool(ctx.mirror_x)
+            and abs(jpeg_len - int(cache.get("jpeg_len", 0))) <= max(6000, int(cache.get("jpeg_len", 1) * 0.35))
+        )
+        if can_reuse_solo:
+            cached_poses = cache.get("poses") or []
+            cached_masks = cache.get("inst_masks")
+            if cached_poses:
+                patch["poses"] = cached_poses
+                patch["pose"] = cached_poses[0]
+            if cached_masks is not None:
+                patch["instanceMasks"] = cached_masks
+            ctx.stage0_ane_done.update(stage0_tasks)
+            return helper_cats
+
         t0 = time.perf_counter()
         av_res = self._apple_vision.infer(
             ctx.infer_jpeg,
@@ -2293,22 +2359,14 @@ class PerceptionRouter:
         self._apply_apple_vision_result(av_res, dt_ms, patch, stage0_tasks)
         ctx.stage0_ane_done.update(stage0_tasks)
 
-        # Determine which Stage-0 categories are internal helpers (not explicitly enabled by user)
-        helper_cats: list[str] = []
-        seg_slot = routing_snap.get("segmentation") or {}
-        if not seg_slot.get("enabled") and "segmentation" not in ctx.req_tasks and "person-instances" not in ctx.req_tasks:
-            helper_cats.append("segmentation")
-        pose_slot = routing_snap.get("pose") or {}
-        pose_primary = str(pose_slot.get("primaryEngineId") or "")
-        if not pose_slot.get("enabled") and "pose" not in ctx.req_tasks and "body2d" not in ctx.req_tasks:
-            helper_cats.append("pose")
-        elif pose_slot.get("enabled") and pose_primary and pose_primary != "backend:apple-vision-body2d":
+        if pose_slot.get("enabled") and pose_primary and pose_primary != "backend:apple-vision-body2d":
             # Keep Stage-0 body2d purely for bbox discovery; Stage-1 pose engine (e.g. rtmw3d) owns patch["pose"]
             patch.get("activeEngines", {}).pop("pose", None)
 
         # Identify primary operator (read-only against scene_graph tracks so velocity isn't double-stepped)
         poses = patch.get("poses") or ([patch["pose"]] if patch.get("pose") else [])
         inst_masks = patch.get("instanceMasks")
+        inst_list = (inst_masks.get("instances") or []) if isinstance(inst_masks, dict) else []
         with self._sg_lock:
             subj_eng_req = str(subj_slot.get("primaryEngineId") or "backend:botsort")
             subj_params = dict(eff_model_params.get("subjects") or {})
@@ -2320,6 +2378,17 @@ class PerceptionRouter:
                 instance_masks=inst_masks,
                 img_bgr=ctx.get_bgr(),
             )
+
+        if len(poses) <= 1 and len(inst_list) <= 1:
+            self._stage0_solo_cache = {
+                "at": now_mono,
+                "mirror_x": bool(ctx.mirror_x),
+                "jpeg_len": jpeg_len,
+                "poses": poses,
+                "inst_masks": inst_masks,
+            }
+        else:
+            self._stage0_solo_cache = None
 
         self._build_operator_isolated_frame(
             ctx,
@@ -2446,8 +2515,10 @@ class PerceptionRouter:
         def _invoke(jpeg_payload: bytes, task_subset: list[str]) -> float | None:
             if not task_subset:
                 return None
+            depth_only = all(t.startswith("coreml-depth") for t in task_subset)
+            worker = self._apple_depth_vision if depth_only else self._apple_vision
             t0 = time.perf_counter()
-            av_res = self._apple_vision.infer(
+            av_res = worker.infer(
                 jpeg_payload,
                 task_subset,
                 ctx.mirror_x,
@@ -2470,7 +2541,13 @@ class PerceptionRouter:
             )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             if av_res:
-                self._apply_apple_vision_result(av_res, dt_ms, patch, task_subset)
+                self._apply_apple_vision_result(
+                    av_res,
+                    dt_ms,
+                    patch,
+                    task_subset,
+                    requested_signals=ctx.requested_signals,
+                )
                 if av_res.get("depth") is not None:
                     patch.setdefault("_auditMeta", {})["depth"] = {
                         "appliedParams": {
@@ -2740,6 +2817,7 @@ class PerceptionRouter:
                 self._record_latency(actual_pre_eng, float(pre_meta["addedLatencyMs"]))
 
         # 1. Stage-0 upstream operator isolation (runs ANE person-instances + body2d FIRST, masks bystanders!)
+        helper_set_in = {str(m).strip() for m in (helper_modalities or []) if isinstance(m, str) and m.strip()}
         ctx = InferContext(
             raw_jpeg=jpeg_bytes,
             infer_jpeg=infer_bytes,
@@ -2758,6 +2836,7 @@ class PerceptionRouter:
             patch,
             routing_snap,
             eff_model_params,
+            helper_modalities=helper_set_in,
         )
         # 1b. Dispatch remaining active Stage-1 registered plugins
         self.registry.dispatch_infer(
@@ -2941,6 +3020,7 @@ class PerceptionRouter:
         self._stop_event.set()
         self._native_cam.stop()
         self._apple_vision.stop()
+        self._apple_depth_vision.stop()
         if self._ml_supervisor is not None:
             self._ml_supervisor.stop()
         self._sota.unload_all()

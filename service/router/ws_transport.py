@@ -245,6 +245,8 @@ class WsTransport:
                     self.port,
                     process_request=_process_request,
                     reuse_address=True,
+                    ping_interval=30,
+                    ping_timeout=60,
                 ) as srv:
                     sockets = getattr(srv, "sockets", None) or []
                     if sockets:

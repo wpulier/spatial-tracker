@@ -133,13 +133,11 @@ def enrich_hand_geometry(
             for p in world_raw[:21]
         ]
         hand_scale = max(0.03, _dist3(pts[0], pts[9]), _dist3(pts[5], pts[17]) * 1.12)
-        base_z_weight = _clamp(0.85 - abs(palm_facing) * 0.35, 0.50, 0.85)
+        facing_norm = _clamp((abs(palm_facing) - 0.12) / 0.65, 0.0, 1.0)
+        base_z_weight = _clamp(0.84 - facing_norm * 0.34, 0.50, 0.84)
     else:
-        pts = [
-            (float(p.get("x", 0.5)) * ar, float(p.get("y", 0.5)), float(p.get("z", 0.0)) * ar * 0.5)
-            for p in lms[:21]
-        ]
-        hand_scale = max(0.035, _dist3(pts[0], pts[9]), _dist3(pts[5], pts[17]) * 1.12)
+        pts = pts2d
+        hand_scale = scale2d
         base_z_weight = 0.5
 
     inv_scale = 1.0 / max(0.03, hand_scale)
@@ -147,28 +145,54 @@ def enrich_hand_geometry(
 
     def _finger_ratio(dip_idx: int, tip_idx: int) -> float:
         finger_ok = _joint_visible(lms[dip_idx]) and _joint_visible(lms[tip_idx])
-        dz_norm = abs(pts[4][2] - pts[tip_idx][2]) * inv_scale if use_3d else 0.0
-        if use_3d:
-            depth_trust = _clamp((dz_norm - 0.35) / 0.18, 0.0, 1.0)
-            z_weight = base_z_weight + (0.85 - base_z_weight) * depth_trust
-        else:
-            z_weight = base_z_weight
-        a0 = _lerp3(pts[3], pts[4], 0.55) if thumb_ok else pts[4]
-        a1 = pts[4]
-        b0 = _lerp3(pts[dip_idx], pts[tip_idx], 0.55) if finger_ok else pts[tip_idx]
-        b1 = pts[tip_idx]
-        ratio_primary = _seg_to_seg_weighted(a0, a1, b0, b1, z_weight) * inv_scale
+        # Distal 35% of terminal phalanx (0.65..1.0) — 100% parity with hand-anatomy.ts
+        sa0 = _lerp3(pts2d[3], pts2d[4], 0.65) if thumb_ok else pts2d[4]
+        sa1 = pts2d[4]
+        sb0 = _lerp3(pts2d[dip_idx], pts2d[tip_idx], 0.65) if finger_ok else pts2d[tip_idx]
+        sb1 = pts2d[tip_idx]
+        ratio2d = _seg_to_seg_weighted(sa0, sa1, sb0, sb1, 0.0) / scale2d
 
-        if use_3d and abs(palm_facing) >= 0.32 and _joint_visible(lms[4]) and _joint_visible(lms[tip_idx]):
-            if dz_norm < 0.52:
-                sa0 = _lerp3(pts2d[3], pts2d[4], 0.55) if thumb_ok else pts2d[4]
-                sa1 = pts2d[4]
-                sb0 = _lerp3(pts2d[dip_idx], pts2d[tip_idx], 0.55) if finger_ok else pts2d[tip_idx]
-                sb1 = pts2d[tip_idx]
-                ratio2d = _seg_to_seg_weighted(sa0, sa1, sb0, sb1, 0.0) / scale2d
-                fused2d = ratio2d * 1.08 + max(0.0, dz_norm - 0.16) * 0.24
-                return round(min(ratio_primary, fused2d), 3)
-        return round(ratio_primary, 3)
+        if not use_3d:
+            return round(ratio2d, 3)
+
+        dz_norm = abs(pts[4][2] - pts[tip_idx][2]) * inv_scale
+        mcp_idx = max(0, dip_idx - 2)
+        finger_project_z = (pts[mcp_idx][2] - pts[tip_idx][2]) * inv_scale
+        finger_straightness = _dist3(pts[0], pts[tip_idx]) / max(0.02, _dist3(pts[0], pts[mcp_idx]))
+        is_foreshortened_point = dz_norm > 0.82 or (
+            finger_straightness > 1.55 and finger_project_z > 0.45 and dz_norm > 0.52
+        )
+
+        if (
+            not is_foreshortened_point
+            and abs(palm_facing) >= 0.30
+            and _joint_visible(lms[4])
+            and _joint_visible(lms[tip_idx])
+        ):
+            return round(ratio2d, 3)
+
+        depth_trust = _clamp((dz_norm - 0.34) / 0.16, 0.0, 1.0)
+        z_weight = base_z_weight + (0.86 - base_z_weight) * depth_trust
+        a0 = _lerp3(pts[3], pts[4], 0.65) if thumb_ok else pts[4]
+        a1 = pts[4]
+        b0 = _lerp3(pts[dip_idx], pts[tip_idx], 0.65) if finger_ok else pts[tip_idx]
+        b1 = pts[tip_idx]
+        ratio3d = _seg_to_seg_weighted(a0, a1, b0, b1, z_weight) * inv_scale
+
+        if is_foreshortened_point:
+            return round(max(ratio3d, ratio2d), 3)
+
+        if (
+            abs(palm_facing) >= 0.12
+            and dz_norm < 0.38
+            and ratio2d < 0.30
+            and _joint_visible(lms[4])
+            and _joint_visible(lms[tip_idx])
+        ):
+            fused2d = ratio2d * 1.08 + max(0.0, dz_norm - 0.16) * 0.24
+            return round(min(ratio3d, fused2d), 3)
+
+        return round(max(ratio3d, ratio2d * 0.92), 3)
 
     pinch_distances = {
         "index": _finger_ratio(7, 8),

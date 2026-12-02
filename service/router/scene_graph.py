@@ -453,9 +453,11 @@ class MultiSubjectSceneGraph:
                 bw = max(0.06, float(cb.get("w", 0.18)))
                 bh = max(0.08, float(cb.get("h", 0.28)))
                 cx, cy = _bbox_center(cb)
-                # Horizontal reach allowance scales with body size so wide 2-hand shoulder pulls stay attached
-                reach_cap = max(0.22, min(0.56, max(bw, bh) * 0.98))
-                d = math.hypot((hx - cx) * 0.82, hy - cy)
+                # Horizontal reach allowance scales with body size so wide 2-hand shoulder pulls
+                # and outstretched seated webcam hands stay attached; extra generous when solo.
+                solo_person = len(clusters) == 1
+                reach_cap = max(0.32 if solo_person else 0.24, min(0.78 if solo_person else 0.58, max(bw, bh) * (1.28 if solo_person else 1.02)))
+                d = math.hypot((hx - cx) * 0.78, hy - cy)
                 wrist_dist: float | None = None
                 if c["pose"] and c["pose"].get("landmarks"):
                     lms = c["pose"]["landmarks"]
@@ -477,7 +479,8 @@ class MultiSubjectSceneGraph:
                 if mask_conflict and (wrist_dist is None or wrist_dist > 0.08):
                     continue
 
-                # Anthropometric hand-scale consistency gate (rejects small distant bystander hands!)
+                # Anthropometric hand-scale gate: reject SMALL distant bystander hands (<0.36x)
+                # while NEVER rejecting large close-up foreground operator hands held near a webcam!
                 if h_scale > 0.015:
                     exp_palm: float | None = None
                     if c["face"] and float(c["face"].get("scaleNorm") or 0.0) > 0.04:
@@ -486,18 +489,20 @@ class MultiSubjectSceneGraph:
                         exp_palm = max(0.035, min(0.22, bw / 3.8))
                     if exp_palm is not None and exp_palm > 0.02:
                         ratio = h_scale / exp_palm
-                        if ratio < 0.40 or ratio > 2.55:
+                        if ratio < 0.36 or ratio > 5.5:
                             continue
 
-                # Depth-plane consistency gate when dense depth is available
+                # Asymmetric depth-plane consistency gate: hands raised toward the camera
+                # (hand_depth > torso_depth, including Depth Push!) are ALWAYS closer than the torso.
+                # Only reject hands significantly BEHIND the operator's torso (distant bystanders!).
                 depth_pen = 0.0
                 if hand_depth is not None:
                     cd = _sample_depth_grid(depth, cx, cb["y"] + bh * 0.35)
                     if cd is not None:
-                        dd = abs(hand_depth - cd)
-                        if dd > 0.26 and not mask_match:
+                        behind_delta = cd - hand_depth
+                        if behind_delta > 0.28 and not mask_match and not solo_person:
                             continue
-                        depth_pen = dd * 0.25
+                        depth_pen = max(0.0, behind_delta) * 0.35 + max(0.0, hand_depth - cd) * 0.04
 
                 cost = d + depth_pen - (0.14 if mask_match else 0.0)
                 if cost < best_cost:

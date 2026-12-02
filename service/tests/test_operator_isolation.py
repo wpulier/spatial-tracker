@@ -213,6 +213,43 @@ class Stage0OperatorIsolationTests(unittest.TestCase):
             for actual, expected in zip(box, [64.0, 18.0, 192.0, 162.0]):
                 self.assertAlmostEqual(actual, expected, places=4)
 
+    def test_closeup_webcam_hand_and_depth_push_never_dropped_in_solo_lock(self) -> None:
+        """Close-up foreground hands (large scaleNorm, closer depth than torso) MUST attach to the primary operator."""
+        import base64
+        import numpy as np
+
+        sg = MultiSubjectSceneGraph()
+        sg.max_subjects = 4
+        sg.operator_lock_mode = "auto-active"
+        op_face = {
+            "center": {"x": 0.43, "y": 0.30},
+            "scaleNorm": 0.14,
+            "bbox": {"x": 0.36, "y": 0.19, "w": 0.14, "h": 0.22, "score": 0.96},
+        }
+        # Hand held close to laptop webcam to the right of face (h_scale=0.268 -> ratio ~3.6x exp_palm, closer in depth!)
+        closeup_hand = {
+            "id": "h-close",
+            "handedness": "Right",
+            "score": 0.96,
+            "palmCenter": {"x": 0.72, "y": 0.48},
+            "indexTip": {"x": 0.70, "y": 0.34},
+            "scaleNorm": 0.268,
+            "landmarks": [{"x": 0.72, "y": 0.48, "z": 0.0} for _ in range(21)],
+        }
+        # Depth map where torso=0.45 and raised foreground hand=0.88 (much closer to lens!)
+        grid = np.full((16, 16), int(0.45 * 255), dtype=np.uint8)
+        grid[5:12, 10:15] = int(0.88 * 255)
+        depth = {
+            "width": 16,
+            "height": 16,
+            "gridBase64": base64.b64encode(grid.tobytes()).decode("ascii"),
+            "mode": "relative",
+            "subjectDepthNorm": 0.55,
+        }
+        res = sg.update(poses=[], faces=[op_face], hands=[closeup_hand], depth=depth)
+        self.assertEqual(len(res["primaryHands"]), 1)
+        self.assertEqual(res["primaryHands"][0]["id"], "h-close")
+
     def test_warmup_engines_runs_cleanly_without_camera(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             router = self._make_router(tmpdir)

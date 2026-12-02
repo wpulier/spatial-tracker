@@ -457,4 +457,41 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
       store4.dispose();
     }
   });
+
+  it("loads HTTP simulation video URLs with crossOrigin anonymous, tracks videoEnded, and forces redraw on seek", async () => {
+    const store = new TrackerStore();
+    store.mount();
+    const pipeline = store.getPipeline();
+    vi.spyOn(pipeline, "ensureBrowserRouterLoaded").mockResolvedValue({
+      getRuntimeStatuses: () => ({}),
+      preloadActiveModels: () => {},
+    } as never);
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    try {
+      await store.actions.loadVideoUrl("/api/tracker/sim-footage?file=test.mp4", "test.mp4", {
+        loop: false,
+        playbackRate: 0.5,
+      });
+      const vid = pipeline.recordedVideoEl;
+      expect(vid).not.toBeNull();
+      expect(vid?.crossOrigin).toBe("anonymous");
+      expect(vid?.loop).toBe(false);
+      expect(vid?.playbackRate).toBe(0.5);
+      expect(store.getState().uploadedVideoName).toBe("test.mp4");
+      expect(store.getState().videoEnded).toBe(false);
+
+      // Simulate playback end -> sets videoEnded cleanly without revoking HTTP URL
+      vid?.onended?.(new Event("ended"));
+      expect(store.getState().videoEnded).toBe(true);
+      expect(store.getState().playbackPlaying).toBe(false);
+
+      // Seeking clears videoEnded and marks forceNextRecordedFrame for paused scrubbing
+      store.actions.seekPlayback(1.2);
+      expect(store.getState().videoEnded).toBe(false);
+      expect(pipeline.forceNextRecordedFrame).toBe(true);
+    } finally {
+      store.dispose();
+      expect(revokeSpy).not.toHaveBeenCalled();
+    }
+  });
 });

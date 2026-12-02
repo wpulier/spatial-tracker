@@ -140,23 +140,24 @@ export const soloMotionPhysicsScenario: GymScenarioPlugin<MotionPhysicsState> = 
   render: (ctx, state, frame, viewport) => {
     const { width: w, height: h } = viewport;
 
-    // 1. Subtle 10s motion activity heatmap cells
+    // 1. Subtle 10s motion activity heatmap cells (cover-aligned with live camera)
     ctx.save();
-    const cw = w / 16;
-    const ch = h / 9;
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 16; c++) {
         const heat = state.activityGrid[r * 16 + c];
         if (heat < 0.08) continue;
+        const p0 = viewport.toPt(c / 16, r / 9);
+        const p1 = viewport.toPt((c + 1) / 16, (r + 1) / 9);
         ctx.fillStyle = `rgba(56, 189, 248, ${Math.min(0.28, heat * 0.26).toFixed(3)})`;
-        ctx.fillRect(c * cw, r * ch, cw, ch);
+        ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
       }
     }
 
     // 2. Fluid particle streamlines
     for (const p of state.particles) {
-      const px = p.x * w;
-      const py = p.y * h;
+      const head = viewport.toPt(p.x, p.y);
+      const px = head.x;
+      const py = head.y;
       const spd = Math.hypot(p.vx, p.vy);
       const alpha = Math.min(0.95, Math.max(0.22, p.life * (0.4 + spd * 1.4)));
       ctx.strokeStyle =

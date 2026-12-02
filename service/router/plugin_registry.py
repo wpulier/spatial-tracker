@@ -201,6 +201,32 @@ def _count_detections(category: str, patch: dict[str, Any]) -> int:
     return 1 if custom else 0
 
 
+def merge_motion_flow_dicts(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Merges dense optical flow (`vectors`, physics) with auxiliary ANE motion signals (`homographyDelta`, `trajectories`)."""
+    existing_has_vectors = bool(existing.get("vectors"))
+    incoming_has_vectors = bool(incoming.get("vectors"))
+    aux_keys = ("homographyDelta", "trajectories", "divergence", "curl", "foe", "ttcSec")
+    if incoming_has_vectors and not existing_has_vectors:
+        merged = dict(existing)
+        merged.update(incoming)
+        for aux_k in aux_keys:
+            if aux_k in existing and existing[aux_k] is not None and merged.get(aux_k) is None:
+                merged[aux_k] = existing[aux_k]
+        return merged
+    if existing_has_vectors and not incoming_has_vectors:
+        merged = dict(existing)
+        for aux_k in aux_keys:
+            if aux_k in incoming and incoming[aux_k] is not None:
+                merged[aux_k] = incoming[aux_k]
+        return merged
+    merged = dict(existing)
+    merged.update(incoming)
+    for aux_k in aux_keys:
+        if aux_k in existing and existing[aux_k] is not None and merged.get(aux_k) is None:
+            merged[aux_k] = existing[aux_k]
+    return merged
+
+
 class BackendPluginRegistry:
     """Thread-safe registry for perception categories and executable backend model plugins."""
 
@@ -536,6 +562,13 @@ class BackendPluginRegistry:
                     else:
                         sem.update(v)
                     target["semantics"] = sem
+                elif k == "motionFlow" and isinstance(v, dict):
+                    existing_mf = target.get("motionFlow")
+                    target["motionFlow"] = (
+                        merge_motion_flow_dicts(existing_mf, v)
+                        if isinstance(existing_mf, dict)
+                        else dict(v)
+                    )
                 else:
                     target[k] = v
 
@@ -558,6 +591,8 @@ class BackendPluginRegistry:
                 ane_tasks.append("objectness-saliency")
             if "homography" in ctx.requested_signals and "homography" not in ane_tasks:
                 ane_tasks.append("homography")
+            if "trajectories" in ctx.requested_signals and "trajectories" not in ane_tasks:
+                ane_tasks.append("trajectories")
             if ("geometry" in ctx.req_tasks or "lines" in ctx.req_tasks) and "horizon" not in ane_tasks:
                 if "contoursSvg" in ctx.requested_signals or "rectangles" in ctx.requested_signals:
                     ane_tasks.append("horizon")
@@ -694,7 +729,9 @@ class BackendPluginRegistry:
 
         # Parallel multi-model stack dispatch: ANE + ONNX/MPS/OpenCV release GIL and execute concurrently!
         extra_ane_needed = bool(
-            ctx.requested_signals.intersection({"sceneTags", "rectangles", "contoursSvg", "objectnessSaliency", "homography"})
+            ctx.requested_signals.intersection(
+                {"sceneTags", "rectangles", "contoursSvg", "objectnessSaliency", "homography", "trajectories"}
+            )
         )
         run_ane = bool(ane_plugins or extra_ane_needed)
         total_units = (1 if run_ane else 0) + len(run_plugins)

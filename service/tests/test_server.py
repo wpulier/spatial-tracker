@@ -2105,6 +2105,82 @@ class TrackerRouterServerTests(unittest.TestCase):
         self.assertTrue(any(e["event"] == "model_load_failed" and "corrupt onnx header" in e["message"] for e in entries))
         self.assertTrue(any(e["event"] == "plugin_error" and "boom in custom plugin" in e["message"] for e in entries))
 
+    def test_motion_flow_ane_merge_and_physics_parity(self) -> None:
+        from router.plugin_registry import merge_motion_flow_dicts
+
+        cols, rows = 16, 9
+        # Radial outward flow field -> positive divergence, finite TTC, FOE near center (0.5, 0.5)
+        expanding_vecs = []
+        for r in range(rows):
+            ny = (r + 0.5) / float(rows)
+            for c in range(cols):
+                nx = (c + 0.5) / float(cols)
+                expanding_vecs.append({"vx": round((nx - 0.5) * 0.08, 4), "vy": round((ny - 0.5) * 0.08, 4)})
+
+        # 1. merge_motion_flow_dicts preserves ANE homographyDelta + trajectories alongside OpenCV vectors/physics in both orders
+        ane_aux = {
+            "width": 160,
+            "height": 90,
+            "meanVx": 0.0,
+            "meanVy": 0.0,
+            "magnitude": 0.0,
+            "engineId": "backend:apple-vision-flow",
+            "homographyDelta": {"dx": 0.012, "dy": -0.004, "scale": 1.002, "rotDeg": 0.4},
+            "trajectories": [{"points": [{"x": 0.2, "y": 0.8}, {"x": 0.5, "y": 0.3}], "confidence": 0.91}],
+        }
+        cv_dense = {
+            "width": 160,
+            "height": 90,
+            "meanVx": 0.001,
+            "meanVy": -0.002,
+            "magnitude": 0.24,
+            "gridCols": cols,
+            "gridRows": rows,
+            "vectors": expanding_vecs,
+            "divergence": 0.16,
+            "curl": 0.001,
+            "foe": {"x": 0.5, "y": 0.5},
+            "ttcSec": 0.42,
+            "engineId": "backend:opencv-flow-lk",
+        }
+        for merged in (merge_motion_flow_dicts(ane_aux, cv_dense), merge_motion_flow_dicts(cv_dense, ane_aux)):
+            self.assertEqual(merged["engineId"], "backend:opencv-flow-lk")
+            self.assertEqual(len(merged["vectors"]), cols * rows)
+            self.assertEqual(merged["divergence"], 0.16)
+            self.assertEqual(merged["homographyDelta"]["rotDeg"], 0.4)
+            self.assertEqual(len(merged["trajectories"]), 1)
+
+        # 2. Apple Vision Flow computes divergence/curl/foe/ttcSec when flowPhysics is requested (and omits when not)
+        av_res = {
+            "motionFlow": {
+                "width": 320,
+                "height": 180,
+                "meanVx": 0.0,
+                "meanVy": 0.0,
+                "magnitude": 0.25,
+                "gridCols": cols,
+                "gridRows": rows,
+                "vectors": expanding_vecs,
+                "engineId": "backend:apple-vision-flow",
+            },
+            "homographyMatrix": [1.0, 0.01, 0.0, -0.01, 1.0, 0.0, 0.02, -0.01, 1.0],
+        }
+        patch_off: dict[str, Any] = {"activeEngines": {}, "timingsMs": {}}
+        self.router._apply_apple_vision_result(av_res, 6.0, patch_off, ["flow"], requested_signals=set())
+        self.assertNotIn("divergence", patch_off["motionFlow"])
+        self.assertIn("homographyDelta", patch_off["motionFlow"])
+
+        patch_on: dict[str, Any] = {"activeEngines": {}, "timingsMs": {}}
+        self.router._apply_apple_vision_result(
+            av_res, 6.0, patch_on, ["flow"], requested_signals={"flowPhysics", "homography"}
+        )
+        mf_on = patch_on["motionFlow"]
+        self.assertEqual(mf_on["engineId"], "backend:apple-vision-flow")
+        self.assertGreater(mf_on["divergence"], 0.05)
+        self.assertIsNotNone(mf_on["ttcSec"])
+        self.assertIsNotNone(mf_on["foe"])
+        self.assertIn("homographyDelta", mf_on)
+
 
 if __name__ == "__main__":
     unittest.main()

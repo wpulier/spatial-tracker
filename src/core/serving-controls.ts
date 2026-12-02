@@ -163,7 +163,7 @@ export const DEFAULT_ACTION_SHAPERS: ActionShapersConfig = {
   zoom: { ...ZOOM_CURVE_PRESETS["sky-telescope"] },
   pan: { ...PAN_CURVE_PRESETS["precision-accel"] },
   gaze: { ...DEFAULT_GAZE_SHAPER },
-  depthPokeTrigger: 0.082,
+  depthPokeTrigger: 0.115,
   walkDepthExponent: 1.45,
 };
 
