@@ -472,6 +472,17 @@ export const BUILTIN_SERVING_CONTROLS: Record<string, readonly ServingControlSpe
   ],
   geometry: [
     {
+      key: "scoreThreshold",
+      label: "Line Confidence",
+      hint: "Minimum M-LSD wireframe score (lower catches subtle ledges; higher keeps only bold structure)",
+      kind: "number",
+      defaultValue: 0.22,
+      min: 0.08,
+      max: 0.75,
+      step: 0.02,
+      appliesTo: ["backend:mlsd-lines"],
+    },
+    {
       key: "edgeThreshold",
       label: "Edge Sensitivity",
       hint: "Lower detects faint desk lines; higher keeps only bold room edges",

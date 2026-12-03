@@ -259,6 +259,27 @@ export const MANIFEST_DOWNLOAD_KEYS: Readonly<Record<string, DownloadKeyManifest
     "size": "~60 MB ONNX",
     "downloadable": false
   },
+  "mlsd-lines": {
+    "filename": "mlsd_large_512.onnx",
+    "modality": "geometry",
+    "engineId": "backend:mlsd-lines",
+    "size": "~6 MB ONNX (CoreML EP)",
+    "downloadable": true
+  },
+  "teed-edges": {
+    "filename": "teed.onnx",
+    "modality": "geometry",
+    "engineId": "backend:teed-edges",
+    "size": "~243 KB ONNX (MIT)",
+    "downloadable": true
+  },
+  "deeplsd-lines": {
+    "filename": "deeplsd_wireframe.onnx",
+    "modality": "geometry",
+    "engineId": "backend:deeplsd-lines",
+    "size": "~33 MB ONNX (CoreML EP)",
+    "downloadable": true
+  },
   "silero-vad": {
     "filename": "silero_vad.onnx",
     "modality": "audio",
@@ -1291,6 +1312,75 @@ export const MANIFEST_BACKEND_MODELS: readonly BackendModelManifestEntry[] = [
     }
   },
   {
+    "id": "backend:mlsd-lines",
+    "category": "geometry",
+    "label": "M-LSD 512 Structural Wireframes (CoreML/ONNX)",
+    "shortLabel": "M-LSD Structural",
+    "runtime": "onnx",
+    "runtimeTag": "ONNX",
+    "lane": "medium-25hz",
+    "tier": "downloadable",
+    "backendTask": "geometry",
+    "extraTasks": [
+      "edges",
+      "lines"
+    ],
+    "aneTask": null,
+    "downloadKey": "mlsd-lines",
+    "multiSubject": false,
+    "workerPool": "worker-onnx",
+    "dimensionSupport": {
+      "geometry:lines-horizon": "native",
+      "geometry:manhattan-vp": "native"
+    }
+  },
+  {
+    "id": "backend:teed-edges",
+    "category": "geometry",
+    "label": "TEED 58K Neural Structural Edges + Contours (ONNX)",
+    "shortLabel": "TEED Neural Edges",
+    "runtime": "onnx",
+    "runtimeTag": "ONNX",
+    "lane": "fast-60hz",
+    "tier": "downloadable",
+    "backendTask": "geometry",
+    "extraTasks": [
+      "edges",
+      "lines"
+    ],
+    "aneTask": null,
+    "downloadKey": "teed-edges",
+    "multiSubject": false,
+    "workerPool": "worker-onnx",
+    "dimensionSupport": {
+      "geometry:lines-horizon": "native",
+      "geometry:manhattan-vp": "native"
+    }
+  },
+  {
+    "id": "backend:deeplsd-lines",
+    "category": "geometry",
+    "label": "DeepLSD Wireframe Attraction Field (ETH Zurich \u00b7 CoreML/ONNX)",
+    "shortLabel": "DeepLSD Precision",
+    "runtime": "onnx",
+    "runtimeTag": "ONNX",
+    "lane": "medium-25hz",
+    "tier": "downloadable",
+    "backendTask": "geometry",
+    "extraTasks": [
+      "edges",
+      "lines"
+    ],
+    "aneTask": null,
+    "downloadKey": "deeplsd-lines",
+    "multiSubject": false,
+    "workerPool": "worker-onnx",
+    "dimensionSupport": {
+      "geometry:lines-horizon": "native",
+      "geometry:manhattan-vp": "native"
+    }
+  },
+  {
     "id": "backend:dsine-normals",
     "category": "geometry",
     "label": "DSINE Per-Pixel Surface Normals (ONNX)",
@@ -2052,6 +2142,18 @@ export const MANIFEST_BACKEND_DIMENSION_SUPPORT: Readonly<Record<string, Readonl
     "geometry:manhattan-vp": "native"
   },
   "backend:opencv-canny-hough": {
+    "geometry:lines-horizon": "native",
+    "geometry:manhattan-vp": "native"
+  },
+  "backend:mlsd-lines": {
+    "geometry:lines-horizon": "native",
+    "geometry:manhattan-vp": "native"
+  },
+  "backend:teed-edges": {
+    "geometry:lines-horizon": "native",
+    "geometry:manhattan-vp": "native"
+  },
+  "backend:deeplsd-lines": {
     "geometry:lines-horizon": "native",
     "geometry:manhattan-vp": "native"
   },

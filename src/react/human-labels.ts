@@ -389,6 +389,18 @@ const HUMAN_ENGINE_NAMES: Record<string, { name: string; plainNote: string }> = 
     name: "Sub-Pixel Desk & Wall Lines (ELSED)",
     plainNote: "Ultra-clean architectural lines — best for AR Tabletop & 3-Wall",
   },
+  "backend:mlsd-lines": {
+    name: "M-LSD Structural Wireframes (CoreML)",
+    plainNote: "Neural indoor line detector — locks physical shelves, desks & walls while ignoring flat textures",
+  },
+  "backend:teed-edges": {
+    name: "TEED Neural Structural Edges (58K)",
+    plainNote: "Ultra-fast ~11ms neural edge & curved contour detector for straight and organic surfaces",
+  },
+  "backend:deeplsd-lines": {
+    name: "DeepLSD Precision Wireframes (ETH)",
+    plainNote: "Neural line attraction field — highest geometric precision for scan & lock room surfaces",
+  },
   "backend:dsine-normals": {
     name: "3D Surface Normals (DSINE)",
     plainNote: "Per-pixel surface orientation for realistic AR lighting",
@@ -728,6 +740,9 @@ const HUMAN_ENGINE_SUPERPOWERS: Readonly<Record<string, readonly string[]>> = {
   "browser:sobel-hough": ["<2ms desk edges", "Straight lines", "In-browser"],
   "backend:opencv-canny-hough": ["Sharp room edges", "Straight lines", "Fast C++"],
   "backend:elsed-lines": ["Sub-pixel lines", "Manhattan VPs", "SVG contours"],
+  "backend:mlsd-lines": ["Structural ledges", "Ignores texture", "CoreML ONNX"],
+  "backend:teed-edges": ["58K neural edges", "Curved contours", "~11ms ONNX"],
+  "backend:deeplsd-lines": ["Attraction field", "Highest precision", "CoreML ONNX"],
   "backend:dsine-normals": ["3D surface normals", "AR light bounce", "Per-pixel"],
   "backend:vggt-slam": ["3D camera pose", "Room geometry", "Multi-view"],
   // Semantics

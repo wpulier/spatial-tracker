@@ -1534,6 +1534,151 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         run=_run_canny,
     ))
 
+    def _run_mlsd(ctx: InferContext, patch: dict[str, Any]) -> float | None:
+        p = ctx.params_for("backend:mlsd-lines", "geometry")
+        score_thresh = float(p.get("scoreThreshold", 0.22))
+        min_len = int(p.get("minLineLength", 18))
+        t0 = time.perf_counter()
+        edge_field, lines = router._sota.run_mlsd_lines(
+            ctx.infer_jpeg,
+            ctx.mirror_x,
+            img_bgr=ctx.get_bgr(),
+            score_threshold=score_thresh,
+            min_line_length=min_len,
+        )
+        dt = (time.perf_counter() - t0) * 1000.0
+        if edge_field is None:
+            return None
+        patch["edges"] = edge_field
+        patch["lines"] = lines
+        patch["calibration3d"] = router._sota.geometry.estimate_geocalib_horizon(lines)
+        patch["activeEngines"]["geometry"] = "backend:mlsd-lines"
+        patch["timingsMs"]["backend:mlsd-lines"] = round(dt, 2)
+        patch.setdefault("_auditMeta", {})["geometry"] = {
+            "appliedParams": {"scoreThreshold": score_thresh, "minLineLength": min_len},
+            "ignoredParams": [],
+        }
+        return dt
+
+    registry.register_runner(ModelRunnerPlugin(
+        id="backend:mlsd-lines",
+        category="geometry",
+        label="M-LSD 512 Structural Wireframes (CoreML/ONNX)",
+        short_label="M-LSD Structural",
+        runtime="onnx",
+        runtime_tag="ONNX",
+        lane="medium-25hz",
+        tier="downloadable",
+        notes="Neural wireframe line detector trained on real indoor geometry — locks desks, shelves & walls while ignoring flat texture.",
+        backend_task="geometry",
+        extra_tasks=("edges", "lines"),
+        signature="Neural structural lines · CoreML EP",
+        setup_cmd="python3 service/scripts/fetch_models.py --model mlsd-lines",
+        download_key="mlsd-lines",
+        is_available=lambda: bool(router._has_ort and cv_ok() and has_file("mlsd_large_512.onnx")),
+        missing_weights=lambda: not has_file("mlsd_large_512.onnx"),
+        status_detail=lambda ok: "M-LSD 512 structural lines LIVE (~27ms CoreML)" if ok else "Download mlsd-lines (~6 MB)",
+        run=_run_mlsd,
+        unload=router._sota.geometry.unload,
+    ))
+
+    def _run_teed(ctx: InferContext, patch: dict[str, Any]) -> float | None:
+        p = ctx.params_for("backend:teed-edges", "geometry")
+        eff_thresh = int(p.get("edgeThreshold", ctx.edge_threshold))
+        min_len = int(p.get("minLineLength", 18))
+        t0 = time.perf_counter()
+        edge_field, lines, contours = router._sota.run_teed_edges(
+            ctx.infer_jpeg,
+            ctx.mirror_x,
+            eff_thresh,
+            img_bgr=ctx.get_bgr(),
+            min_line_length=min_len,
+        )
+        dt = (time.perf_counter() - t0) * 1000.0
+        if edge_field is None:
+            return None
+        patch["edges"] = edge_field
+        patch["lines"] = lines
+        cal = router._sota.geometry.estimate_geocalib_horizon(lines)
+        if contours:
+            cal["contours"] = contours
+        patch["calibration3d"] = cal
+        patch["activeEngines"]["geometry"] = "backend:teed-edges"
+        patch["timingsMs"]["backend:teed-edges"] = round(dt, 2)
+        patch.setdefault("_auditMeta", {})["geometry"] = {
+            "appliedParams": {"edgeThreshold": eff_thresh, "minLineLength": min_len},
+            "ignoredParams": [],
+        }
+        return dt
+
+    registry.register_runner(ModelRunnerPlugin(
+        id="backend:teed-edges",
+        category="geometry",
+        label="TEED 58K Neural Structural Edges + Contours (ONNX)",
+        short_label="TEED Neural Edges",
+        runtime="onnx",
+        runtime_tag="ONNX",
+        lane="fast-60hz",
+        tier="downloadable",
+        notes="Ultra-light 58K-param neural edge detector (ICCV 2023, MIT) emitting clean straight lines & curved structural contours (~11ms).",
+        backend_task="geometry",
+        extra_tasks=("edges", "lines"),
+        signature="58K neural edges + contours · ~11ms",
+        setup_cmd="python3 service/scripts/fetch_models.py --model teed-edges",
+        download_key="teed-edges",
+        is_available=lambda: bool(router._has_ort and cv_ok() and has_file("teed.onnx")),
+        missing_weights=lambda: not has_file("teed.onnx"),
+        status_detail=lambda ok: "TEED 58K neural edges + contours LIVE (~11ms)" if ok else "Download teed-edges (243 KB)",
+        run=_run_teed,
+        unload=router._sota.geometry.unload,
+    ))
+
+    def _run_deeplsd(ctx: InferContext, patch: dict[str, Any]) -> float | None:
+        p = ctx.params_for("backend:deeplsd-lines", "geometry")
+        min_len = int(p.get("minLineLength", 18))
+        t0 = time.perf_counter()
+        edge_field, lines = router._sota.run_deeplsd_lines(
+            ctx.infer_jpeg,
+            ctx.mirror_x,
+            img_bgr=ctx.get_bgr(),
+            min_line_length=min_len,
+        )
+        dt = (time.perf_counter() - t0) * 1000.0
+        if edge_field is None:
+            return None
+        patch["edges"] = edge_field
+        patch["lines"] = lines
+        patch["calibration3d"] = router._sota.geometry.estimate_geocalib_horizon(lines)
+        patch["activeEngines"]["geometry"] = "backend:deeplsd-lines"
+        patch["timingsMs"]["backend:deeplsd-lines"] = round(dt, 2)
+        patch.setdefault("_auditMeta", {})["geometry"] = {
+            "appliedParams": {"minLineLength": min_len},
+            "ignoredParams": [],
+        }
+        return dt
+
+    registry.register_runner(ModelRunnerPlugin(
+        id="backend:deeplsd-lines",
+        category="geometry",
+        label="DeepLSD Wireframe Attraction Field (ETH Zurich · CoreML/ONNX)",
+        short_label="DeepLSD Precision",
+        runtime="onnx",
+        runtime_tag="ONNX",
+        lane="medium-25hz",
+        tier="downloadable",
+        notes="ETH Zurich neural line attraction field + sub-pixel extraction — highest geometric precision for scan & edge-lock.",
+        backend_task="geometry",
+        extra_tasks=("edges", "lines"),
+        signature="Neural attraction field · highest precision",
+        setup_cmd="python3 service/scripts/fetch_models.py --model deeplsd-lines",
+        download_key="deeplsd-lines",
+        is_available=lambda: bool(router._has_ort and cv_ok() and has_file("deeplsd_wireframe.onnx")),
+        missing_weights=lambda: not has_file("deeplsd_wireframe.onnx"),
+        status_detail=lambda ok: "DeepLSD neural attraction-field lines LIVE (CoreML)" if ok else "Download deeplsd-lines (~33 MB)",
+        run=_run_deeplsd,
+        unload=router._sota.geometry.unload,
+    ))
+
     registry.register_runner(ModelRunnerPlugin(
         id="backend:dsine-normals",
         category="geometry",

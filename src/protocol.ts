@@ -1240,6 +1240,61 @@ export interface SpatialLineSegment {
   axisGroup?: "x" | "y" | "z" | "other";
 }
 
+export type SpatialSurfaceKind = "ledge" | "ramp" | "wall" | "contour";
+
+export interface SpatialSurface {
+  /** Stable persistent ID across frames (survives jitter & brief occlusion) */
+  id: string;
+  /** Ordered polyline vertices in normalized camera space (0..1) */
+  points: Vec2[];
+  /** Unit surface normal pointing toward the upward / bounce side in normalized camera coords */
+  normal: Vec2;
+  /** Orientation angle in degrees (0=horizontal, 90=vertical) */
+  angleDeg: number;
+  /** Semantic physics class relative to gravity/horizon */
+  kind: SpatialSurfaceKind;
+  /** Total normalized polyline length */
+  lengthNorm: number;
+  /** Combined temporal persistence & detector confidence (0..1) */
+  confidence: number;
+  /** Accumulated frames supporting this edge */
+  hits: number;
+  /** True when frozen/locked as a persistent collider surface */
+  locked: boolean;
+  /** False when explicitly toggled off by the user/app without deleting */
+  enabled?: boolean;
+  /** True when manually drawn by the user instead of vision-detected */
+  manual?: boolean;
+  /** Optional estimated depth closeness (0=far..1=near) sampled along the edge from frame.depth */
+  depthNorm?: number | null;
+  /** Depth discontinuity contrast across the edge normal (high=real foreground ledge, low=flat texture) */
+  depthContrast?: number | null;
+  /** Surface normal angle fold (degrees) across the edge normal from `frame.normals` (high=real corner crease) */
+  normalFoldDeg?: number | null;
+  /** True when horizontal ledges act as one-way jump-through platforms (objects pass upward and land on top) */
+  oneWay?: boolean;
+  /** Recommended minimum normalized collider capsule thickness */
+  thicknessNorm?: number;
+  /** True when a foreground person/hand currently overlaps this locked surface */
+  occludedByForeground?: boolean;
+}
+
+export type SpatialEdgeLockMode = "scanning" | "locked";
+
+export interface SpatialEdgeLockState {
+  mode: SpatialEdgeLockMode;
+  /** Number of frames accumulated since last clear/rescan */
+  scanFrames: number;
+  /** Stabilized / locked surfaces ready for rendering & physics collision */
+  surfaces: SpatialSurface[];
+  /** True when camera homography is actively warping locked surfaces */
+  homographyTracked: boolean;
+  /** Mean stability/confidence 0..1 across active surfaces */
+  stability: number;
+  /** Candidate segments rejected on the latest tick because they overlapped foreground person/hands */
+  foregroundMaskedCount: number;
+}
+
 export interface SpatialMaskField {
   width: number;
   height: number;
@@ -1766,6 +1821,9 @@ export interface SpatialFrame {
   avatars?: SpatialAvatarPose[];
   bodyActions?: SpatialBodyActionState | null;
   stageCalibration?: ProjectorStageCalibration | null;
+  /** Stabilized / locked collision surfaces extracted from geometry edges, depth & homography */
+  surfaces?: SpatialSurface[];
+  edgeLock?: SpatialEdgeLockState | null;
   /** Active engines, verified routing statuses, custom category outputs & benchmarking metadata */
   activeEngines: Partial<Record<CategoryId, string>>;
   routingStatus?: Record<string, CategoryRoutingStatus>;
@@ -1806,6 +1864,8 @@ export interface SpatialLayerVisibility {
   wildlifeDocs: boolean;
   /** Render physical gesture connections (elastic zoom band, pan tether, pinch bridge). Defaults true. */
   gestureConnections?: boolean;
+  /** Render stabilized / locked edge surfaces. Defaults true. */
+  surfaces?: boolean;
 }
 
 export interface SpatialCalibrationConfig {
@@ -1925,6 +1985,7 @@ export const DEFAULT_LAYERS: SpatialLayerVisibility = {
   grounding: false,
   wildlifeDocs: false,
   gestureConnections: true,
+  surfaces: true,
 };
 
 export const DEFAULT_ROUTER_CONFIG: RouterConfigMap = {

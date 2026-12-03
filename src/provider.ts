@@ -114,6 +114,21 @@ export {
   type UseSimDatasetReplayResult,
 } from "./react/useSimDatasetReplay";
 export {
+  useEdgeLock,
+  type UseEdgeLockOptions,
+  type UseEdgeLockResult,
+} from "./react/useEdgeLock";
+export {
+  classifySurfaceKind,
+  computeBounceNormal,
+  DEFAULT_EDGE_LOCK_OPTIONS,
+  EdgeLockEngine,
+  mergeCollinearLines,
+  simplifyPolylineRDP,
+  type EdgeLockOptions,
+  type SurfaceColliderSegment,
+} from "./processors/edge-lock";
+export {
   DEFAULT_ACTION_SHAPERS,
   PAN_CURVE_PRESETS,
   ZOOM_CURVE_PRESETS,
@@ -221,6 +236,10 @@ export type {
   SpatialScene3DState,
   SpatialSceneSemantics,
   SpatialSubject,
+  SpatialSurface,
+  SpatialSurfaceKind,
+  SpatialEdgeLockMode,
+  SpatialEdgeLockState,
   SpatialThrowEvent,
   SpatialTrackerConfig,
   SpatialWildlifeDocsState,
