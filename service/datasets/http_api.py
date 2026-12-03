@@ -458,10 +458,16 @@ class DatasetHttpApi:
     def _label_or_spotcheck(self, handler: Any, dataset_id: str, stage: str, d: Path) -> None:
         """The labelling page, or the spot-check for a study that labels frame by frame."""
         where = study_of_clip(d, self.vault.root)
-        mode = ((load_study(d.parent.parent) or {}).get("labels") or {}).get("mode") if where else None
-        if mode == "frame_exact":
-            # Frame-by-frame gold comes from the blind spot-check, not from windows.
-            self._found(handler, f"/api/datasets/{urllib.parse.quote(dataset_id)}/spotcheck")
+        study = load_study(d.parent.parent) if where else None
+        if ((study or {}).get("labels") or {}).get("mode") == "frame_exact":
+            # Frame-by-frame gold comes from the blind spot-check, not from windows. It is this clip's labelling page.
+            try:
+                items = build_spotcheck_sample(d, count=50)
+            except FileNotFoundError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            title = str(self.vault._summarize_dir(stage, d).get("title") or dataset_id)
+            self._send_html(handler, render_spotcheck_html(dataset_id, title, items, nav_html=clip_nav(study, d.name, "label", "label.html", title)))
             return
         self._send_html(handler, self._label_page(dataset_id, stage, d))
 
@@ -823,6 +829,12 @@ class DatasetHttpApi:
             fmt = (query.get("format", ["html"])[0] or "html").strip().lower()
             if fmt == "json":
                 handler._send_json({"ok": True, "datasetId": dataset_id, "count": len(items), "items": items})
+                return True
+            where = study_of_clip(d, self.vault.root)
+            if where:
+                # A study clip's spot-check is its labelling page, beside its clip.html.
+                ref = "/".join(urllib.parse.quote(x) for x in where)
+                self._found(handler, f"/api/studies/{ref}/footage/{urllib.parse.quote(d.name)}/label.html")
                 return True
             summary = self.vault._summarize_dir(stage, d)
             html_doc = render_spotcheck_html(dataset_id, str(summary.get("title") or dataset_id), items).encode("utf-8")

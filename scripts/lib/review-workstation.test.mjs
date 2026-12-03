@@ -86,3 +86,18 @@ test("the page runs for a scorer that reports IN without OUT, and shows only the
     await window.happyDOM.close();
   }
 });
+
+test("a study with no recordings shows no empty workstation", async () => {
+  const { Window } = await import("happy-dom");
+  const window = new Window({ url: "http://127.0.0.1/index.html", settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+  const errors = [];
+  window.addEventListener("error", (e) => errors.push(String(e.error || e.message)));
+  window.document.write(renderReviewWorkstation({ name: "empty", generatedAt: "x", leaderboard: [], scenarios: [] }, { headerHtml: '<header class="hero"><h1>Study</h1></header>' }));
+  await window.happyDOM.waitUntilComplete();
+  try {
+    assert.deepEqual(errors, []);
+    assert.equal(window.document.querySelector("main.ws").hidden, true);
+  } finally {
+    await window.happyDOM.close();
+  }
+});

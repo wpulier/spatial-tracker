@@ -251,103 +251,98 @@ def score_spotcheck_answers(
     return report
 
 
-def render_spotcheck_html(dataset_id: str, title: str, items: list[dict[str, Any]]) -> str:
-    """Self-contained zero-dependency blind 50-frame spot-checker served by :8770."""
-    safe_id = html.escape(dataset_id)
-    safe_title = html.escape(title)
-    payload_json = json.dumps({"datasetId": dataset_id, "items": items}).replace("</", "<\\/")
-    return f"""<!doctype html>
+SPOTCHECK_TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Blind 50-Frame Spot-Check · {safe_title}</title>
+<title>Spot-check · __TITLE__</title>
 <style>
-  :root {{ --bg:#06080e; --panel:#0d1320; --border:rgba(255,255,255,.12); --text:#f1f5f9; --dim:#94a3b8; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; background:var(--bg); color:var(--text); font-family:ui-sans-serif,-apple-system,system-ui,sans-serif; }}
-  .wrap {{ max-width:1180px; margin:0 auto; padding:20px; display:grid; gap:14px; }}
-  .bar {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px 16px; }}
-  .mono {{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }}
-  .stage {{ display:grid; grid-template-columns:1.5fr 1fr; gap:14px; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }}
-  @media (max-width:900px) {{ .stage {{ grid-template-columns:1fr; }} }}
-  img.full {{ width:100%; border-radius:10px; border:1px solid var(--border); background:#000; display:block; cursor:crosshair; }}
-  canvas.loupe {{ width:100%; aspect-ratio:4/3; border-radius:10px; border:1px solid var(--border); background:#000; display:block; }}
-  .btns {{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }}
-  button.choice {{ padding:14px 10px; border-radius:12px; border:1px solid var(--border); background:#111827; color:var(--text); font-weight:700; font-size:14px; cursor:pointer; }}
-  button.choice:hover {{ border-color:#fff; }}
-  button.c-rest {{ border-color:rgba(148,163,184,.5); }}
-  button.c-palm {{ border-color:rgba(56,189,248,.6); color:#7dd3fc; }}
-  button.c-pinch {{ border-color:rgba(245,158,11,.6); color:#fcd34d; }}
-  button.c-double {{ border-color:rgba(168,85,247,.6); color:#d8b4fe; }}
-  button.active {{ box-shadow:0 0 0 2px #fff inset; }}
-  input.rev {{ background:#06080e; border:1px solid var(--border); border-radius:8px; padding:7px 10px; color:#fff; font-size:13px; width:180px; }}
-  button.submit {{ padding:9px 16px; border-radius:10px; border:none; background:#10b981; color:#042f2e; font-weight:800; cursor:pointer; }}
-  button.submit:disabled {{ opacity:.4; cursor:not-allowed; }}
-  .res {{ background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; display:none; }}
-  table {{ width:100%; border-collapse:collapse; font-size:12px; margin-top:10px; }}
-  th,td {{ padding:6px 8px; border-bottom:1px solid var(--border); text-align:left; }}
+__QA_CSS__
+.sc { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 900px) { .sc { grid-template-columns: 1fr; } }
+.sc img { display: block; width: 100%; max-height: calc(100vh - 260px); object-fit: contain; border-radius: 14px; background: #000; cursor: crosshair; }
+.sc canvas { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; background: #000; }
+.meta { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+@media (max-width: 700px) { .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.choices button { padding: 14px 12px; font-size: 15px; gap: 10px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.rules { display: grid; gap: 12px; margin: 18px 0 0; font-size: 14px; }
+.rules dt { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.rules dd { margin: 2px 0 0 18px; color: var(--stage-dim); }
+.finish { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.finish input { width: 220px; }
+.verdict { margin: 0 0 6px; font-size: 26px; font-weight: 600; letter-spacing: -0.022em; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="bar">
-    <div>
-      <div style="font-weight:700;font-size:15px;">Blind 50-Frame Answer-Key Spot-Check · {safe_title}</div>
-      <div style="color:var(--dim);font-size:12px;margin-top:2px;">Strictly blind (zero model numbers shown) · Keys: <span class="mono">R</span> Rest · <span class="mono">P</span> Palm · <span class="mono">1</span> Pinch · <span class="mono">2</span> Double Pinch · <span class="mono">←/→</span> Prev/Next · Click full image to aim 3.5× loupe</div>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;">
-      <input id="reviewer" class="rev" placeholder="Your name (e.g. Will)" value="Will" />
-      <span id="prog" class="mono" style="font-size:13px;color:#7dd3fc;">0 / {len(items)}</span>
-      <button id="submitBtn" class="submit" disabled>Finish &amp; Score</button>
-    </div>
-  </div>
+__NAV__
+<div class="page">
+  <header class="hero compact">
+    <h1>Spot-check: __TITLE__</h1>
+    <p class="next"><span class="state wait" id="state">Not checked yet</span><span class="muted"><span id="prog">0</span> of __COUNT__ answered</span></p>
+    <p class="muted" style="margin:16px 0 0;max-width:44em">Say what the hand is doing in each frame. You won't see the labels or any model output. 90% agreement passes; one frame either side of a change counts as agreeing.</p>
+  </header>
+</div>
 
-  <div class="stage" id="stage">
-    <div>
-      <div class="mono" id="frameMeta" style="font-size:12px;color:var(--dim);margin-bottom:6px;"></div>
-      <img id="fullImg" class="full" alt="Blind frame" />
-    </div>
-    <div style="display:flex;flex-direction:column;gap:8px;">
-      <div class="mono" style="font-size:11px;color:var(--dim);">3.5× MAGNIFIER (CLICK LEFT IMAGE TO INSPECT FINGERTIPS)</div>
-      <canvas id="loupe" class="loupe" width="520" height="390"></canvas>
-      <div style="color:var(--dim);font-size:12px;line-height:1.45;">
-        <strong>Strict contact rule:</strong><br/>
-        • <b>Palm (P)</b>: 1 or 2 hands up, clear gap between thumb &amp; index<br/>
-        • <b>Pinch (1)</b>: 1 hand thumb+index skin-to-skin contact (even if other palm is up)<br/>
-        • <b>Double Pinch (2)</b>: Both hands touching skin-to-skin<br/>
-        • <b>Rest (R)</b>: No hands raised / idle<br/>
-        <em>(±1-frame difference at a transition boundary counts as agreement; pass bar = 90%.)</em>
+<section class="stage">
+  <div class="stage-in">
+    <div class="sc">
+      <figure style="margin:0">
+        <div class="meta"><span id="frameMeta"></span><span class="muted">Click the picture to move the magnifier</span></div>
+        <img id="fullImg" alt="Frame to check" />
+        <div class="choices" id="btnRow">
+          <button data-state="rest"><span class="swatch" style="background:#8e8e93"></span>Rest <kbd>R</kbd></button>
+          <button data-state="palm"><span class="swatch" style="background:#32ade6"></span>Palm <kbd>P</kbd></button>
+          <button data-state="pinch"><span class="swatch" style="background:#ff9f0a"></span>Pinch <kbd>1</kbd></button>
+          <button data-state="double_pinch"><span class="swatch" style="background:#bf5af2"></span>Double pinch <kbd>2</kbd></button>
+        </div>
+        <p class="muted small" style="margin:12px 0 0"><kbd>←</kbd> <kbd>→</kbd> previous and next frame</p>
+      </figure>
+      <div>
+        <div class="meta"><span>Magnified 3.5×</span></div>
+        <canvas id="loupe" width="520" height="390"></canvas>
+        <dl class="rules">
+          <div><dt><span class="swatch" style="background:#32ade6"></span>Palm</dt><dd>One or two hands up, a clear gap between thumb and index.</dd></div>
+          <div><dt><span class="swatch" style="background:#ff9f0a"></span>Pinch</dt><dd>One hand's thumb and index touching, skin to skin, even if the other palm is up.</dd></div>
+          <div><dt><span class="swatch" style="background:#bf5af2"></span>Double pinch</dt><dd>Both hands pinching.</dd></div>
+          <div><dt><span class="swatch" style="background:#8e8e93"></span>Rest</dt><dd>No hand raised.</dd></div>
+        </dl>
       </div>
     </div>
   </div>
+</section>
 
-  <div class="btns" id="btnRow">
-    <button class="choice c-rest" data-state="rest">R · Rest</button>
-    <button class="choice c-palm" data-state="palm">P · Palm / Cursor</button>
-    <button class="choice c-pinch" data-state="pinch">1 · Pinch (1H Pan)</button>
-    <button class="choice c-double" data-state="double_pinch">2 · Double Pinch (2H Zoom)</button>
-  </div>
-
-  <div class="res" id="resultBox"></div>
+<div class="page">
+  <section class="section">
+    <h2>Finish</h2>
+    <div class="finish">
+      <input id="reviewer" placeholder="Your name" autocomplete="name" />
+      <button id="submitBtn" class="primary" disabled>Score my answers</button>
+      <span id="msg" class="muted"></span>
+    </div>
+  </section>
+  <section class="section" id="resultBox" hidden></section>
 </div>
-<script id="spotcheck-data" type="application/json">{payload_json}</script>
+<script id="spotcheck-data" type="application/json">__DATA__</script>
 <script>
 const DATA = JSON.parse(document.getElementById('spotcheck-data').textContent);
 const ITEMS = DATA.items || [];
 const ANSWERS = new Map();
+const NAMES = { rest: 'Rest', palm: 'Palm', pinch: 'Pinch', double_pinch: 'Double pinch' };
 let idx = 0;
 let focusX = 0.5, focusY = 0.62;
 
-const fullImg = document.getElementById('fullImg');
-const loupe = document.getElementById('loupe');
+const $ = (id) => document.getElementById(id);
+const fullImg = $('fullImg');
+const loupe = $('loupe');
 const lctx = loupe.getContext('2d');
-const prog = document.getElementById('prog');
-const meta = document.getElementById('frameMeta');
-const submitBtn = document.getElementById('submitBtn');
-const resultBox = document.getElementById('resultBox');
+const submitBtn = $('submitBtn');
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+try { $('reviewer').value = localStorage.getItem('gold-labeller') || ''; } catch (e) {}
 
-function drawLoupe() {{
+function drawLoupe() {
   if (!fullImg.naturalWidth) return;
   const sw = fullImg.naturalWidth / 3.5;
   const sh = sw * (loupe.height / loupe.width);
@@ -355,88 +350,109 @@ function drawLoupe() {{
   const sy = Math.max(0, Math.min(fullImg.naturalHeight - sh, focusY * fullImg.naturalHeight - sh / 2));
   lctx.clearRect(0, 0, loupe.width, loupe.height);
   lctx.drawImage(fullImg, sx, sy, sw, sh, 0, 0, loupe.width, loupe.height);
-}}
+}
 
-function render() {{
+function render() {
   const it = ITEMS[idx];
   if (!it) return;
-  meta.textContent = `Item ${{idx + 1}} of ${{ITEMS.length}} · Frame F${{String(it.frame).padStart(4,'0')}} · ${{it.timecode}}`;
-  fullImg.src = `/api/datasets/${{encodeURIComponent(DATA.datasetId)}}/files/${{it.imageRel}}`;
+  $('frameMeta').textContent = `${idx + 1} of ${ITEMS.length} · frame ${it.frame} · ${it.timecode}`;
+  fullImg.src = `/api/datasets/${encodeURIComponent(DATA.datasetId)}/files/${it.imageRel}`;
   const cur = ANSWERS.get(it.frame);
-  document.querySelectorAll('button.choice').forEach(b => {{
-    b.classList.toggle('active', b.dataset.state === cur);
-  }});
-  prog.textContent = `${{ANSWERS.size}} / ${{ITEMS.length}}`;
+  document.querySelectorAll('#btnRow button').forEach((b) => b.classList.toggle('active', b.dataset.state === cur));
+  $('prog').textContent = String(ANSWERS.size);
   submitBtn.disabled = ANSWERS.size < ITEMS.length;
-}}
+}
 
 fullImg.onload = drawLoupe;
-fullImg.addEventListener('click', (e) => {{
+fullImg.addEventListener('click', (e) => {
   const r = fullImg.getBoundingClientRect();
   focusX = (e.clientX - r.left) / r.width;
   focusY = (e.clientY - r.top) / r.height;
   drawLoupe();
-}});
+});
 
-function choose(st) {{
+function choose(st) {
   const it = ITEMS[idx];
   if (!it) return;
   ANSWERS.set(it.frame, st);
   if (idx + 1 < ITEMS.length) idx++;
   render();
-}}
+}
 
-document.querySelectorAll('button.choice').forEach(b => {{
-  b.addEventListener('click', () => choose(b.dataset.state));
-}});
+document.querySelectorAll('#btnRow button').forEach((b) => b.addEventListener('click', () => choose(b.dataset.state)));
 
-window.addEventListener('keydown', (e) => {{
+window.addEventListener('keydown', (e) => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   if (k === 'r') choose('rest');
   else if (k === 'p') choose('palm');
   else if (k === '1') choose('pinch');
   else if (k === '2') choose('double_pinch');
-  else if (e.key === 'ArrowLeft' && idx > 0) {{ idx--; render(); }}
-  else if (e.key === 'ArrowRight' && idx + 1 < ITEMS.length) {{ idx++; render(); }}
-}});
+  else if (e.key === 'ArrowLeft' && idx > 0) { idx--; render(); }
+  else if (e.key === 'ArrowRight' && idx + 1 < ITEMS.length) { idx++; render(); }
+});
 
-submitBtn.addEventListener('click', async () => {{
-  const reviewedBy = (document.getElementById('reviewer').value || '').trim();
-  if (!reviewedBy) {{ alert('Please enter your name before submitting.'); return; }}
+submitBtn.addEventListener('click', async () => {
+  const reviewedBy = ($('reviewer').value || '').trim();
+  if (!reviewedBy) { $('msg').textContent = 'Add your name first.'; $('reviewer').focus(); return; }
+  try { localStorage.setItem('gold-labeller', reviewedBy); } catch (e) {}
   submitBtn.disabled = true;
-  submitBtn.textContent = 'Scoring...';
-  const answers = ITEMS.map(it => ({{ frame: it.frame, state: ANSWERS.get(it.frame) }}));
-  const res = await fetch(`/api/datasets/${{encodeURIComponent(DATA.datasetId)}}/spotcheck`, {{
-    method: 'POST',
-    headers: {{ 'Content-Type': 'application/json', 'X-SpatialTracker': 'control' }},
-    body: JSON.stringify({{ reviewedBy, answers }}),
-  }});
-  const data = await res.json();
-  submitBtn.textContent = 'Saved';
-  resultBox.style.display = 'block';
-  if (!data.ok) {{
-    resultBox.innerHTML = `<div style="color:#f87171;font-weight:700;">Error: ${{data.error}}</div>`;
+  $('msg').textContent = 'Scoring…';
+  const answers = ITEMS.map((it) => ({ frame: it.frame, state: ANSWERS.get(it.frame) }));
+  let data;
+  try {
+    const res = await fetch(`/api/datasets/${encodeURIComponent(DATA.datasetId)}/spotcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SpatialTracker': 'control' },
+      body: JSON.stringify({ reviewedBy, answers }),
+    });
+    data = await res.json();
+  } catch (e) {
+    data = { ok: false, error: String(e) };
+  }
+  const box = $('resultBox');
+  box.hidden = false;
+  if (!data.ok) {
+    $('msg').textContent = '';
+    submitBtn.disabled = false;
+    box.innerHTML = `<p class="bad">Couldn't score the answers: ${esc(data.error)}</p>`;
     return;
-  }}
+  }
+  $('msg').textContent = 'Saved.';
   const r = data.spotCheck;
-  const rows = (r.disagreements || []).map(d =>
-    `<tr><td class="mono">F${{String(d.frame).padStart(4,'0')}}</td><td class="mono">${{d.ptsSec.toFixed(2)}}s</td><td>${{d.humanState}}</td><td>${{d.labelState}}</td></tr>`
+  $('state').className = 'state ' + (r.passed ? 'ok' : 'bad');
+  $('state').textContent = r.passed ? 'Passed' : 'Not passed';
+  const rows = (r.disagreements || []).map((d) =>
+    `<tr><td class="num">${d.frame}</td><td class="num">${d.ptsSec.toFixed(2)} s</td><td>${esc(NAMES[d.humanState] || d.humanState)}</td><td>${esc(NAMES[d.labelState] || d.labelState)}</td></tr>`
   ).join('');
-  resultBox.innerHTML = `
-    <div style="font-size:17px;font-weight:800;color:${{r.passed ? '#34d399' : '#fb7185'}};">
-      ${{r.passed ? 'PASS' : 'FAIL'}} · ${{r.agreementPct}}% Agreement (${{r.boundaryTolerantAgreements}}/${{r.totalChecked}}, exact ${{r.exactAgreementPct}}%)
-    </div>
-    <div style="color:var(--dim);margin-top:4px;">${{r.recommendation}} · Saved to <code>audit/human_spotcheck.json</code></div>
-    ${{rows ? `<table><thead><tr><th>Frame</th><th>Time</th><th>Your Call</th><th>Label</th></tr></thead><tbody>${{rows}}</tbody></table>` : '<div style="margin-top:8px;color:#34d399;">Zero disagreements outside +/-1f boundary tolerance!</div>'}}
-  `;
-}});
+  box.innerHTML = `
+    <p class="verdict ${r.passed ? 'ok' : 'bad'}">${r.passed ? 'Passed' : 'Not passed'}: ${r.agreementPct}% agreement</p>
+    <p class="muted">${r.boundaryTolerantAgreements} of ${r.totalChecked} agree (${r.exactAgreementPct}% on the exact frame). ${esc(r.recommendation)} Saved to <code>audit/human_spotcheck.json</code>.</p>
+    ${rows
+      ? `<h3>Where you and the labels differ</h3><table><thead><tr><th class="num">Frame</th><th class="num">Time</th><th>You said</th><th>Labels say</th></tr></thead><tbody>${rows}</tbody></table>`
+      : '<p class="ok">No disagreements beyond one frame at a change.</p>'}`;
+});
 
 render();
 </script>
 </body>
 </html>
 """
+
+
+def render_spotcheck_html(dataset_id: str, title: str, items: list[dict[str, Any]], nav_html: str | None = None) -> str:
+    """The blind frame-by-frame spot-check (no dependencies), in the QA pages' design."""
+    from datasets.study_pages import nav_bar, qa_css
+
+    payload_json = json.dumps({"datasetId": dataset_id, "items": items}).replace("</", "<\\/")
+    nav = nav_html or nav_bar([(title, None)])
+    return (
+        SPOTCHECK_TEMPLATE.replace("__QA_CSS__", qa_css())
+        .replace("__NAV__", nav)
+        .replace("__TITLE__", html.escape(title))
+        .replace("__COUNT__", str(len(items)))
+        .replace("__DATA__", payload_json)
+    )
 
 
 def main() -> int:

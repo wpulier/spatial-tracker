@@ -285,7 +285,7 @@ function render(){
     const [sel] = tr.querySelectorAll('select');
     const [inS, inE] = tr.querySelectorAll('input.t');
     const btns = tr.querySelectorAll('button');
-    chk.onchange = () => { w.checked = chk.checked; sync(); };
+    chk.onchange = () => { w.checked = chk.checked; saveProgress(); drawTimeline(); sync(); };
     sel.onchange = () => { w.kind = sel.value; w.checked = false; render(); };
     inS.onchange = () => { w.checked = false; setEdge(w, 'in', +inS.value); };
     inE.onchange = () => { w.checked = false; setEdge(w, 'out', +inE.value); };
