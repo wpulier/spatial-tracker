@@ -18,11 +18,12 @@ TEMPLATE = """<!doctype html>
 :root{--bg:#f7f7f5;--panel:#fff;--border:#e3e2de;--text:#1c1c1a;--dim:#6b6a65;--accent:#2b59c3;--ok:#1f9d6b;--warn:#c98a06;--bad:#d64545}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--panel:#161a21;--border:#2a2f3a;--text:#e8e9ec;--dim:#9aa0ab;--accent:#7aa2ff}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,-apple-system,system-ui,sans-serif}
-.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 60px;display:grid;gap:14px}
+.wrap{max-width:1600px;margin:0 auto;padding:20px 16px 60px;display:grid;gap:14px}
 .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px}
 .dim{color:var(--dim)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
-.stage{display:grid;grid-template-columns:1.4fr 1fr;gap:14px}@media(max-width:900px){.stage{grid-template-columns:1fr}}
-video{width:100%;border-radius:10px;background:#000;display:block}
+.stage{display:grid;grid-template-columns:1fr;gap:14px}
+video{width:100%;max-height:68vh;object-fit:contain;border-radius:10px;background:#000;display:block}
+.rowsWrap{max-height:56vh;overflow:auto}tr.cur td{background:rgba(43,89,195,.12)}
 button{font:inherit;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 10px;cursor:pointer}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
 input,select{font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
@@ -34,7 +35,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 .flash{position:absolute;inset:0;pointer-events:none;border:5px solid transparent;border-radius:10px}
 .flash.on{border-color:var(--k)}.flash .tag{display:none;position:absolute;left:10px;top:10px;padding:4px 9px;border-radius:7px;background:var(--k);color:#fff;font-weight:700;font-size:15px}
 .flash.on .tag{display:block}.flash.edge{animation:blink .18s 3}@keyframes blink{50%{border-color:transparent}}
-.tl{position:relative;height:28px;background:var(--bg);border:1px solid var(--border);border-radius:7px;margin-top:8px;cursor:pointer;overflow:hidden}
+.tl{position:relative;height:34px;background:var(--bg);border:1px solid var(--border);border-radius:7px;margin-top:8px;cursor:pointer;overflow:hidden}
 .tl .w{position:absolute;top:3px;bottom:3px;border-radius:4px;opacity:.9;color:#fff;font-size:10.5px;line-height:22px;padding-left:4px;white-space:nowrap;overflow:hidden}
 .tl .w.draft{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.38) 0 4px,transparent 4px 8px)}
 .tl .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
@@ -72,7 +73,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <button id="markIn" title="Key I">IN at playhead</button><button id="markOut" title="Key O">OUT at playhead</button>
 <span class="mono dim" id="pending">—</span><span id="kindBtns" class="row"></span></div>
 <p class="dim" style="margin:8px 0 0;font-size:12.5px">Keys: space play/pause · ←/→ one frame · I / O mark IN / OUT · then pick the kind.</p></div>
-<div class="card"><table><thead><tr><th>✓</th><th>Kind</th><th>IN (s)</th><th>OUT (s)</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<div class="card"><div class="rowsWrap"><table><thead><tr><th>✓</th><th>Kind</th><th>IN (s)</th><th>OUT (s)</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
 <p class="dim" style="font-size:12.5px">Tick ✓ only after you have played that window and it matches what happened in the video.</p>
 <div style="margin-top:10px"><div class="dim" style="font-size:12.5px">How many of each did the person on camera actually do (from the script or the request, not from this list)? Free-form take with no script: leave these empty.</div>
 <div class="row" id="counts" style="margin-top:4px"></div></div>
@@ -119,7 +120,8 @@ function drawTimeline(){
   tl.classList.toggle('reviewing', Boolean(review));
   windows.forEach(w => { const d = document.createElement('div'); d.className = 'w' + (w.checked ? '' : ' draft') + (review && review.w === w ? ' cur' : '');
     d.style.left = (100 * w.startSec / T) + '%'; d.style.width = Math.max(0.4, 100 * (w.endSec - w.startSec) / T) + '%';
-    d.style.background = colorOf(w.kind); d.textContent = w.kind; d.title = `${w.kind} ${fmt(w.startSec)}–${fmt(w.endSec)} s`; tl.appendChild(d); });
+    d.style.background = colorOf(w.kind); d.textContent = w.kind; d.title = `${w.kind} ${fmt(w.startSec)}–${fmt(w.endSec)} s (click to loop it)`;
+    d.onclick = e => { e.stopPropagation(); reviewAt(w); }; tl.appendChild(d); });
   const left = windows.filter(w => !w.checked).length;
   $('reviewCount').textContent = windows.length ? `${left} of ${windows.length} not checked yet` : 'No suggested windows yet';
   $('reviewBtn').disabled = !left;
@@ -210,10 +212,14 @@ function showReview(){
   $('rvNoLabel').textContent = CONTIG && UNCLEAR ? 'Unclear' : 'Not there';
 }
 function setKind(k){ if (!review) return; review.w.kind = k; render(); showReview(); }
+function reviewAt(w){ review = {w}; showReview(); loopFrom(); render(); }
 function reviewNext(){
-  const left = ordered().filter(w => !w.checked);
+  const o = ordered();
+  const from = review ? o.indexOf(review.w) : -1;
+  const after = o.slice(from + 1).filter(w => !w.checked);
+  const left = after.length ? after : o.filter(w => !w.checked);
   if (!left.length) { endReview('All windows checked. Confirm all & lock when you are sure.'); return; }
-  review = {w: left[0]}; showReview(); loopFrom();
+  reviewAt(left[0]);
 }
 function endReview(text){ review = null; $('review').classList.remove('on'); v.pause(); drawTimeline(); if (text) msg(text, 'ok'); }
 // Review progress survives a reload (this browser only): windows passed, by kind and exact IN/OUT.
@@ -223,7 +229,7 @@ function saveProgress(){ try { localStorage.setItem(PROGRESS_KEY, JSON.stringify
 function restoreProgress(){
   try { const done = new Set(JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]')); windows.forEach(w => { if (done.has(wkey(w))) w.checked = true; }); } catch (e) {}
 }
-$('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); reviewNext(); };
+$('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); review = null; reviewNext(); };
 $('rvYes').onclick = () => { if (!review) return; review.w.checked = true; saveProgress(); render(); reviewNext(); };
 $('rvNo').onclick = () => {
   if (!review) return;
@@ -247,7 +253,7 @@ function render(){
         ${w.draftedBy ? `<div class="dim" style="font-size:11.5px">drafted by ${esc(w.draftedBy)}${w.agentCheck ? ` · ${w.agentCheck.ok ? 'agent-checked ✓' : 'agent unsure'}${w.agentCheck.note ? ': ' + esc(w.agentCheck.note) : ''}` : ''}</div>` : ''}</td>
       <td><input class="t mono" value="${fmt(w.startSec)}"> <button title="set to playhead">⤓</button></td>
       <td><input class="t mono" value="${fmt(w.endSec)}"> <button title="set to playhead">⤓</button></td>
-      <td><button>▶</button> <button>✕</button></td>`;
+      <td><button title="Loop this window">▶</button> <button>✕</button></td>`;
     const [chk] = tr.querySelectorAll('input[type=checkbox]');
     tr.querySelectorAll('[data-attr]').forEach(el => { el.onchange = () => {
       const a = el.dataset.attr; const v = el.type === 'checkbox' ? el.checked : el.value;
@@ -261,7 +267,8 @@ function render(){
     inE.onchange = () => { w.checked = false; setEdge(w, 'out', +inE.value); };
     btns[0].onclick = () => { w.checked = false; setEdge(w, 'in', v.currentTime); };
     btns[1].onclick = () => { w.checked = false; setEdge(w, 'out', v.currentTime); };
-    btns[2].onclick = () => playWindow(w);
+    btns[2].onclick = () => reviewAt(w);
+    if (review && review.w === w) { tr.className = 'cur'; requestAnimationFrame(() => tr.scrollIntoView({block: 'nearest'})); }
     btns[3].onclick = () => {
       if (CONTIG && UNCLEAR) { w.kind = UNCLEAR; w.checked = false; }
       else if (CONTIG) { msg('In a contiguous labelling every second keeps a label: pick its kind instead.', 'bad'); return; }
