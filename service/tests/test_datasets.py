@@ -459,6 +459,21 @@ class TestDatasetVaultAndEvaluator(unittest.TestCase):
         failed_ids = [c["id"] for c in res_short["rubricReport"]["checks"] if not c["passed"]]
         self.assertEqual(failed_ids, ["scripted_counts_match"])
 
+        # A free-form take (no script, no request counts) drafted from the original video has nothing to
+        # count against: the counts check passes and says so. Drafted from anything else, it still fails.
+        unscripted = {
+            "durationSec": 20.0,
+            "confirmedBy": "Will",
+            "draftedFrom": ["raw.mp4"],
+            "windows": [{"id": "G-1", "kind": "select", "startSec": 2.0, "endSec": 4.0, "confirmed": True, "confirmedBy": "Will"}],
+        }
+        res_free = self.vault.save_events("ev-clip-01", unscripted)
+        counts = next(c for c in res_free["rubricReport"]["checks"] if c["id"] == "scripted_counts_match")
+        self.assertTrue(counts["passed"], counts)
+        self.assertIn("Unscripted take", counts["detail"])
+        res_unsourced = self.vault.save_events("ev-clip-01", {**unscripted, "draftedFrom": ["notes"]})
+        self.assertFalse(next(c for c in res_unsourced["rubricReport"]["checks"] if c["id"] == "scripted_counts_match")["passed"])
+
         # events.json wins over a model-drafted timeline.json in the same folder
         (ev_dir / "timeline.json").write_text(json.dumps({"frames": [], "segments": []}), encoding="utf-8")
         self.assertEqual(evaluate_rubric(ev_dir)["labelMode"], "event_windows")

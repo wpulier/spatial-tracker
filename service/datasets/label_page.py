@@ -70,7 +70,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <p class="dim" style="margin:8px 0 0;font-size:12.5px">Keys: space play/pause · ←/→ one frame · I / O mark IN / OUT · then pick the kind.</p></div>
 <div class="card"><table><thead><tr><th>✓</th><th>Kind</th><th>IN (s)</th><th>OUT (s)</th><th></th></tr></thead><tbody id="rows"></tbody></table>
 <p class="dim" style="font-size:12.5px">Tick ✓ only after you have played that window and it matches what happened in the video.</p>
-<div style="margin-top:10px"><div class="dim" style="font-size:12.5px">How many of each did the person on camera actually do (from the script or the request, not from this list)?</div>
+<div style="margin-top:10px"><div class="dim" style="font-size:12.5px">How many of each did the person on camera actually do (from the script or the request, not from this list)? Free-form take with no script: leave these empty.</div>
 <div class="row" id="counts" style="margin-top:4px"></div></div>
 <div class="row" style="margin-top:8px"><label class="dim">Drafted from <input id="drafted" style="width:220px"></label></div>
 <div class="row" style="margin-top:8px"><label class="dim">Your name <input id="who" style="width:160px" placeholder="person, not an agent"></label></div>
