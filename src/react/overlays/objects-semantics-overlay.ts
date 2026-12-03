@@ -1,4 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
+import { resolveCoverRect } from "./heatmap-helpers";
 
 export const objectsSemanticsOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:objects-semantics",
@@ -10,14 +11,16 @@ export const objectsSemanticsOverlayPlugin: OverlayRendererPlugin = {
         (layers.fiducials && frame.semantics?.fiducials && frame.semantics.fiducials.length > 0) ||
         (layers.ocr && frame.semantics?.ocrBlocks && frame.semantics.ocrBlocks.length > 0),
     ),
-  draw({ ctx, frame, layers, width, height, compact }) {
+  draw({ ctx, frame, layers, width, height, compact, coverRect }) {
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
+
     if (layers.objects && frame.objects && frame.objects.length > 0) {
       ctx.save();
       for (const obj of frame.objects) {
-        const ox = obj.bbox.x * width;
-        const oy = obj.bbox.y * height;
-        const ow = obj.bbox.w * width;
-        const oh = obj.bbox.h * height;
+        const ox = rx + obj.bbox.x * rw;
+        const oy = ry + obj.bbox.y * rh;
+        const ow = obj.bbox.w * rw;
+        const oh = obj.bbox.h * rh;
         const isHeld = Boolean(obj.heldBySubjectId);
         const isGazed = Boolean(obj.gazedBySubjectIds && obj.gazedBySubjectIds.length > 0);
         ctx.strokeStyle = isHeld ? "#fb923c" : isGazed ? "#38bdf8" : "#f59e0b";
@@ -73,9 +76,9 @@ export const objectsSemanticsOverlayPlugin: OverlayRendererPlugin = {
           ctx.strokeStyle = "#34d399";
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(fid.corners[0].x * width, fid.corners[0].y * height);
+          ctx.moveTo(rx + fid.corners[0].x * rw, ry + fid.corners[0].y * rh);
           for (let i = 1; i < 4; i++) {
-            ctx.lineTo(fid.corners[i].x * width, fid.corners[i].y * height);
+            ctx.lineTo(rx + fid.corners[i].x * rw, ry + fid.corners[i].y * rh);
           }
           ctx.closePath();
           ctx.stroke();
@@ -88,17 +91,17 @@ export const objectsSemanticsOverlayPlugin: OverlayRendererPlugin = {
       ctx.save();
       ctx.font = "600 9.5px ui-monospace, SFMono-Regular, monospace";
       for (const blk of frame.semantics.ocrBlocks) {
-        const bx = blk.bbox.x * width;
-        const by = blk.bbox.y * height;
-        const bw = blk.bbox.w * width;
-        const bh = blk.bbox.h * height;
+        const bx = rx + blk.bbox.x * rw;
+        const by = ry + blk.bbox.y * rh;
+        const bw = blk.bbox.w * rw;
+        const bh = blk.bbox.h * rh;
         ctx.strokeStyle = "rgba(244, 114, 182, 0.85)";
         ctx.lineWidth = 1.4;
         if (blk.quad && blk.quad.length === 4) {
           ctx.beginPath();
-          ctx.moveTo(blk.quad[0].x * width, blk.quad[0].y * height);
+          ctx.moveTo(rx + blk.quad[0].x * rw, ry + blk.quad[0].y * rh);
           for (let qi = 1; qi < 4; qi++) {
-            ctx.lineTo(blk.quad[qi].x * width, blk.quad[qi].y * height);
+            ctx.lineTo(rx + blk.quad[qi].x * rw, ry + blk.quad[qi].y * rh);
           }
           ctx.closePath();
           ctx.stroke();

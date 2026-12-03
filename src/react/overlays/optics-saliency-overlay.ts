@@ -1,5 +1,6 @@
 import { decodeUint8Base64 } from "../../protocol";
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
+import { resolveCoverRect } from "./heatmap-helpers";
 
 export const opticsSaliencyOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:optics-saliency",
@@ -11,9 +12,10 @@ export const opticsSaliencyOverlayPlugin: OverlayRendererPlugin = {
         frame.optics &&
         (frame.optics.saliencyGridBase64 || (frame.optics.salientBoxes && frame.optics.salientBoxes.length > 0)),
     ),
-  draw({ ctx, offscreen, frame, width, height, compact }) {
+  draw({ ctx, offscreen, frame, width, height, compact, coverRect }) {
     const op = frame.optics;
     if (!op) return;
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
 
     if (op.saliencyGridBase64 && op.saliencyWidth && op.saliencyHeight) {
       const bytes = decodeUint8Base64(op.saliencyGridBase64);
@@ -36,7 +38,7 @@ export const opticsSaliencyOverlayPlugin: OverlayRendererPlugin = {
           octx.putImageData(img, 0, 0);
           ctx.save();
           ctx.imageSmoothingEnabled = true;
-          ctx.drawImage(offscreen, 0, 0, width, height);
+          ctx.drawImage(offscreen, rx, ry, rw, rh);
           ctx.restore();
         }
       }
@@ -49,10 +51,10 @@ export const opticsSaliencyOverlayPlugin: OverlayRendererPlugin = {
       ctx.lineWidth = 1.6;
       for (let i = 0; i < op.salientBoxes.length; i++) {
         const b = op.salientBoxes[i];
-        const bx = b.x * width;
-        const by = b.y * height;
-        const bw = b.w * width;
-        const bh = b.h * height;
+        const bx = rx + b.x * rw;
+        const by = ry + b.y * rh;
+        const bw = b.w * rw;
+        const bh = b.h * rh;
         ctx.strokeRect(bx, by, bw, bh);
         if (!compact) {
           ctx.fillStyle = "rgba(15, 18, 26, 0.82)";

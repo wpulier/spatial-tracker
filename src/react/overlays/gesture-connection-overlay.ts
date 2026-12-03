@@ -363,7 +363,13 @@ export const gestureConnectionOverlayPlugin: OverlayRendererPlugin = {
   zOrder: 92,
   isVisible: (layers, frame) =>
     Boolean(layers.gestureConnections !== false && frame.controls.connection),
-  draw({ ctx, frame, width, height, compact }) {
-    drawGestureConnection(ctx, frame.controls.connection, width, height, { compact });
+  draw({ ctx, frame, width, height, compact, coverRect }) {
+    const toPt = coverRect
+      ? (nx: number, ny: number) => ({
+          x: coverRect.x + nx * coverRect.width,
+          y: coverRect.y + ny * coverRect.height,
+        })
+      : undefined;
+    drawGestureConnection(ctx, frame.controls.connection, width, height, { compact, toPt });
   },
 };

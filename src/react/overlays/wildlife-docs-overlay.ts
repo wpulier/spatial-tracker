@@ -1,4 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
+import { resolveCoverRect } from "./heatmap-helpers";
 
 export const wildlifeDocsOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:wildlife-docs",
@@ -11,17 +12,18 @@ export const wildlifeDocsOverlayPlugin: OverlayRendererPlugin = {
         (frame.wildlifeDocs.animals.length > 0 ||
           (frame.wildlifeDocs.documentQuad && frame.wildlifeDocs.documentQuad.length >= 4)),
     ),
-  draw({ ctx, frame, width, height, compact }) {
+  draw({ ctx, frame, width, height, compact, coverRect }) {
     const wd = frame.wildlifeDocs;
     if (!wd) return;
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
 
     ctx.save();
     // Perspective document quad
     if (wd.documentQuad && wd.documentQuad.length >= 4) {
       ctx.beginPath();
-      ctx.moveTo(wd.documentQuad[0].x * width, wd.documentQuad[0].y * height);
+      ctx.moveTo(rx + wd.documentQuad[0].x * rw, ry + wd.documentQuad[0].y * rh);
       for (let i = 1; i < wd.documentQuad.length; i++) {
-        ctx.lineTo(wd.documentQuad[i].x * width, wd.documentQuad[i].y * height);
+        ctx.lineTo(rx + wd.documentQuad[i].x * rw, ry + wd.documentQuad[i].y * rh);
       }
       ctx.closePath();
       ctx.fillStyle = "rgba(45, 212, 191, 0.14)";
@@ -32,7 +34,7 @@ export const wildlifeDocsOverlayPlugin: OverlayRendererPlugin = {
 
       for (const corner of wd.documentQuad) {
         ctx.beginPath();
-        ctx.arc(corner.x * width, corner.y * height, 4.5, 0, Math.PI * 2);
+        ctx.arc(rx + corner.x * rw, ry + corner.y * rh, 4.5, 0, Math.PI * 2);
         ctx.fillStyle = "#5eead4";
         ctx.fill();
       }
@@ -41,10 +43,10 @@ export const wildlifeDocsOverlayPlugin: OverlayRendererPlugin = {
     // 25-joint cat/dog animal pose skeletons
     for (const animal of wd.animals) {
       if (animal.bbox) {
-        const bx = animal.bbox.x * width;
-        const by = animal.bbox.y * height;
-        const bw = animal.bbox.w * width;
-        const bh = animal.bbox.h * height;
+        const bx = rx + animal.bbox.x * rw;
+        const by = ry + animal.bbox.y * rh;
+        const bw = animal.bbox.w * rw;
+        const bh = animal.bbox.h * rh;
         ctx.strokeStyle = "#2dd4bf";
         ctx.lineWidth = 1.8;
         ctx.strokeRect(bx, by, bw, bh);
@@ -61,7 +63,7 @@ export const wildlifeDocsOverlayPlugin: OverlayRendererPlugin = {
 
       for (const j of animal.joints) {
         ctx.beginPath();
-        ctx.arc(j.x * width, j.y * height, 3.2, 0, Math.PI * 2);
+        ctx.arc(rx + j.x * rw, ry + j.y * rh, 3.2, 0, Math.PI * 2);
         ctx.fillStyle = "#5eead4";
         ctx.fill();
       }

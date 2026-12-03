@@ -1,4 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
+import { resolveCoverRect } from "./heatmap-helpers";
 
 export const groundingPinsOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:grounding-pins",
@@ -10,17 +11,18 @@ export const groundingPinsOverlayPlugin: OverlayRendererPlugin = {
         frame.grounding &&
         (frame.grounding.points.length > 0 || frame.grounding.boxes.length > 0),
     ),
-  draw({ ctx, frame, width, height, compact }) {
+  draw({ ctx, frame, width, height, compact, coverRect }) {
     const gr = frame.grounding;
     if (!gr) return;
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
 
     ctx.save();
     // 2D Grounding boxes
     for (const box of gr.boxes) {
-      const bx = box.x * width;
-      const by = box.y * height;
-      const bw = box.w * width;
-      const bh = box.h * height;
+      const bx = rx + box.x * rw;
+      const by = ry + box.y * rh;
+      const bw = box.w * rw;
+      const bh = box.h * rh;
       ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 2;
       ctx.strokeRect(bx, by, bw, bh);
@@ -40,8 +42,8 @@ export const groundingPinsOverlayPlugin: OverlayRendererPlugin = {
     const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.16;
     for (let i = 0; i < gr.points.length; i++) {
       const p = gr.points[i];
-      const px = p.x * width;
-      const py = p.y * height;
+      const px = rx + p.x * rw;
+      const py = ry + p.y * rh;
       ctx.beginPath();
       ctx.arc(px, py, 13 * pulse, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
