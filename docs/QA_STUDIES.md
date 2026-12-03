@@ -66,7 +66,7 @@ Steps:
 
 1. **Record.** From the app, with the study chosen (the Studio Gym picks the study itself: §13). The hub files the clip in `footage/` with the original video, overlay, live trace and metadata as separate files, logs `recorded`, and attaches the clip to the footage request it answers. Status: INCOMPLETE ("no labels yet").
 2. **Draft labels from the original video.** A person on the labelling page (`/api/datasets/<clip>/label`), or an agent with `scripts/draft-gold.mjs` (below). Windows start unconfirmed, and `draftedFrom` says where they came from. The labelling page also asks how many of each action the person actually performed, which becomes `scriptedCounts`. That number comes from the script or request, not from the list being checked.
-3. **A person confirms.** On the labelling page they press **Review drafts**. Each unchecked window loops, from just before IN to just after OUT, flashing over the video, until they pass it (Y). While it loops they can:
+3. **A person confirms.** On the labelling page they press **Review drafts**. Each unchecked window loops exactly from its IN to its OUT, flashing over the video and outlined on the timeline, until they pass it (Y), then the next window starts. Progress survives a reload in the same browser. While it loops they can:
    - press space to pause, or ←/→ to step a frame;
    - press I or O to move IN or OUT to the playhead;
    - press a number to change the kind;

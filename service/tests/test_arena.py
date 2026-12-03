@@ -375,7 +375,7 @@ class TestArena(unittest.TestCase):
         data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
         self.assertTrue(data["contiguous"])
         self.assertEqual(data["attributes"], attrs, "a partial labels update keeps the attributes")
-        self.assertIn("loops until you pass it", page)
+        self.assertIn("loops exactly from its IN to its OUT", page)
 
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()
