@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +128,28 @@ def page(title: str, body: str, data: Any) -> str:
 
 def link(href: str, text: str) -> str:
     return '<a href="' + esc(href) + '">' + esc(text) + "</a>"
+
+
+def label_url(study: dict[str, Any], cid: str) -> str:
+    """A recording's labelling page. The hub serves it beside clip.html, in the study's footage/<clip>/ folder."""
+    ref = "/".join(urllib.parse.quote(str(study[k])) for k in ("projectId", "surface", "id"))
+    return HUB + "/api/studies/" + ref + "/footage/" + urllib.parse.quote(cid) + "/label.html"
+
+
+def clip_nav(study: dict[str, Any], cid: str, current: str, label_href: str) -> str:
+    """The link bar shared by a recording's page and its labelling page (both live in <study>/footage/<clip>/)."""
+
+    def item(key: str, href: str, text: str) -> str:
+        return "<b>" + esc(text) + "</b>" if key == current else link(href, text)
+
+    return (
+        '<div class="crumbs dim">'
+        + link("../../../index.html", study["projectId"] + " / " + study["surface"]) + " › "
+        + link("../../index.html", study.get("title") or study["id"]) + " › "
+        + '<span class="mono">' + esc(cid) + "</span>: "
+        + item("clip", "clip.html", "Recording page") + " · " + item("label", label_href, "Labelling page")
+        + "</div>"
+    )
 
 
 def dim(text: str) -> str:
@@ -375,13 +398,7 @@ def render_clip_page(
     parts: list[str] = []
 
     if study:
-        parts.append(
-            '<div class="crumbs dim">'
-            + link("../../../index.html", study["projectId"] + " / " + study["surface"])
-            + " · "
-            + link("../../index.html", study.get("title") or study["id"])
-            + "</div>"
-        )
+        parts.append(clip_nav(study, cid, "clip", label_url(study, cid)))
 
     head = '<div class="card"><h1>' + esc(rec["title"]) + "</h1>"
     head += '<div class="mono dim">' + esc(cid) + " · " + esc(st["stage"]) + " · labels " + esc(st["labelsFile"] or "none")
@@ -398,7 +415,7 @@ def render_clip_page(
     gold = '<div class="card"><h2>Path to gold</h2>'
     gold += "<ul>" + blockers + "</ul>" if blockers else "<p>Nothing missing. This recording is gold and counts for QA.</p>"
     gold += '<p class="dim" style="margin:8px 0 0">Mark and confirm IN/OUT windows from the original video on the '
-    gold += link(HUB + "/api/datasets/" + cid + "/label", "labelling page")
+    gold += link(label_url(study, cid) if study else HUB + "/api/datasets/" + cid + "/label", "labelling page")
     gold += ". Gold labels never come from the overlay, the trace or any score.</p></div>"
     parts.append(gold)
 
@@ -605,7 +622,8 @@ def render_study_page(rec: dict[str, Any]) -> str:
         if cm:
             missing += '<div style="color:#c0392b">Not said: ' + esc(" / ".join(CONTEXT_WORDS[k].lower() for k in cm)) + "</div>"
         clip_rows.append(
-            "<tr><td>" + link("footage/" + c["id"] + "/clip.html", c["title"]) + '<div class="mono dim">' + esc(c["id"]) + "</div></td>"
+            "<tr><td>" + link("footage/" + c["id"] + "/clip.html", c["title"]) + '<div class="mono dim">' + esc(c["id"]) + "</div>"
+            + '<div class="dim">' + link("footage/" + c["id"] + "/clip.html", "Recording page") + " · " + link(label_url(doc, c["id"]), "Labelling page") + "</div></td>"
             + "<td>" + badge(c["status"]["status"]) + "</td><td>" + missing + "</td></tr>"
         )
     parts.append(

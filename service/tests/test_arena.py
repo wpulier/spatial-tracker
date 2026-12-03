@@ -144,6 +144,18 @@ class TestArena(unittest.TestCase):
         out["_status"] = resp.status
         return out
 
+    def _label_page(self, port: int, cid: str) -> str:
+        """The labelling page, through the old address's redirect into the study's folder."""
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        conn.request("GET", f"/api/datasets/{cid}/label")
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 302)
+        loc = resp.getheader("Location")
+        self.assertTrue(loc.endswith(f"/footage/{cid}/label.html"), loc)
+        return self._call(port, "GET", loc)["text"]
+
     def _record_gym(self, port: int, context: dict | None = None, extra: dict | None = None) -> str:
         meta = {
             "origin": "gym-capture",
@@ -274,7 +286,7 @@ class TestArena(unittest.TestCase):
         self.assertEqual(self._call(port, "GET", f"/api/datasets/{cid}/sheet?window=2")["_status"], 400)
 
         # The labelling page shows the goal (missing here) and who drafted each window.
-        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        page = self._label_page(port, cid)
         data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
         self.assertEqual(data["study"]["missing"], ["goal", "success"])
         self.assertEqual(data["context"]["missing"], ["goal", "feelsWrong"])
@@ -353,7 +365,7 @@ class TestArena(unittest.TestCase):
         self.assertIn("screen.mp4", [f["file"] for f in clip_record(d)["useData"]])
         self.assertEqual(_run_video(d, {"id": "as-recorded", "kind": "as-recorded"}), "screen.mp4")
         # Like the overlay, it's use data: the labelling page never loads it.
-        self.assertNotIn("screen", self._call(port, "GET", f"/api/datasets/{cid}/label")["text"].split("const D = ")[1].split("const FPS")[0])
+        self.assertNotIn("screen", self._label_page(port, cid).split("const D = ")[1].split("const FPS")[0])
 
     def test_label_attributes_are_declared_on_the_study_and_editable_on_the_labelling_page(self) -> None:
         port = self._serve()
@@ -363,7 +375,7 @@ class TestArena(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         rec = self._call(port, "GET", f"{GYM}/record.json")
         self.assertEqual(rec["study"]["labels"]["attributes"], attrs)
-        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        page = self._label_page(port, cid)
         data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
         self.assertEqual(data["attributes"], attrs)
         self.assertIn("data-attr", page)
@@ -371,7 +383,7 @@ class TestArena(unittest.TestCase):
         self.assertFalse(bad.get("ok"))
         # Contiguous labelling: every second gets exactly one label, and the page enforces it.
         self.assertTrue(self._call(port, "POST", f"{GYM}/definition", {"labels": {"contiguous": True, "kinds": ["grab", "hold", "aim", "rest", "unclear"]}})["ok"])
-        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        page = self._label_page(port, cid)
         data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
         self.assertTrue(data["contiguous"])
         self.assertEqual(data["attributes"], attrs, "a partial labels update keeps the attributes")

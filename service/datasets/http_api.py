@@ -47,6 +47,7 @@ from .studies import (
 )
 from .study_pages import (
     _redact_clip,
+    clip_nav,
     _redact_study,
     build_clip_page,
     refresh_study,
@@ -442,7 +443,27 @@ class DatasetHttpApi:
             study=self._label_study_info(study),
             attributes=labels.get("attributes") if isinstance(labels.get("attributes"), dict) else None,
             contiguous=bool(labels.get("contiguous")),
+            # Served from <study>/footage/<clip>/label.html, so the bar's links are relative to that folder.
+            nav_html=clip_nav(study, d.name, "label", "label.html") if study else None,
         )
+
+    @staticmethod
+    def _found(handler: Any, loc: str) -> None:
+        handler.send_response(HTTPStatus.FOUND)
+        handler._send_cors_pna()
+        handler.send_header("Location", loc)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    def _label_or_spotcheck(self, handler: Any, dataset_id: str, stage: str, d: Path) -> None:
+        """The labelling page, or the spot-check for a study that labels frame by frame."""
+        where = study_of_clip(d, self.vault.root)
+        mode = ((load_study(d.parent.parent) or {}).get("labels") or {}).get("mode") if where else None
+        if mode == "frame_exact":
+            # Frame-by-frame gold comes from the blind spot-check, not from windows.
+            self._found(handler, f"/api/datasets/{urllib.parse.quote(dataset_id)}/spotcheck")
+            return
+        self._send_html(handler, self._label_page(dataset_id, stage, d))
 
     def _sheet(self, handler: Any, dataset_id: str, query: dict[str, list[str]]) -> None:
         """Frames from the original video for drafting and checking a benchmark (service/datasets/frame_sheets.py)."""
@@ -566,6 +587,19 @@ class DatasetHttpApi:
         if tail == ["defaults"]:
             res = self._study_defaults(d)
             handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.CONFLICT)
+            return True
+        if len(tail) == 3 and tail[0] == "footage" and tail[2] in ("label.html", "label"):
+            try:
+                found = self.vault.find_dataset(tail[1]) if (d / "footage" / tail[1]).is_dir() else None
+            except ValueError:
+                found = None
+            if not found or found[1].resolve() != (d / "footage" / tail[1]).resolve():
+                handler._send_json({"ok": False, "error": "No such recording"}, HTTPStatus.NOT_FOUND)
+                return True
+            if tail[2] == "label":
+                self._found(handler, "label.html")
+                return True
+            self._label_or_spotcheck(handler, tail[1], found[0], found[1])
             return True
         if len(tail) in (2, 3) and tail[0] == "footage" and (len(tail) == 2 or tail[2] == "clip.html"):
             cd = d / "footage" / tail[1]
@@ -853,16 +887,12 @@ class DatasetHttpApi:
                 handler._send_json({"ok": True, "clip": _redact_clip(clip_record(d, stage))})
                 return True
             where = study_of_clip(d, self.vault.root)
-            mode = ((load_study(d.parent.parent) or {}).get("labels") or {}).get("mode") if where else None
-            if mode == "frame_exact":
-                # Frame-by-frame gold comes from the blind spot-check, not from windows.
-                handler.send_response(HTTPStatus.FOUND)
-                handler._send_cors_pna()
-                handler.send_header("Location", f"/api/datasets/{urllib.parse.quote(dataset_id)}/spotcheck")
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
+            if where:
+                # A study's pages all live in its folder: the labelling page sits beside the recording's clip.html.
+                ref = "/".join(urllib.parse.quote(x) for x in where)
+                self._found(handler, f"/api/studies/{ref}/footage/{urllib.parse.quote(d.name)}/label.html")
                 return True
-            self._send_html(handler, self._label_page(dataset_id, stage, d))
+            self._label_or_spotcheck(handler, dataset_id, stage, d)
             return True
 
         if len(parts) >= 3 and parts[1] == "files":
