@@ -11,80 +11,99 @@ import html
 import json
 from typing import Any
 
+from .study_pages import qa_css
+
 TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Label __TITLE__</title>
 <style>
-:root{--bg:#f7f7f5;--panel:#fff;--border:#e3e2de;--text:#1c1c1a;--dim:#6b6a65;--accent:#2b59c3;--ok:#1f9d6b;--warn:#c98a06;--bad:#d64545}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--panel:#161a21;--border:#2a2f3a;--text:#e8e9ec;--dim:#9aa0ab;--accent:#7aa2ff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,-apple-system,system-ui,sans-serif}
-.wrap{max-width:1600px;margin:0 auto;padding:20px 16px 60px;display:grid;gap:14px}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px}
-.dim{color:var(--dim)}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
-.stage{display:grid;grid-template-columns:1fr;gap:14px}
-video{width:100%;max-height:68vh;object-fit:contain;border-radius:10px;background:#000;display:block}
-.rowsWrap{max-height:56vh;overflow:auto}tr.cur td{background:rgba(43,89,195,.12)}
-button{font:inherit;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 10px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
-input,select{font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
-input.t{width:84px}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-top:1px solid var(--border);text-align:left}
-th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.rule{border-left:3px solid var(--warn);padding:6px 10px;background:rgba(201,138,6,.08);border-radius:4px}
-#msg.ok{color:var(--ok)}#msg.bad{color:var(--bad)}
-.vwrap{position:relative}
-.flash{position:absolute;inset:0;pointer-events:none;border:5px solid transparent;border-radius:10px}
-.flash.on{border-color:var(--k)}.flash .tag{display:none;position:absolute;left:10px;top:10px;padding:4px 9px;border-radius:7px;background:var(--k);color:#fff;font-weight:700;font-size:15px}
+__QA_CSS__
+/* The labelling page, on the shared QA design (scripts/lib/qa-pages.css). */
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stage{scroll-margin-top:52px}.stage video{max-height:max(320px,calc(100vh - 400px))}
+.vwrap{position:relative;width:fit-content;max-width:100%;margin:0 auto}.vwrap video{width:auto;max-width:100%}
+.flash{position:absolute;inset:0;pointer-events:none;border:4px solid transparent;border-radius:14px}
+.flash.on{border-color:var(--k)}
+.flash .tag{display:none;position:absolute;left:16px;top:16px;padding:6px 13px;border-radius:999px;background:var(--k);color:#000;font-weight:600;font-size:15px;letter-spacing:-.01em}
 .flash.on .tag{display:block}.flash.edge{animation:blink .18s 3}@keyframes blink{50%{border-color:transparent}}
-.tl{position:relative;height:34px;background:var(--bg);border:1px solid var(--border);border-radius:7px;margin-top:8px;cursor:pointer;overflow:hidden}
-.tl .w{position:absolute;top:3px;bottom:3px;border-radius:4px;opacity:.9;color:#fff;font-size:10.5px;line-height:22px;padding-left:4px;white-space:nowrap;overflow:hidden}
-.tl .w.draft{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.38) 0 4px,transparent 4px 8px)}
-.tl .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
-.tl.reviewing .w{opacity:.28}.tl.reviewing .w.cur{opacity:1;outline:3px solid var(--text);outline-offset:-1px;z-index:2}
-.review{display:none;margin-top:10px;border:2px solid var(--accent);border-radius:10px;padding:10px}.review.on{display:block}
-.ctx td,.ctx th{border-top:none;padding:3px 6px;vertical-align:top}.ctx th{width:200px}
-.miss{color:var(--bad);font-weight:600}textarea{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
-.crumbs{font-size:13px;margin:0 0 10px}
-</style></head><body><main class="wrap">__NAV__
-<div class="card"><div class="row" style="justify-content:space-between"><div><b>Gold pass:</b> __TITLE__ <span class="mono dim">__ID__</span></div>
-<div class="dim">status: <b id="status">__STATUS__</b>__PAGELINK__</div></div>
-<ul id="reasons" class="dim" style="margin:8px 0 0;font-size:12.5px"></ul>
-<p class="rule" style="margin:10px 0 0">Original video only. The overlay, the live trace and every score stay hidden until you lock these labels, so the gold standard isn't shaped by what the system did.</p>
-<p class="dim" style="margin:8px 0 0">__HOWTO__</p>__NOTICE__</div>
-<div class="card" id="ctxCard"><div class="row" style="justify-content:space-between"><b>What this footage is for</b>
-<span class="dim" style="font-size:12.5px">The person's own words. Missing answers are asked for, never guessed.</span></div>
-<table class="ctx" id="ctx" style="margin-top:6px"></table><div class="row" id="ctxEdit" style="margin-top:6px"></div></div>
-<div class="stage">
-<div class="card"><div class="vwrap"><video id="v" src="__VIDEO__" controls playsinline preload="auto"></video>
+.tl{position:relative;height:48px;margin-top:18px;background:var(--stage-raise);border-radius:12px;cursor:pointer;overflow:hidden}
+.tl .w{position:absolute;top:5px;bottom:5px;border-radius:6px;color:rgba(0,0,0,.78);font-size:11px;font-weight:600;line-height:38px;padding-left:5px;white-space:nowrap;overflow:hidden}
+.tl .w.draft{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.22) 0 3px,transparent 3px 7px)}
+.tl .ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;z-index:3;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
+.tl.reviewing .w{opacity:.26}.tl.reviewing .w.cur{opacity:1;box-shadow:inset 0 0 0 2px #fff;z-index:2}
+.transport{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
+.transport .grow{flex:1}.transport label{color:var(--stage-dim);font-size:13px}
+#tc{min-width:84px;text-align:right;font-size:15px;font-weight:600}
+.review{display:none;margin-top:18px;padding:20px 22px;border-radius:18px;background:var(--stage-raise)}.review.on{display:block}
+#reviewQ{font-size:21px;font-weight:600;letter-spacing:-.018em}
+#reviewNote{margin-top:4px;color:var(--stage-dim);max-width:60em}
+.review .row{margin-top:16px}
+.review .help{margin:16px 0 0;font-size:13px;color:var(--stage-dim);max-width:60em}
+.stage .note{margin:14px 0 0;font-size:13px;color:var(--stage-dim)}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.rowsWrap{max-height:62vh;overflow:auto}
+tr.cur td{background:color-mix(in srgb,var(--blue) 8%,transparent)}
+td{padding-top:10px;padding-bottom:10px}td button{padding:5px 10px;font-size:13px}
+td .kind{display:flex;align-items:center;gap:8px}
+input.t{width:92px}
+.add{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:22px}
+.lock{display:grid;gap:18px;max-width:780px}
+#msg.ok{color:var(--ok)}#msg.bad{color:var(--bad)}
+.miss{color:var(--bad)}
+.ctx th{width:230px;padding:9px 18px 9px 0;border:0;font-size:13px;font-weight:500;color:var(--graphite);white-space:normal;vertical-align:top}
+.ctx td{padding:9px 0;border:0;font-size:16px}
+#reasons{margin:12px 0 0;padding:0;list-style:none;font-size:13px;color:var(--graphite)}
+#reasons li{display:inline}#reasons li+li::before{content:"; "}
+.rule{margin:8px 0 0;font-size:13px;color:var(--graphite);max-width:60em}
+</style></head><body>
+__NAV__
+<div class="page"><header class="hero compact">
+<h1>__TITLE__</h1>
+<div class="next"><span class="state wait" id="statusState"><span id="status">__STATUS__</span></span><span class="muted" id="reviewCount"></span></div>
+<ul id="reasons"></ul>
+<p class="rule">Original video only. The overlay, the live trace and every score stay hidden until you lock these labels, so the gold standard isn't shaped by what the system did.</p>
+</header></div>
+<section class="stage"><div class="stage-in">
+<div class="vwrap"><video id="v" src="__VIDEO__" controls playsinline preload="auto"></video>
 <div id="flash" class="flash"><span class="tag" id="flashTag"></span></div></div>
-<div id="tl" class="tl" title="Suggested windows (striped: not checked yet). Click to jump."><div id="ph" class="ph"></div></div>
-<div class="row" style="margin-top:8px"><label class="dim"><input type="checkbox" id="flashOn" checked> Flash windows over the video</label>
-<button id="reviewBtn" class="primary">Review drafts</button><span class="dim" id="reviewCount"></span></div>
-<div class="review" id="review"><div id="reviewQ" style="font-weight:600"></div>
-<div class="row" style="margin-top:8px"><button id="rvYes" class="primary">✓ Pass (Y)</button>
-<button id="rvIn">IN here (I)</button><button id="rvOut">OUT here (O)</button><button id="rvNo">✕ <span id="rvNoLabel">Not there</span> (X)</button>
-<button id="rvReplay">↺ From the start (R)</button><button id="rvStop">Stop review</button></div>
-<div class="row" id="rvKinds" style="margin-top:6px"></div>
-<div class="dim" style="font-size:12.5px;margin-top:6px">The window loops exactly from its IN to its OUT until you pass it (Y), then the next one starts. While it loops: space pauses, ←/→ step a frame, I / O move IN / OUT to the playhead (the neighbouring window moves with it), a number changes the kind. Progress is kept in this browser if you reload.</div></div>
-<p class="dim" id="gapsMsg" style="margin:6px 0 0;font-size:12.5px"></p>
-<div class="row" style="margin-top:10px">
-<button data-step="-1">−1 frame</button><button data-step="1">+1 frame</button>
+<div id="tl" class="tl" title="Every window. Striped: not checked yet. Click one to loop it."><div id="ph" class="ph"></div></div>
+<div class="transport">
+<button id="reviewBtn" class="primary">Review drafts</button>
+<label><input type="checkbox" id="flashOn" checked> Flash windows</label>
+<span class="grow"></span>
+<button data-step="-1" title="Back one frame (←)">−1 frame</button><button data-step="1" title="Forward one frame (→)">+1 frame</button>
 <button data-rate="0.25">¼×</button><button data-rate="0.5">½×</button><button data-rate="1">1×</button>
-<span class="mono" id="tc">0.000 s</span></div>
-<div class="row" style="margin-top:10px"><b>New window:</b>
+<span id="tc">0.000 s</span></div>
+<div class="review" id="review"><div id="reviewQ"></div><div id="reviewNote"></div>
+<div class="row"><button id="rvYes" class="primary">Pass <kbd>Y</kbd></button>
+<button id="rvIn">IN here <kbd>I</kbd></button><button id="rvOut">OUT here <kbd>O</kbd></button>
+<button id="rvNo"><span id="rvNoLabel">Not there</span> <kbd>X</kbd></button>
+<button id="rvReplay">From the start <kbd>R</kbd></button><button id="rvStop">Stop</button></div>
+<div class="row" id="rvKinds"></div>
+<p class="help">The window loops exactly from its IN to its OUT until you pass it (Y), then the next one starts. While it loops: space pauses, ←/→ step a frame, I / O move IN / OUT to the playhead (the neighbouring window moves with it), a number changes the kind. Progress is kept in this browser if you reload.</p></div>
+<p class="note" id="gapsMsg"></p>
+</div></section>
+<div class="page">
+<section class="section"><div class="section-head"><h2>Windows</h2><span class="muted small">Tick a window only after you've played it and it matches the video.</span></div>
+<div class="rowsWrap"><table><thead><tr><th></th><th>Kind</th><th>IN (s)</th><th>OUT (s)</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="add"><b>New window</b>
 <button id="markIn" title="Key I">IN at playhead</button><button id="markOut" title="Key O">OUT at playhead</button>
-<span class="mono dim" id="pending">—</span><span id="kindBtns" class="row"></span></div>
-<p class="dim" style="margin:8px 0 0;font-size:12.5px">Keys: space play/pause · ←/→ one frame · I / O mark IN / OUT · then pick the kind.</p></div>
-<div class="card"><div class="rowsWrap"><table><thead><tr><th>✓</th><th>Kind</th><th>IN (s)</th><th>OUT (s)</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
-<p class="dim" style="font-size:12.5px">Tick ✓ only after you have played that window and it matches what happened in the video.</p>
-<div style="margin-top:10px"><div class="dim" style="font-size:12.5px">How many of each did the person on camera actually do (from the script or the request, not from this list)? Free-form take with no script: leave these empty.</div>
-<div class="row" id="counts" style="margin-top:4px"></div></div>
-<div class="row" style="margin-top:8px"><label class="dim">Drafted from <input id="drafted" style="width:220px"></label></div>
-<div class="row" style="margin-top:8px"><label class="dim">Your name <input id="who" style="width:160px" placeholder="person, not an agent"></label></div>
-<div class="row" style="margin-top:10px"><button id="save">Save draft</button><button class="primary" id="confirm" disabled>Confirm all &amp; lock</button>
+<span class="muted" id="pending">—</span><span id="kindBtns" class="row"></span></div>
+<p class="muted small" style="margin-top:10px">Keys: space plays and pauses, ←/→ step one frame, I and O mark IN and OUT, then pick the kind.</p>
+</section>
+<section class="section"><h2>Lock the labels</h2><div class="lock">
+<div><p class="muted small">How many of each did the person on camera actually do (from the script or the request, not from this list)? Free-form take with no script: leave these empty.</p>
+<div class="row" id="counts"></div></div>
+<div class="row"><label class="muted small">Drafted from <input id="drafted" style="width:240px"></label>
+<label class="muted small">Your name <input id="who" style="width:180px" placeholder="a person, not an agent"></label></div>
+<div class="row"><button class="primary" id="confirm" disabled>Confirm all &amp; lock</button><button id="save">Save draft</button>
 <button id="none" title="A person watched the whole clip and nothing in it should trigger anything (negative control)">Nothing happens in this clip</button>
 <button id="promote" style="display:none">Promote to gold</button></div>
-<p id="msg" style="margin:8px 0 0"></p></div></div>
-</main>
+<p id="msg"></p></div></section>
+<section class="section" id="ctxCard"><div class="section-head"><h2>What this footage is for</h2><span class="muted small">The person's own words. Missing answers are asked for, never guessed.</span></div>
+<table class="ctx" id="ctx"></table><div class="add" id="ctxEdit"></div></section>
+<section class="section"><h2>How to label</h2><p class="prose muted">__HOWTO__</p>__NOTICE__</section>
+</div>
 <script>
 const D = __DATA__;
 const FPS = D.fps || 30;
@@ -94,7 +113,7 @@ let pendingIn = null;
 const $ = id => document.getElementById(id);
 $('drafted').value = (D.events.draftedFrom || [D.rawFile]).join(', ');
 const scripted = {...D.expectedCounts, ...(D.events.scriptedCounts || {})};
-D.kinds.forEach(k => { const l = document.createElement('label'); l.className = 'dim';
+D.kinds.forEach(k => { const l = document.createElement('label'); l.className = 'muted small';
   l.innerHTML = `${k} <input type="number" min="0" style="width:64px" data-count="${k}" value="${scripted[k] ?? ''}">`; $('counts').appendChild(l); });
 try { $('who').value = localStorage.getItem('gold-labeller') || ''; } catch (e) {}
 function fmt(t){ return (Math.round(t*1000)/1000).toFixed(3); }
@@ -104,16 +123,19 @@ function attrControls(w){
   const names = Object.keys(spec);
   if (!names.length) {
     const shown = ['hand', 'nearFace'].filter(a => w[a] !== undefined && w[a] !== false);
-    return shown.length ? `<div style="font-size:11.5px">${shown.map(a => a === 'nearFace' ? 'near face' : esc(w[a]) + ' ' + a).join(' · ')}</div>` : '';
+    return shown.length ? `<div class="muted small">${shown.map(a => a === 'nearFace' ? 'near face' : esc(w[a]) + ' ' + a).join(' · ')}</div>` : '';
   }
   return '<div class="row" style="gap:6px;margin-top:3px">' + names.map(a => spec[a] === 'boolean'
-    ? `<label class="dim" style="font-size:11.5px"><input type="checkbox" data-attr="${esc(a)}" ${w[a] ? 'checked' : ''}> ${esc(a)}</label>`
-    : `<select data-attr="${esc(a)}" style="font-size:11.5px;padding:2px 4px"><option value="">${esc(a)}?</option>${spec[a].map(o => `<option ${w[a] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+    ? `<label class="muted small"><input type="checkbox" data-attr="${esc(a)}" ${w[a] ? 'checked' : ''}> ${esc(a)}</label>`
+    : `<select data-attr="${esc(a)}" style="font-size:13px;padding:4px 8px"><option value="">${esc(a)}?</option>${spec[a].map(o => `<option ${w[a] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
   ).join('') + '</div>';
 }
 function esc(x){ return String(x ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-const PALETTE = ['#2b59c3','#1f9d6b','#c0392b','#8e44ad','#c98a06','#16a085','#d35400'];
-function colorOf(kind){ const i = Math.max(0, D.kinds.indexOf(kind)); return PALETTE[(i < 0 ? D.kinds.length : i) % PALETTE.length]; }
+// Same colours as the review workstation (scripts/lib/review-workstation.html KIND_COLORS).
+const KIND_COLORS = {grab: '#ff9f0a', hold: '#ff375f', aim: '#32ade6', rest: '#8e8e93', unclear: '#c7c7cc', select: '#ff375f', dismiss: '#ff9f0a', negative_select: '#8e8e93', negative_dismiss: '#8e8e93', hold_still: '#30d158', hand_moving: '#ff9f0a', no_hand: '#8e8e93'};
+const PALETTE = ['#ff9f0a', '#bf5af2', '#32ade6', '#30d158', '#ff375f', '#ffd60a', '#64d2ff'];
+function colorOf(kind){ if (KIND_COLORS[kind]) return KIND_COLORS[kind]; const i = D.kinds.indexOf(kind); return PALETTE[(i < 0 ? D.kinds.length : i) % PALETTE.length]; }
+const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 function dur(){ return isFinite(v.duration) && v.duration > 0 ? v.duration : (D.durationSec || 1); }
 function drawTimeline(){
   const tl = $('tl'); tl.querySelectorAll('.w').forEach(n => n.remove());
@@ -140,7 +162,7 @@ function tick(){
   if (w) {
     const edge = Math.abs(t - w.startSec) < 0.12 ? 'IN' : Math.abs(t - w.endSec) < 0.12 ? 'OUT' : '';
     f.style.setProperty('--k', colorOf(w.kind)); f.classList.add('on');
-    $('flashTag').textContent = w.kind.toUpperCase() + (edge ? ' · ' + edge : '') + (w.checked ? '' : ' (suggested)');
+    $('flashTag').textContent = cap(w.kind) + (edge ? ' ' + edge : '') + (w.checked ? '' : ' (suggested)');
     if (edge && !f.classList.contains('edge')) { f.classList.add('edge'); setTimeout(() => f.classList.remove('edge'), 600); }
   } else f.classList.remove('on');
   requestAnimationFrame(tick);
@@ -206,9 +228,9 @@ function loopFrom(){ if (!review) return; v.currentTime = review.w.startSec; v.p
 function showReview(){
   const w = review.w; $('review').classList.add('on'); drawTimeline();
   const pos = ordered().indexOf(w) + 1;
-  $('reviewQ').textContent = `${pos} of ${windows.length} · ${w.kind.toUpperCase()} ${fmt(w.startSec)} → ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s) · loops IN → OUT until you pass it` +
-    (w.note ? ` · ${w.note}` : '');
-  $('rvKinds').innerHTML = D.kinds.map((k, i) => `<button data-k="${esc(k)}" ${k === w.kind ? 'class="primary"' : ''}>${i + 1} ${esc(k)}</button>`).join('');
+  $('reviewQ').textContent = `${pos} of ${windows.length}: ${cap(w.kind)}, ${fmt(w.startSec)} to ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s)`;
+  $('reviewNote').textContent = w.note || '';
+  $('rvKinds').innerHTML = D.kinds.map((k, i) => `<button data-k="${esc(k)}" ${k === w.kind ? 'class="active"' : ''}><span class="swatch" style="background:${colorOf(k)}"></span>${esc(k)} <kbd>${i + 1}</kbd></button>`).join('');
   $('rvKinds').querySelectorAll('[data-k]').forEach(b => b.onclick = () => setKind(b.dataset.k));
   $('rvNoLabel').textContent = CONTIG && UNCLEAR ? 'Unclear' : 'Not there';
 }
@@ -230,7 +252,8 @@ function saveProgress(){ try { localStorage.setItem(PROGRESS_KEY, JSON.stringify
 function restoreProgress(){
   try { const done = new Set(JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]')); windows.forEach(w => { if (done.has(wkey(w))) w.checked = true; }); } catch (e) {}
 }
-$('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); review = null; reviewNext(); };
+$('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); review = null; reviewNext();
+  document.querySelector('.stage').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'}); };
 $('rvYes').onclick = () => { if (!review) return; review.w.checked = true; saveProgress(); render(); reviewNext(); };
 $('rvNo').onclick = () => {
   if (!review) return;
@@ -249,11 +272,11 @@ function render(){
     const tr = document.createElement('tr');
     const kinds = D.kinds.includes(w.kind) ? D.kinds : D.kinds.concat([w.kind]);
     tr.innerHTML = `<td><input type="checkbox" ${w.checked ? 'checked' : ''}></td>
-      <td><select>${kinds.map(k => `<option ${k===w.kind?'selected':''}>${k}</option>`).join('')}</select>
+      <td><div class="kind"><span class="swatch" style="background:${colorOf(w.kind)}"></span><select>${kinds.map(k => `<option ${k===w.kind?'selected':''}>${k}</option>`).join('')}</select></div>
         ${attrControls(w)}
-        ${w.draftedBy ? `<div class="dim" style="font-size:11.5px">drafted by ${esc(w.draftedBy)}${w.agentCheck ? ` · ${w.agentCheck.ok ? 'agent-checked ✓' : 'agent unsure'}${w.agentCheck.note ? ': ' + esc(w.agentCheck.note) : ''}` : ''}</div>` : ''}</td>
-      <td><input class="t mono" value="${fmt(w.startSec)}"> <button title="set to playhead">⤓</button></td>
-      <td><input class="t mono" value="${fmt(w.endSec)}"> <button title="set to playhead">⤓</button></td>
+        ${w.draftedBy ? `<div class="muted small" style="margin-top:4px">drafted by ${esc(w.draftedBy)}${w.agentCheck ? ` · ${w.agentCheck.ok ? 'agent-checked ✓' : 'agent unsure'}${w.agentCheck.note ? ': ' + esc(w.agentCheck.note) : ''}` : ''}</div>` : ''}</td>
+      <td><input class="t" value="${fmt(w.startSec)}"> <button title="set to playhead">⤓</button></td>
+      <td><input class="t" value="${fmt(w.endSec)}"> <button title="set to playhead">⤓</button></td>
       <td><button title="Loop this window">▶</button> <button>✕</button></td>`;
     const [chk] = tr.querySelectorAll('input[type=checkbox]');
     tr.querySelectorAll('[data-attr]').forEach(el => { el.onchange = () => {
@@ -269,7 +292,7 @@ function render(){
     btns[0].onclick = () => { w.checked = false; setEdge(w, 'in', v.currentTime); };
     btns[1].onclick = () => { w.checked = false; setEdge(w, 'out', v.currentTime); };
     btns[2].onclick = () => reviewAt(w);
-    if (review && review.w === w) { tr.className = 'cur'; requestAnimationFrame(() => tr.scrollIntoView({block: 'nearest'})); }
+    if (review && review.w === w) { tr.className = 'cur'; requestAnimationFrame(() => keepInList(tr)); }
     btns[3].onclick = () => {
       if (CONTIG && UNCLEAR) { w.kind = UNCLEAR; w.checked = false; }
       else if (CONTIG) { msg('In a contiguous labelling every second keeps a label: pick its kind instead.', 'bad'); return; }
@@ -278,9 +301,16 @@ function render(){
     };
     tb.appendChild(tr);
   });
-  if (!windows.length) tb.innerHTML = '<tr><td colspan="5" class="dim">No windows yet. Mark IN and OUT on the video.</td></tr>';
+  if (!windows.length) tb.innerHTML = '<tr><td colspan="5" class="muted">No windows yet. Mark IN and OUT on the video.</td></tr>';
   sync();
   drawTimeline();
+}
+// Keep the row under review visible inside the list, without moving the page away from the video.
+function keepInList(tr){
+  const box = tr.closest('.rowsWrap'); if (!box) return;
+  const b = box.getBoundingClientRect(), r = tr.getBoundingClientRect();
+  if (r.top < b.top + 32) box.scrollTop += r.top - b.top - 32;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
 }
 function sync(){
   const g = gaps();
@@ -320,8 +350,10 @@ document.addEventListener('keydown', e => {
 function msg(t, cls){ const m = $('msg'); m.textContent = t; m.className = cls || ''; }
 if ($('pageLink')) $('pageLink').href = D.pageUrl;
 let locked = D.locked, unlockArmed = false;
+const STATUS_WORDS = {VALID: ['ok', 'Gold'], INCOMPLETE: ['wait', 'Not gold yet'], INVALID: ['bad', 'Trust broken']};
 function showStatus(status, reasons){
-  $('status').textContent = status;
+  const [cls, word] = STATUS_WORDS[status] || ['muted', status];
+  $('status').textContent = word; $('status').title = status; $('statusState').className = 'state ' + cls;
   $('reasons').innerHTML = (reasons || []).map(r => '<li>' + r.replace(/</g, '&lt;') + '</li>').join('');
   // Promote once the only things missing are the rubric run and promotion itself.
   const onlyPromote = status === 'INCOMPLETE' && (reasons || []).length > 0 &&
@@ -381,7 +413,7 @@ function renderCtx(){
   if (st && st.missing.includes('goal')) need.push(['q', 'What should this study find out? (one question)']);
   if (st && !st.success) need.push(['s', 'What does good look like? (what would make you say it is fixed)']);
   for (const k of (c.missing || [])) need.push([k, (D.asks || {})[k] || WORDS[k]]);
-  $('ctxEdit').innerHTML = need.length ? need.map(([id, q]) => `<label style="flex:1 1 280px" class="dim">${esc(q)}<textarea rows="2" data-ctx="${id}"></textarea></label>`).join('') +
+  $('ctxEdit').innerHTML = need.length ? need.map(([id, q]) => `<label style="flex:1 1 280px" class="muted small">${esc(q)}<textarea rows="2" data-ctx="${id}"></textarea></label>`).join('') +
     '<button id="ctxSave">Save these</button>' : '';
   if (need.length) $('ctxSave').onclick = saveCtx;
 }
@@ -465,9 +497,11 @@ def render_label_page(
         "__HOWTO__": html.escape(how_to or "Mark each window from where the action starts (IN) to where it ends (OUT)."),
         "__VIDEO__": html.escape(video_url),
         # In a study, the shared link bar replaces the lone "recording page" link.
-        "__NAV__": nav_html or "",
-        "__PAGELINK__": "" if nav_html else ' · <a id="pageLink" href="#">recording page</a>',
-        "__NOTICE__": f'<p class="rule" style="margin:8px 0 0">{html.escape(notice)}</p>' if notice else "",
+        "__QA_CSS__": qa_css(),
+        "__NAV__": nav_html
+        or '<nav class="bar"><div class="bar-in"><div class="crumbs"><span class="here">' + html.escape(title) + "</span></div>"
+        '<div class="switch"><a id="pageLink" href="#">Recording</a><a aria-current="page">Labelling</a></div></div></nav>',
+        "__NOTICE__": f'<p class="rule">{html.escape(notice)}</p>' if notice else "",
         "__DATA__": json.dumps(data).replace("</", "<\\/"),
     }
     out = TEMPLATE

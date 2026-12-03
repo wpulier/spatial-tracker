@@ -210,10 +210,13 @@ async function main() {
       ],
     };
     const tuning = scorerId === "readout" ? results.flatMap((r) => [`${r.run.label || r.run.id}:`, ...tuningLines(r.result)]) : [];
+    const hypothetical = bench.status === "hypothetical";
     const header =
-      `<div style="padding:12px 16px;border-radius:10px;margin:12px 0;${bench.status === "hypothetical" ? "background:rgba(201,138,6,.15);border:1px solid #c98a06" : "background:rgba(31,157,107,.12);border:1px solid #1f9d6b"}">` +
-      `<b>${esc(banner)}</b></div>` +
-      (tuning.length ? `<pre style="white-space:pre-wrap;font-size:12px;padding:8px 16px">${esc(tuning.join("\n"))}</pre>` : "");
+      `<div class="page"><header class="hero compact"><h1>${esc(o.clip || path.basename(o.trace))}</h1>` +
+      `<p class="next"><span class="state ${hypothetical ? "wait" : "ok"}">${hypothetical ? "Hypothetical benchmark" : "Approved benchmark"}</span>` +
+      `<span class="muted">${esc(banner)}</span></p>` +
+      (tuning.length ? `<pre class="small muted" style="white-space:pre-wrap;margin:20px 0 0">${esc(tuning.join("\n"))}</pre>` : "") +
+      `</header></div>`;
     fs.writeFileSync(o.html, renderReviewWorkstation(data, { headerHtml: header }));
     console.log(`\nWrote ${o.html}`);
   }
