@@ -77,8 +77,8 @@ export const DEFAULT_EDGE_LOCK_OPTIONS: EdgeLockOptions = {
   minNormalFoldDeg: 16,
   includeContours: false,
   contourEpsilonNorm: 0.012,
-  trackHomography: true,
-  slowRefreshOutsideMask: true,
+  trackHomography: false,
+  slowRefreshOutsideMask: false,
   resnapAlpha: 0.08,
   defaultLedgesOneWay: false,
   defaultThicknessNorm: 0.009,
@@ -512,6 +512,7 @@ export class EdgeLockEngine {
   private scanFrames = 0;
   private lastRollDeg = 0;
   private homographyTracked = false;
+  private lastHomographyRef: NonNullable<SpatialFrame["motionFlow"]>["homographyDelta"] | null = null;
   private foregroundMaskedCount = 0;
 
   constructor(options?: Partial<EdgeLockOptions>) {
@@ -536,10 +537,21 @@ export class EdgeLockEngine {
     const hands = this.opts.maskForeground ? frame.hands : [];
 
     if (this.mode === "locked") {
-      // 1. Optional gentle camera homography drift compensation
-      const hDelta = this.opts.trackHomography ? frame.motionFlow?.homographyDelta : null;
+      // 1. Optional gentle camera homography drift compensation (handheld cameras only!).
+      // Deduplicated by object identity so a single 15 Hz backend delta is NEVER re-applied at 60 fps!
+      const hDelta = this.opts.trackHomography ? (frame.motionFlow?.homographyDelta ?? null) : null;
       this.homographyTracked = Boolean(hDelta);
+      const isFreshDelta = Boolean(hDelta && hDelta !== this.lastHomographyRef);
+      if (hDelta) this.lastHomographyRef = hDelta;
+      const aboveDeadzone = Boolean(
+        hDelta &&
+          (Math.hypot(hDelta.dx, hDelta.dy) >= 0.0025 ||
+            Math.abs(hDelta.rotDeg) >= 0.25 ||
+            Math.abs(hDelta.scale - 1) >= 0.003),
+      );
       if (
+        isFreshDelta &&
+        aboveDeadzone &&
         hDelta &&
         Math.abs(hDelta.dx) < 0.08 &&
         Math.abs(hDelta.dy) < 0.08 &&

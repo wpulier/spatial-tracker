@@ -156,6 +156,32 @@ describe("EdgeLockEngine & structural surface pipeline", () => {
     expect(warped.surfaces[0].points[0].x).toBeCloseTo(0.22, 2);
     expect(warped.surfaces[0].points[0].y).toBeCloseTo(0.67, 2);
 
+    // Repeating the exact same cached motionFlow.homographyDelta object across 60 fps ticks must NOT re-apply!
+    const repeated = engine.update(shifted);
+    expect(repeated.surfaces[0].points[0].x).toBeCloseTo(0.22, 2);
+    expect(repeated.surfaces[0].points[0].y).toBeCloseTo(0.67, 2);
+
+    // Default fixed-camera engine stays bit-for-bit frozen across 30 frames (zero drift!)
+    const fixedEngine = new EdgeLockEngine({ minHits: 1, maskForeground: false });
+    const seed = createEmptySpatialFrame("webcam");
+    seed.lines = [{ x1: 0.2, y1: 0.7, x2: 0.8, y2: 0.7, angleDeg: 0, strength: 0.9 }];
+    fixedEngine.update(seed);
+    fixedEngine.lock();
+    for (let i = 0; i < 30; i++) {
+      const f = createEmptySpatialFrame("webcam");
+      f.lines = [{ x1: 0.25, y1: 0.72, x2: 0.85, y2: 0.72, angleDeg: 0, strength: 0.9 }];
+      f.motionFlow = {
+        width: 16,
+        height: 9,
+        meanVx: 0.03,
+        meanVy: -0.02,
+        magnitude: 0.04,
+        homographyDelta: { dx: 0.03, dy: -0.02, scale: 1, rotDeg: 0 },
+      };
+      fixedEngine.update(f);
+    }
+    expect(fixedEngine.getState().surfaces[0].points[0]).toEqual({ x: 0.2, y: 0.7 });
+
     // Manual surface + toggle + hit-test
     const manual = engine.addManualSurface({ x: 0.1, y: 0.4 }, { x: 0.4, y: 0.55 });
     expect(manual.kind).toBe("ramp");
