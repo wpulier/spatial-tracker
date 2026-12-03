@@ -66,7 +66,15 @@ Steps:
 
 1. **Record.** From the app, with the study chosen (the Studio Gym picks the study itself: §13). The hub files the clip in `footage/` with the original video, overlay, live trace and metadata as separate files, logs `recorded`, and attaches the clip to the footage request it answers. Status: INCOMPLETE ("no labels yet").
 2. **Draft labels from the original video.** A person on the labelling page (`/api/datasets/<clip>/label`), or an agent with `scripts/draft-gold.mjs` (below). Windows start unconfirmed, and `draftedFrom` says where they came from. The labelling page also asks how many of each action the person actually performed, which becomes `scriptedCounts`. That number comes from the script or request, not from the list being checked.
-3. **A person confirms.** On the labelling page they press **Review drafts**: each unchecked window plays from a second before to a second after, flashing over the video while the suggestion says it's happening, and they answer right (Y), not there (X), adjust (A) or replay (R). Then they confirm with their name. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm (`agent`, `auto` and `ai` are refused).
+3. **A person confirms.** On the labelling page they press **Review drafts**. Each unchecked window loops, from just before IN to just after OUT, flashing over the video, until they pass it (Y). While it loops they can:
+   - press space to pause, or ←/→ to step a frame;
+   - press I or O to move IN or OUT to the playhead;
+   - press a number to change the kind;
+   - press X to mark the window "not there", or "unclear" in a contiguous study.
+
+   Then they confirm with their name.
+
+   A study can declare `labels.contiguous: true`. Every second then gets exactly one label, and each OUT is the next window's IN. Moving a boundary moves the neighbouring window too, a new window splits whatever it lands in, and Confirm waits until there are no gaps. Use an `unclear` kind for stretches nobody can call. Declared `labels.attributes` (e.g. `{"hand": ["left", "right"], "nearFace": "boolean"}`) get a control on every row. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm (`agent`, `auto` and `ai` are refused).
 4. **Mirror.** Recordings carry the mirror the live session used. Imported footage needs `POST /api/datasets/<clip>/meta {"evalDefaults": {"mirror": 0|1}}`, and only from someone who knows.
 5. **Promote.** The labelling page offers **Promote to gold** once that is all that's left (or `POST /api/datasets/<clip>/promote`). It runs the label rubric, says what failed if anything did, and marks the clip verified. Study clips never move; only their recorded stage changes. Status: VALID.
 

@@ -57,9 +57,12 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <div class="row" style="margin-top:8px"><label class="dim"><input type="checkbox" id="flashOn" checked> Flash windows over the video</label>
 <button id="reviewBtn" class="primary">Review drafts</button><span class="dim" id="reviewCount"></span></div>
 <div class="review" id="review"><div id="reviewQ" style="font-weight:600"></div>
-<div class="row" style="margin-top:8px"><button id="rvYes" class="primary">✓ Right (Y)</button><button id="rvReplay">↺ Replay (R)</button>
-<button id="rvAdjust">Adjust (A)</button><button id="rvNo">✕ Not there (X)</button><button id="rvStop">Stop review</button></div>
-<div class="dim" style="font-size:12.5px;margin-top:6px">Each window plays from 1 s before to 1 s after; it flashes while the suggestion says it's happening.</div></div>
+<div class="row" style="margin-top:8px"><button id="rvYes" class="primary">✓ Pass (Y)</button>
+<button id="rvIn">IN here (I)</button><button id="rvOut">OUT here (O)</button><button id="rvNo">✕ <span id="rvNoLabel">Not there</span> (X)</button>
+<button id="rvReplay">↺ From the start (R)</button><button id="rvStop">Stop review</button></div>
+<div class="row" id="rvKinds" style="margin-top:6px"></div>
+<div class="dim" style="font-size:12.5px;margin-top:6px">The window loops (from just before IN to just after OUT) until you pass it. While it loops: space pauses, ←/→ step a frame, I / O move IN / OUT to the playhead (the neighbouring window moves with it), a number changes the kind.</div></div>
+<p class="dim" id="gapsMsg" style="margin:6px 0 0;font-size:12.5px"></p>
 <div class="row" style="margin-top:10px">
 <button data-step="-1">−1 frame</button><button data-step="1">+1 frame</button>
 <button data-rate="0.25">¼×</button><button data-rate="0.5">½×</button><button data-rate="1">1×</button>
@@ -126,6 +129,7 @@ function tick(){
   const f = $('flash'); const on = $('flashOn').checked;
   // In review, only the window under review flashes (its lead-in and tail overlap its neighbours).
   const pool = review ? [review.w] : windows;
+  if (review && !v.paused && t >= review.w.endSec + PAD) loopFrom();
   const w = on ? pool.find(x => t >= x.startSec && t <= x.endSec) : null;
   if (w) {
     const edge = Math.abs(t - w.startSec) < 0.12 ? 'IN' : Math.abs(t - w.endSec) < 0.12 ? 'OUT' : '';
@@ -137,24 +141,91 @@ function tick(){
 }
 requestAnimationFrame(tick);
 v.addEventListener('loadedmetadata', drawTimeline);
-// Review drafts: play each unchecked window with a second either side, then ask.
+// Contiguous labelling (study labels.contiguous): every second has exactly one label, each OUT is the
+// next window's IN, and moving a boundary moves the neighbour with it.
+const CONTIG = Boolean(D.contiguous);
+const EPS = 0.06;
+const UNCLEAR = D.kinds.includes('unclear') ? 'unclear' : null;
+function ordered(){ return [...windows].sort((a, b) => a.startSec - b.startSec); }
+function neighbours(w){ const o = ordered(); const i = o.indexOf(w); return {prev: o[i - 1], next: o[i + 1]}; }
+function setEdge(w, which, t){
+  t = +fmt(Math.max(0, Math.min(dur(), t)));
+  const {prev, next} = neighbours(w);
+  if (which === 'in') {
+    if (t >= w.endSec - 0.02) { msg('IN has to stay before OUT.', 'bad'); return render(); }
+    if (CONTIG && prev && Math.abs(prev.endSec - w.startSec) <= EPS) {
+      if (t <= prev.startSec + 0.02) { msg('That would swallow the window before it: change its kind instead.', 'bad'); return render(); }
+      prev.endSec = t; prev.checked = false;
+    }
+    w.startSec = t;
+  } else {
+    if (t <= w.startSec + 0.02) { msg('OUT has to stay after IN.', 'bad'); return render(); }
+    if (CONTIG && next && Math.abs(next.startSec - w.endSec) <= EPS) {
+      if (t >= next.endSec - 0.02) { msg('That would swallow the window after it: change its kind instead.', 'bad'); return render(); }
+      next.startSec = t; next.checked = false;
+    }
+    w.endSec = t;
+  }
+  render();
+}
+// A new window in a contiguous labelling takes its time from whatever was there (splitting it if needed).
+function insertTiled(nw){
+  if (CONTIG) {
+    for (const x of ordered()) {
+      if (x.endSec <= nw.startSec || x.startSec >= nw.endSec) continue;
+      x.checked = false;
+      if (x.startSec < nw.startSec && x.endSec > nw.endSec) {
+        const tail = {...x, startSec: nw.endSec}; x.endSec = nw.startSec; windows.push(tail);
+      } else if (x.startSec < nw.startSec) x.endSec = nw.startSec;
+      else if (x.endSec > nw.endSec) x.startSec = nw.endSec;
+      else windows.splice(windows.indexOf(x), 1);
+    }
+  }
+  windows.push(nw);
+}
+function gaps(){
+  if (!CONTIG) return [];
+  const out = []; let t = 0;
+  for (const w of ordered()) {
+    if (w.startSec - t > EPS) out.push(`gap ${fmt(t)}–${fmt(w.startSec)} s`);
+    else if (t - w.startSec > EPS) out.push(`overlap at ${fmt(w.startSec)} s`);
+    t = Math.max(t, w.endSec);
+  }
+  if (isFinite(v.duration) && v.duration - t > 0.15) out.push(`gap ${fmt(t)}–${fmt(v.duration)} s`);
+  return out;
+}
+// Review: each unchecked window loops until it's passed; boundaries and kind can change while it loops.
 let review = null;
-function reviewNext(){
-  const left = windows.filter(w => !w.checked);
-  if (!left.length) { endReview('All windows checked. Confirm all & lock when you are sure.'); return; }
-  review = {w: left[0]}; playWindow(review.w, 1.0); askReview(false);
-}
-function askReview(ready){
+const PAD = 0.6;
+function loopFrom(){ if (!review) return; v.currentTime = Math.max(0, review.w.startSec - PAD); v.play(); }
+function showReview(){
   const w = review.w; $('review').classList.add('on');
-  $('reviewQ').textContent = (ready ? '' : 'Playing… ') + `Did ${w.kind} happen from ${fmt(w.startSec)} s to ${fmt(w.endSec)} s?`;
+  $('reviewQ').textContent = `${w.kind.toUpperCase()} ${fmt(w.startSec)} → ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s) · loops until you pass it` +
+    (w.note ? ` · ${w.note}` : '');
+  $('rvKinds').innerHTML = D.kinds.map((k, i) => `<button data-k="${esc(k)}" ${k === w.kind ? 'class="primary"' : ''}>${i + 1} ${esc(k)}</button>`).join('');
+  $('rvKinds').querySelectorAll('[data-k]').forEach(b => b.onclick = () => setKind(b.dataset.k));
+  $('rvNoLabel').textContent = CONTIG && UNCLEAR ? 'Unclear' : 'Not there';
 }
-function endReview(text){ review = null; $('review').classList.remove('on'); if (text) msg(text, 'ok'); }
+function setKind(k){ if (!review) return; review.w.kind = k; render(); showReview(); }
+function reviewNext(){
+  const left = ordered().filter(w => !w.checked);
+  if (!left.length) { endReview('All windows checked. Confirm all & lock when you are sure.'); return; }
+  review = {w: left[0]}; showReview(); loopFrom();
+}
+function endReview(text){ review = null; $('review').classList.remove('on'); v.pause(); if (text) msg(text, 'ok'); }
 $('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); reviewNext(); };
 $('rvYes').onclick = () => { if (!review) return; review.w.checked = true; render(); reviewNext(); };
-$('rvNo').onclick = () => { if (!review) return; windows.splice(windows.indexOf(review.w), 1); render(); reviewNext(); };
-$('rvReplay').onclick = () => { if (review) { playWindow(review.w, 1.0); askReview(false); } };
-$('rvAdjust').onclick = () => { if (!review) return; v.pause(); v.currentTime = review.w.startSec; endReview('Adjust the window in the table (⤓ sets IN or OUT to the playhead), tick ✓, then carry on.'); };
-$('rvStop').onclick = () => { v.pause(); endReview(''); };
+$('rvNo').onclick = () => {
+  if (!review) return;
+  if (CONTIG && UNCLEAR) { review.w.kind = UNCLEAR; review.w.checked = true; }
+  else if (CONTIG) { msg('In a contiguous labelling every second keeps a label: pick its kind instead.', 'bad'); return; }
+  else windows.splice(windows.indexOf(review.w), 1);
+  render(); reviewNext();
+};
+$('rvIn').onclick = () => { if (review) { setEdge(review.w, 'in', v.currentTime); showReview(); } };
+$('rvOut').onclick = () => { if (review) { setEdge(review.w, 'out', v.currentTime); showReview(); } };
+$('rvReplay').onclick = () => loopFrom();
+$('rvStop').onclick = () => endReview('');
 function render(){
   const tb = $('rows'); tb.innerHTML = '';
   windows.sort((a,b) => a.startSec - b.startSec).forEach((w, i) => {
@@ -176,12 +247,17 @@ function render(){
     const btns = tr.querySelectorAll('button');
     chk.onchange = () => { w.checked = chk.checked; sync(); };
     sel.onchange = () => { w.kind = sel.value; w.checked = false; render(); };
-    inS.onchange = () => { w.startSec = +inS.value; w.checked = false; render(); };
-    inE.onchange = () => { w.endSec = +inE.value; w.checked = false; render(); };
-    btns[0].onclick = () => { w.startSec = v.currentTime; w.checked = false; render(); };
-    btns[1].onclick = () => { w.endSec = v.currentTime; w.checked = false; render(); };
+    inS.onchange = () => { w.checked = false; setEdge(w, 'in', +inS.value); };
+    inE.onchange = () => { w.checked = false; setEdge(w, 'out', +inE.value); };
+    btns[0].onclick = () => { w.checked = false; setEdge(w, 'in', v.currentTime); };
+    btns[1].onclick = () => { w.checked = false; setEdge(w, 'out', v.currentTime); };
     btns[2].onclick = () => playWindow(w);
-    btns[3].onclick = () => { windows.splice(windows.indexOf(w), 1); render(); };
+    btns[3].onclick = () => {
+      if (CONTIG && UNCLEAR) { w.kind = UNCLEAR; w.checked = false; }
+      else if (CONTIG) { msg('In a contiguous labelling every second keeps a label: pick its kind instead.', 'bad'); return; }
+      else windows.splice(windows.indexOf(w), 1);
+      render();
+    };
     tb.appendChild(tr);
   });
   if (!windows.length) tb.innerHTML = '<tr><td colspan="5" class="dim">No windows yet. Mark IN and OUT on the video.</td></tr>';
@@ -189,13 +265,15 @@ function render(){
   drawTimeline();
 }
 function sync(){
-  $('confirm').disabled = !windows.length || !windows.every(w => w.checked && w.endSec > w.startSec);
+  const g = gaps();
+  $('gapsMsg').textContent = CONTIG ? (g.length ? `Every second needs a label: ${g.slice(0, 4).join(', ')}${g.length > 4 ? ` (+${g.length - 4} more)` : ''}` : 'Every second is labelled.') : '';
+  $('confirm').disabled = !windows.length || g.length > 0 || !windows.every(w => w.checked && w.endSec > w.startSec);
   $('none').style.display = windows.length ? 'none' : '';
 }
 let stopAt = null;
 function playWindow(w, pad = 0.5){ v.currentTime = Math.max(0, w.startSec - pad); stopAt = w.endSec + pad; v.play(); }
 v.addEventListener('timeupdate', () => { $('tc').textContent = fmt(v.currentTime) + ' s';
-  if (stopAt !== null && v.currentTime >= stopAt) { v.pause(); stopAt = null; if (review) askReview(true); } });
+  if (!review && stopAt !== null && v.currentTime >= stopAt) { v.pause(); stopAt = null; } });
 document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { v.pause(); v.currentTime = Math.max(0, v.currentTime + (+b.dataset.step)/FPS); });
 document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { v.playbackRate = +b.dataset.rate; });
 function showPending(){ $('pending').textContent = pendingIn === null ? '—' : 'IN ' + fmt(pendingIn) + ' s → mark OUT'; }
@@ -204,7 +282,7 @@ $('markOut').onclick = () => {
   if (pendingIn === null || v.currentTime <= pendingIn) { msg('Mark IN first, then OUT later in the video.', 'bad'); return; }
   const out = v.currentTime; const kb = $('kindBtns'); kb.innerHTML = '';
   D.kinds.forEach(k => { const b = document.createElement('button'); b.textContent = k; b.onclick = () => {
-    windows.push({kind: k, startSec: +fmt(pendingIn), endSec: +fmt(out), confirmed: false, checked: false});
+    insertTiled({kind: k, startSec: +fmt(pendingIn), endSec: +fmt(out), confirmed: false, checked: false});
     pendingIn = null; kb.innerHTML = ''; showPending(); render(); }; kb.appendChild(b); });
 };
 document.addEventListener('keydown', e => {
@@ -215,7 +293,9 @@ document.addEventListener('keydown', e => {
   else if (review && (e.key === 'y' || e.key === 'Y')) $('rvYes').click();
   else if (review && (e.key === 'x' || e.key === 'X')) $('rvNo').click();
   else if (review && (e.key === 'r' || e.key === 'R')) $('rvReplay').click();
-  else if (review && (e.key === 'a' || e.key === 'A')) $('rvAdjust').click();
+  else if (review && (e.key === 'i' || e.key === 'I')) $('rvIn').click();
+  else if (review && (e.key === 'o' || e.key === 'O')) $('rvOut').click();
+  else if (review && /^[1-9]$/.test(e.key) && D.kinds[+e.key - 1]) setKind(D.kinds[+e.key - 1]);
   else if (e.key === 'i' || e.key === 'I') $('markIn').click();
   else if (e.key === 'o' || e.key === 'O') $('markOut').click();
 });
@@ -332,6 +412,7 @@ def render_label_page(
     context: dict[str, Any] | None = None,
     study: dict[str, Any] | None = None,
     attributes: dict[str, Any] | None = None,
+    contiguous: bool = False,
 ) -> str:
     events = dict(events_doc or {})
     events.setdefault("windows", [])
@@ -355,6 +436,7 @@ def render_label_page(
         "contextUrl": f"/api/datasets/{clip_id}/context",
         "study": study,
         "attributes": attributes or {},
+        "contiguous": bool(contiguous),
     }
     replacements = {
         "__TITLE__": html.escape(title),

@@ -85,6 +85,27 @@ describe("drag scorer", () => {
     assert.ok(r.diagnosis.some((d) => /open-palm hold/.test(d.try)));
   });
 
+  it("a contiguous labelling (grab | hold | grab side by side) is one pinch, same as a hold nested in a grab", () => {
+    const nested = { windows: [{ kind: "aim", startSec: 0, endSec: 1 }, { kind: "grab", startSec: 1, endSec: 3, hand: "right" }, { kind: "hold", startSec: 2, endSec: 2.6 }, { kind: "aim", startSec: 3, endSec: 4 }] };
+    const tiled = {
+      windows: [
+        { kind: "aim", startSec: 0, endSec: 1 },
+        { kind: "grab", startSec: 1, endSec: 2, hand: "right" },
+        { kind: "hold", startSec: 2, endSec: 2.6 },
+        { kind: "grab", startSec: 2.6, endSec: 3 },
+        { kind: "aim", startSec: 3, endSec: 4 },
+        { kind: "unclear", startSec: 4, endSec: 5 },
+      ],
+    };
+    const rows = trace((t) => t >= 1.1 && t <= 3);
+    const a = score({ traceRows: rows, eventsJson: nested });
+    const b = score({ traceRows: rows, eventsJson: tiled });
+    assert.equal(b.metrics.grabsExpected, 1);
+    assert.equal(b.metrics.drops, 0);
+    assert.equal(b.metrics.byCondition["hand:right"].grabs, 1);
+    assert.deepEqual({ ...b.metrics }, { ...a.metrics });
+  });
+
   it("one odd hold doesn't swing the hold numbers (median), and the worst is still shown", () => {
     const holds = {
       windows: [
