@@ -444,7 +444,7 @@ class DatasetHttpApi:
             attributes=labels.get("attributes") if isinstance(labels.get("attributes"), dict) else None,
             contiguous=bool(labels.get("contiguous")),
             # Served from <study>/footage/<clip>/label.html, so the bar's links are relative to that folder.
-            nav_html=clip_nav(study, d.name, "label", "label.html") if study else None,
+            nav_html=clip_nav(study, d.name, "label", "label.html", str(manifest.get("title") or dataset_id)) if study else None,
         )
 
     @staticmethod

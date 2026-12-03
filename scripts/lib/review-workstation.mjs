@@ -14,9 +14,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const TEMPLATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "review-workstation.html");
+// The design shared with the hub's study, recording and labelling pages.
+export const STYLE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "qa-pages.css");
 
-export function renderReviewWorkstation(data, { headerHtml = "" } = {}) {
+export function renderReviewWorkstation(data, { headerHtml = "", footerHtml = "" } = {}) {
   const template = fs.readFileSync(TEMPLATE_PATH, "utf8");
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
-  return template.replace("/*__WORKSTATION_DATA__*/null", () => json).replace("<!--__WORKSTATION_HEADER__-->", () => headerHtml);
+  return template
+    .replace("/*__QA_PAGES_CSS__*/", () => fs.readFileSync(STYLE_PATH, "utf8"))
+    .replace("/*__WORKSTATION_DATA__*/null", () => json)
+    .replace("<!--__WORKSTATION_HEADER__-->", () => headerHtml)
+    .replace("<!--__WORKSTATION_FOOTER__-->", () => footerHtml);
 }
