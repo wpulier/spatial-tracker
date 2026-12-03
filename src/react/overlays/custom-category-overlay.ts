@@ -1,5 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
-import { drawHeatmapGrid } from "./heatmap-helpers";
+import { drawHeatmapGrid, resolveCoverRect } from "./heatmap-helpers";
 
 /**
  * Generic Auto-Overlay for ANY user-registered custom perception category (`frame.customOutputs[catId]`).
@@ -14,6 +14,7 @@ export const customCategoryOverlayPlugin: OverlayRendererPlugin = {
   draw({ ctx, offscreen, frame, width, height, compact, coverRect }) {
     const outputs = frame.customOutputs;
     if (!outputs) return;
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
 
     let scalarRow = 0;
     for (const [catId, out] of Object.entries(outputs)) {
@@ -37,10 +38,10 @@ export const customCategoryOverlayPlugin: OverlayRendererPlugin = {
       if (out.boxes && out.boxes.length > 0) {
         ctx.save();
         for (const box of out.boxes) {
-          const bx = box.x * width;
-          const by = box.y * height;
-          const bw = box.w * width;
-          const bh = box.h * height;
+          const bx = rx + box.x * rw;
+          const by = ry + box.y * rh;
+          const bw = box.w * rw;
+          const bh = box.h * rh;
           const col = box.color || "#2dd4bf";
           ctx.strokeStyle = col;
           ctx.lineWidth = compact ? 1.5 : 2;
@@ -62,8 +63,8 @@ export const customCategoryOverlayPlugin: OverlayRendererPlugin = {
       if (out.points && out.points.length > 0) {
         ctx.save();
         for (const pt of out.points) {
-          const px = pt.x * width;
-          const py = pt.y * height;
+          const px = rx + pt.x * rw;
+          const py = ry + pt.y * rh;
           ctx.fillStyle = pt.color || "#34d399";
           ctx.beginPath();
           ctx.arc(px, py, compact ? 2.5 : 4, 0, Math.PI * 2);

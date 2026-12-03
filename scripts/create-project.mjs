@@ -243,7 +243,7 @@ function buildGoalJson(cfg) {
   };
   if (cfg.categories.includes("hands")) {
     tunables["modelOverrides.hands"] = {
-      values: ["backend:apple-vision-hands", "backend:mediapipe-hands", "browser:mediapipe-hands"],
+      values: ["browser:mediapipe-hands", "backend:mediapipe-hands", "backend:apple-vision-hands"],
     };
   }
   if (cfg.categories.includes("pose")) {
@@ -360,7 +360,7 @@ npm test && npm run build
 ### Active Starting Modalities (${catList})
 ${hasHands ? `- **Hands (\`frame.hands: SpatialHand[]\`)**:
   - Per hand: \`id\`, \`handedness\` (\`"Left" | "Right" | "Unknown"\`), \`score\`, \`landmarks\` (21 viewport pts \`0..1\`), \`worldLandmarks\` (metric 3D meters relative to wrist when backed by MediaPipe 3D), \`palmCenter\`, \`indexTip\`, \`pinchDistance\`, \`pinchDistances\` (all 4 fingers), \`openness\` (\`0..1\`), \`wristRollDeg\`, \`fingerFlexionDeg\`, \`semanticGesture\`.
-  - Ready local Mac models: \`backend:apple-vision-hands\` (macOS ANE 60 Hz, up to 6 hands), \`backend:mediapipe-hands\` (Python MediaPipe 21-pt 3D), offline fallback \`browser:mediapipe-hands\`.
+  - Ready models: \`browser:mediapipe-hands\` (default — metric 3D \`worldLandmarks\`, zero-hop 60 Hz WebGPU/WASM), \`backend:mediapipe-hands\` (Python MediaPipe 21-pt 3D), \`backend:apple-vision-hands\` (macOS ANE 60 Hz, up to 6 hands).
 ` : ""}${hasPose ? `- **3D MOCAP / Body Pose (\`frame.pose: SpatialPose | null\` & \`frame.poses: SpatialPose[]\`)**:
   - Fields: \`rigFormat\`, \`landmarks\` (viewport 2D/2.5D), \`worldLandmarks\` (metric 3D joints in meters), \`rootMeters\` (\`{x, y, z}\`), \`bodyHeightM\`, \`cameraOriginMatrix\` (4x4), \`jointAnglesDeg\` (\`leftElbow\`, \`rightElbow\`, \`leftShoulder\`, \`rightShoulder\`, \`leftKnee\`, \`rightKnee\`, \`spineTilt\`), \`localQuats\`, \`boneQuats\`, \`footContact\` (\`{left, right}\`), \`postureMetrics\`.
   - Ready local Mac models: \`backend:apple-vision-body3d\` (ANE metric 3D meters), \`backend:apple-vision-body2d\` (ANE multi-person 19-pt), \`backend:rtmw3d\` (133-pt whole-body + hands + feet in one pass!), \`backend:rtmo\` (multi-person crowd), \`backend:arkit-vmc-body\` (UDP \`:39539\` 60 Hz ARKit/VMC), offline fallback \`browser:mediapipe-holistic\`.

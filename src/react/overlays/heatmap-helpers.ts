@@ -1,6 +1,38 @@
 import type { OverlayCoverRect } from "../../core/plugin-types";
 import { decodeUint8Base64, type SpatialInstanceMaskSet } from "../../protocol";
 
+/**
+ * Resolves the active CSS `object-cover` destination rectangle, falling back to
+ * the full canvas `(0, 0, width, height)` when no camera aspect crop is active.
+ */
+export function resolveCoverRect(
+  coverRect: OverlayCoverRect | undefined,
+  width: number,
+  height: number,
+): OverlayCoverRect {
+  return coverRect ?? { x: 0, y: 0, width, height };
+}
+
+/**
+ * Computes the exact CSS `object-cover` draw rectangle for a source image/video
+ * inside a stage viewport so every camera-space overlay stays pixel-locked at
+ * any aspect ratio.
+ */
+export function computeCoverRect(
+  stageWidth: number,
+  stageHeight: number,
+  sourceWidth: number,
+  sourceHeight: number,
+): OverlayCoverRect {
+  if (sourceWidth > 0 && sourceHeight > 0 && stageWidth > 0 && stageHeight > 0) {
+    const scale = Math.max(stageWidth / sourceWidth, stageHeight / sourceHeight);
+    const dw = sourceWidth * scale;
+    const dh = sourceHeight * scale;
+    return { x: (stageWidth - dw) * 0.5, y: (stageHeight - dh) * 0.5, width: dw, height: dh };
+  }
+  return { x: 0, y: 0, width: stageWidth, height: stageHeight };
+}
+
 export const INSTANCE_PALETTE: ReadonlyArray<readonly [number, number, number]> = [
   [52, 211, 153],  // emerald
   [56, 189, 248],  // sky

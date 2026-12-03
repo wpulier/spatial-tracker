@@ -5,6 +5,7 @@ import type { SpatialStreamChannel } from "../channel";
 import { getOverlayRenderers } from "../core/registry";
 import type { SpatialFrame, SpatialLayerVisibility } from "../protocol";
 import { ensureDefaultOverlaysRegistered } from "./overlays";
+import { computeCoverRect } from "./overlays/heatmap-helpers";
 
 export interface SpatialOverlayCaptureRefs {
   videoEl: HTMLVideoElement | null;
@@ -132,11 +133,7 @@ export function SpatialOverlayCanvas({
         const sh = pSrc instanceof HTMLVideoElement ? pSrc.videoHeight : pSrc.height;
         const srcReady = pSrc instanceof HTMLVideoElement ? pSrc.readyState >= 2 && sw > 0 : sw > 0 && sh > 0;
         if (srcReady && sw > 0 && sh > 0) {
-          const scale = Math.max(w / sw, h / sh);
-          const dw = sw * scale;
-          const dh = sh * scale;
-          const dx = (w - dw) * 0.5;
-          const dy = (h - dh) * 0.5;
+          const { x: dx, y: dy, width: dw, height: dh } = computeCoverRect(w, h, sw, sh);
           ctx.save();
           if (mirrorRef.current && pSrc instanceof HTMLVideoElement) {
             ctx.translate(w, 0);
@@ -170,32 +167,29 @@ export function SpatialOverlayCanvas({
         ctx.stroke();
       }
 
-      // Compute exact CSS `object-cover` destination rect so full-frame grids (depth, masks, edges)
-      // stay pixel-locked to the live `<video>` / `<img>` / previewSource on ultra-wide or tall viewports.
+      // Compute exact CSS `object-cover` destination rect so all camera-space overlays (heatmaps,
+      // skeletons, boxes, points, lines, gesture bands) stay pixel-locked to the live `<video>` /
+      // MJPEG `<img>` / `previewSource` on ultra-wide or tall viewports.
       const videoEl = videoRef.current;
+      const mjpegEl = mjpegImgRef.current;
       let coverSrcW = 0;
       let coverSrcH = 0;
       if (vis.camera) {
         if (pSrc) {
           coverSrcW = pSrc instanceof HTMLVideoElement ? pSrc.videoWidth : pSrc.width;
           coverSrcH = pSrc instanceof HTMLVideoElement ? pSrc.videoHeight : pSrc.height;
-        } else if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        } else if (videoEl && videoEl.srcObject && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
           coverSrcW = videoEl.videoWidth;
           coverSrcH = videoEl.videoHeight;
+        } else if (mjpegEl && mjpegEl.naturalWidth > 0 && mjpegEl.naturalHeight > 0) {
+          coverSrcW = mjpegEl.naturalWidth;
+          coverSrcH = mjpegEl.naturalHeight;
         } else if (frame.source.kind !== "synthetic" && frame.source.width > 0 && frame.source.height > 0) {
           coverSrcW = frame.source.width;
           coverSrcH = frame.source.height;
         }
       }
-      const coverRect =
-        coverSrcW > 0 && coverSrcH > 0
-          ? (() => {
-              const scale = Math.max(w / coverSrcW, h / coverSrcH);
-              const dw = coverSrcW * scale;
-              const dh = coverSrcH * scale;
-              return { x: (w - dw) * 0.5, y: (h - dh) * 0.5, width: dw, height: dh };
-            })()
-          : { x: 0, y: 0, width: w, height: h };
+      const coverRect = computeCoverRect(w, h, coverSrcW, coverSrcH);
 
       // Execute all registered overlay renderer plugins in zOrder
       const drawCtx = {

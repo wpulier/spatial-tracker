@@ -1,4 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
+import { resolveCoverRect } from "./heatmap-helpers";
 
 export const pointTrackOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:point-track",
@@ -6,9 +7,10 @@ export const pointTrackOverlayPlugin: OverlayRendererPlugin = {
   zOrder: 76,
   isVisible: (layers, frame) =>
     Boolean(layers.pointTrack && frame.pointTrack && (frame.pointTrack.active || frame.pointTrack.trail.length > 0)),
-  draw({ ctx, frame, width, height, compact }) {
+  draw({ ctx, frame, width, height, compact, coverRect }) {
     const pt = frame.pointTrack;
     if (!pt) return;
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
 
     ctx.save();
     // Fading motion ribbon trail
@@ -18,8 +20,8 @@ export const pointTrackOverlayPlugin: OverlayRendererPlugin = {
         const b = pt.trail[i];
         const frac = i / pt.trail.length;
         ctx.beginPath();
-        ctx.moveTo(a.x * width, a.y * height);
-        ctx.lineTo(b.x * width, b.y * height);
+        ctx.moveTo(rx + a.x * rw, ry + a.y * rh);
+        ctx.lineTo(rx + b.x * rw, ry + b.y * rh);
         ctx.strokeStyle = `rgba(52, 211, 153, ${(frac * 0.85).toFixed(2)})`;
         ctx.lineWidth = 1.5 + frac * 2.2;
         ctx.stroke();
@@ -28,10 +30,10 @@ export const pointTrackOverlayPlugin: OverlayRendererPlugin = {
 
     // Tracked box + sticky AR pin tether
     if (pt.bbox) {
-      const bx = pt.bbox.x * width;
-      const by = pt.bbox.y * height;
-      const bw = pt.bbox.w * width;
-      const bh = pt.bbox.h * height;
+      const bx = rx + pt.bbox.x * rw;
+      const by = ry + pt.bbox.y * rh;
+      const bw = pt.bbox.w * rw;
+      const bh = pt.bbox.h * rh;
       const cx = bx + bw * 0.5;
       const cy = by + bh * 0.5;
 
@@ -46,7 +48,7 @@ export const pointTrackOverlayPlugin: OverlayRendererPlugin = {
       ctx.fill();
 
       if (!compact) {
-        const tagX = Math.min(width - 118, cx + 18);
+        const tagX = Math.max(4, Math.min(width - 118, cx + 18));
         const tagY = Math.max(18, by - 22);
         ctx.beginPath();
         ctx.moveTo(cx, cy);

@@ -1,5 +1,5 @@
 import type { OverlayRendererPlugin } from "../../core/plugin-types";
-import { drawHeatmapGrid } from "./heatmap-helpers";
+import { drawHeatmapGrid, resolveCoverRect } from "./heatmap-helpers";
 
 export const geometryOverlayPlugin: OverlayRendererPlugin = {
   id: "overlay:geometry",
@@ -12,6 +12,8 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
         (layers.horizon3d && frame.calibration3d),
     ),
   draw({ ctx, offscreen, frame, layers, width, height, compact, coverRect }) {
+    const { x: rx, y: ry, width: rw, height: rh } = resolveCoverRect(coverRect, width, height);
+
     if (layers.edges && frame.edges) {
       drawHeatmapGrid(
         ctx,
@@ -34,8 +36,8 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
         ctx.strokeStyle = `rgba(251, 191, 36, ${0.35 + seg.strength * 0.6})`;
         ctx.lineWidth = compact ? 1.4 : 2.1;
         ctx.beginPath();
-        ctx.moveTo(seg.x1 * width, seg.y1 * height);
-        ctx.lineTo(seg.x2 * width, seg.y2 * height);
+        ctx.moveTo(rx + seg.x1 * rw, ry + seg.y1 * rh);
+        ctx.lineTo(rx + seg.x2 * rw, ry + seg.y2 * rh);
         ctx.stroke();
       }
       ctx.restore();
@@ -43,7 +45,8 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
 
     if (layers.horizon3d && frame.calibration3d) {
       const cal = frame.calibration3d;
-      const hy = cal.horizonYNorm * height;
+      const cx = rx + rw * 0.5;
+      const hy = ry + cal.horizonYNorm * rh;
       const rollRad = (cal.rollDeg * Math.PI) / 180;
       const dx = Math.cos(rollRad) * width * 0.45;
       const dy = Math.sin(rollRad) * width * 0.45;
@@ -52,8 +55,8 @@ export const geometryOverlayPlugin: OverlayRendererPlugin = {
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(width * 0.5 - dx, hy - dy);
-      ctx.lineTo(width * 0.5 + dx, hy + dy);
+      ctx.moveTo(cx - dx, hy - dy);
+      ctx.lineTo(cx + dx, hy + dy);
       ctx.stroke();
       ctx.setLineDash([]);
       if (!compact) {
