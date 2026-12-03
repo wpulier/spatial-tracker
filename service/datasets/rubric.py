@@ -157,7 +157,24 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
     # be counted; comparing against the script catches that.
     scripted = doc.get("scriptedCounts") if isinstance(doc.get("scriptedCounts"), dict) else None
     count_issues: list[str] = []
-    if scripted is None:
+    # A free-form take (no capture script, no footage request with expected counts) has nothing to count
+    # against. Its windows must then come from the original video, which the drafted-from check enforces.
+    manifest = {}
+    try:
+        manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:
+        manifest = {}
+    drafted_from = [str(x) for x in (doc.get("draftedFrom") or [])]
+    unscripted = (
+        scripted is None
+        and not manifest.get("scriptId")
+        and not manifest.get("studyRequestCounts")
+        and bool(drafted_from)
+        and all(x.startswith(("raw.", "playback.")) for x in drafted_from)
+    )
+    if unscripted:
+        pass
+    elif scripted is None:
         count_issues.append('add "scriptedCounts" (e.g. {"select": 10, "dismiss": 6}) from the capture script')
     else:
         # A study's clips are counted on the study's own label kinds; other clips on select/dismiss.
@@ -180,7 +197,9 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             "name": "Window Counts Match the Capture Script",
             "passed": c4_pass,
             "detail": (
-                "Window counts match scriptedCounts " + json.dumps(scripted)
+                "Unscripted take (no capture script or request counts): counts not checked; windows drafted from the original video"
+                if unscripted
+                else "Window counts match scriptedCounts " + json.dumps(scripted)
                 if c4_pass
                 else "; ".join(count_issues)
             ),

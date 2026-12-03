@@ -5,9 +5,9 @@
  * docs/QA_STUDIES.md › "Drafting a benchmark".
  *
  *   node scripts/draft-gold.mjs brief  --clip <id>                         what the footage is for; stops if the goal is missing
- *   node scripts/draft-gold.mjs sheet  --clip <id> [--from 0] [--to 12] [--fps 2] [--cols 6] --out sheet.jpg
+ *   node scripts/draft-gold.mjs sheet  --clip <id> [--from 0] [--to 12] [--fps 2] [--cols 6] [--width 240] --out sheet.jpg
  *   node scripts/draft-gold.mjs save   --clip <id> --windows draft.json --by <agent name>
- *   node scripts/draft-gold.mjs strips --clip <id> --out <dir> [--pad 0.5] [--fps 10]   IN/OUT frames per drafted window
+ *   node scripts/draft-gold.mjs strips --clip <id> --out <dir> [--pad 0.5] [--fps 10] [--width 320]   IN/OUT frames per drafted window
  *   node scripts/draft-gold.mjs check  --clip <id> --window <n> (--ok | --unsure) [--note "..."] [--start s] [--end s] --by <agent>
  *
  * Rules the hub enforces or this tool keeps:
@@ -30,6 +30,7 @@ function parse(argv) {
     else if (a === "--to") o.to = next();
     else if (a === "--fps") o.fps = next();
     else if (a === "--cols") o.cols = next();
+    else if (a === "--width") o.width = next();
     else if (a === "--pad") o.pad = next();
     else if (a === "--windows") o.windows = next();
     else if (a === "--window") o.window = Number(next());
@@ -115,7 +116,7 @@ async function brief(o) {
 
 async function sheet(o) {
   const q = new URLSearchParams();
-  for (const k of ["from", "to", "fps", "cols"]) if (o[k] != null) q.set(k, o[k]);
+  for (const k of ["from", "to", "fps", "cols", "width"]) if (o[k] != null) q.set(k, o[k]);
   const out = o.out || `${o.clip}-sheet.jpg`;
   await getJpeg(ds(o, `/sheet?${q}`), out);
   console.log(`Wrote ${out} (original video frames, each stamped with its time).`);
@@ -171,6 +172,7 @@ async function strips(o) {
     const q = new URLSearchParams({ window: String(i) });
     if (o.pad) q.set("pad", o.pad);
     if (o.fps) q.set("fps", o.fps);
+    q.set("width", o.width || "320"); // fingertips need room: 320 px tiles by default
     const out = path.join(dir, `window-${String(i).padStart(2, "0")}-${wins[i - 1].kind}.jpg`);
     await getJpeg(ds(o, `/sheet?${q}`), out);
     console.log(`${out}  ${wins[i - 1].kind} ${wins[i - 1].startSec}–${wins[i - 1].endSec} s`);
