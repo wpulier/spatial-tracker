@@ -185,8 +185,22 @@ class TestQaStudies(unittest.TestCase):
         ):
             _, page, _ = self._call(port, "GET", path)
             self.assertNotIn(b"phantomDismisses", page, path)
-        label_status, label_html, _ = self._call(port, "GET", f"/api/datasets/{cid}/label")
+        # The labelling page lives in the study's folder, beside the recording's page; the old address points there.
+        folder = f"/api/studies/telescope/motor/select-dismiss/footage/{cid}/"
+        old_status, _, old_headers = self._call(port, "GET", f"/api/datasets/{cid}/label")
+        self.assertEqual(old_status, 302)
+        self.assertEqual(old_headers.get("Location"), folder + "label.html")
+        label_status, label_html, _ = self._call(port, "GET", folder + "label.html")
         self.assertEqual(label_status, 200)
+        # The study page, the recording's page and its labelling page all link to each other.
+        _, clip_html, _ = self._call(port, "GET", folder + "clip.html")
+        _, study_html, _ = self._call(port, "GET", "/api/studies/telescope/motor/select-dismiss/index.html")
+        self.assertIn(b'href="../../index.html"', label_html)
+        self.assertIn(b'href="clip.html"', label_html)
+        self.assertIn(b'href="../../index.html"', clip_html)
+        self.assertIn(f'{folder}label.html"'.encode(), clip_html)
+        self.assertIn(f'href="footage/{cid}/clip.html"'.encode(), study_html)
+        self.assertIn(f'{folder}label.html"'.encode(), study_html)
         self.assertIn(b"Original video only", label_html)
         self.assertNotIn(b"overlay.mp4", label_html)
         self.assertNotIn(b"live_trace", label_html)

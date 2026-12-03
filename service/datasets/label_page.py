@@ -43,9 +43,10 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 .review{display:none;margin-top:10px;border:2px solid var(--accent);border-radius:10px;padding:10px}.review.on{display:block}
 .ctx td,.ctx th{border-top:none;padding:3px 6px;vertical-align:top}.ctx th{width:200px}
 .miss{color:var(--bad);font-weight:600}textarea{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
-</style></head><body><main class="wrap">
+.crumbs{font-size:13px;margin:0 0 10px}
+</style></head><body><main class="wrap">__NAV__
 <div class="card"><div class="row" style="justify-content:space-between"><div><b>Gold pass:</b> __TITLE__ <span class="mono dim">__ID__</span></div>
-<div class="dim">status: <b id="status">__STATUS__</b> · <a id="pageLink" href="#">recording page</a></div></div>
+<div class="dim">status: <b id="status">__STATUS__</b>__PAGELINK__</div></div>
 <ul id="reasons" class="dim" style="margin:8px 0 0;font-size:12.5px"></ul>
 <p class="rule" style="margin:10px 0 0">Original video only. The overlay, the live trace and every score stay hidden until you lock these labels, so the gold standard isn't shaped by what the system did.</p>
 <p class="dim" style="margin:8px 0 0">__HOWTO__</p>__NOTICE__</div>
@@ -317,7 +318,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'o' || e.key === 'O') $('markOut').click();
 });
 function msg(t, cls){ const m = $('msg'); m.textContent = t; m.className = cls || ''; }
-$('pageLink').href = D.pageUrl;
+if ($('pageLink')) $('pageLink').href = D.pageUrl;
 let locked = D.locked, unlockArmed = false;
 function showStatus(status, reasons){
   $('status').textContent = status;
@@ -431,6 +432,7 @@ def render_label_page(
     study: dict[str, Any] | None = None,
     attributes: dict[str, Any] | None = None,
     contiguous: bool = False,
+    nav_html: str | None = None,
 ) -> str:
     events = dict(events_doc or {})
     events.setdefault("windows", [])
@@ -462,6 +464,9 @@ def render_label_page(
         "__STATUS__": html.escape(status),
         "__HOWTO__": html.escape(how_to or "Mark each window from where the action starts (IN) to where it ends (OUT)."),
         "__VIDEO__": html.escape(video_url),
+        # In a study, the shared link bar replaces the lone "recording page" link.
+        "__NAV__": nav_html or "",
+        "__PAGELINK__": "" if nav_html else ' · <a id="pageLink" href="#">recording page</a>',
         "__NOTICE__": f'<p class="rule" style="margin:8px 0 0">{html.escape(notice)}</p>' if notice else "",
         "__DATA__": json.dumps(data).replace("</", "<\\/"),
     }
