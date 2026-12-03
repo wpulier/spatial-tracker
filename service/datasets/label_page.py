@@ -149,6 +149,7 @@ function render(){
     const kinds = D.kinds.includes(w.kind) ? D.kinds : D.kinds.concat([w.kind]);
     tr.innerHTML = `<td><input type="checkbox" ${w.checked ? 'checked' : ''}></td>
       <td><select>${kinds.map(k => `<option ${k===w.kind?'selected':''}>${k}</option>`).join('')}</select>
+        ${(w.hand || w.nearFace) ? `<div style="font-size:11.5px">${[w.hand ? esc(w.hand) + ' hand' : '', w.nearFace ? 'near face' : ''].filter(Boolean).join(' · ')}</div>` : ''}
         ${w.draftedBy ? `<div class="dim" style="font-size:11.5px">drafted by ${esc(w.draftedBy)}${w.agentCheck ? ` · ${w.agentCheck.ok ? 'agent-checked ✓' : 'agent unsure'}${w.agentCheck.note ? ': ' + esc(w.agentCheck.note) : ''}` : ''}</div>` : ''}</td>
       <td><input class="t mono" value="${fmt(w.startSec)}"> <button title="set to playhead">⤓</button></td>
       <td><input class="t mono" value="${fmt(w.endSec)}"> <button title="set to playhead">⤓</button></td>
