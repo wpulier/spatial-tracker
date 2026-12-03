@@ -626,6 +626,7 @@ class DatasetVault:
         overlay_ext: str = ".webm",
         live_trace_text: str | None = None,
         live_trace_path: Path | None = None,
+        engine_tape: tuple[str, bytes] | None = None,
         session_meta: dict[str, Any] | None = None,
         tags: list[str] | None = None,
         source_origin: str = "gym-capture",
@@ -726,6 +727,8 @@ class DatasetVault:
                 shutil.copy2(live_trace_path, target / "live_trace.jsonl")
             elif live_trace_text is not None and live_trace_text.strip():
                 (target / "live_trace.jsonl").write_text(live_trace_text, encoding="utf-8")
+            if engine_tape is not None and engine_tape[1]:
+                (target / f"engine_tape{engine_tape[0] if engine_tape[0] in ('.jsonl', '.jsonl.gz') else '.jsonl.gz'}").write_bytes(engine_tape[1])
 
             now_iso = utc_now_iso()
             meta_doc = dict(session_meta or {})
@@ -789,7 +792,7 @@ class DatasetVault:
                 rawSha256Full=manifest["rawSha256Full"],
                 useData=[
                     n
-                    for n in ("overlay" + (ov_dest.suffix if ov_dest else ""), "screen" + (sc_dest.suffix if sc_dest else ""), "live_trace.jsonl", "session_meta.json")
+                    for n in ("overlay" + (ov_dest.suffix if ov_dest else ""), "screen" + (sc_dest.suffix if sc_dest else ""), "live_trace.jsonl", "engine_tape.jsonl.gz", "engine_tape.jsonl", "session_meta.json")
                     if (target / n).is_file()
                 ],
                 request=request_id,

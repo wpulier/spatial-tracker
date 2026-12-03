@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from "react";
 import { sessionRecipe } from "../../core/gym-study";
 import { freshReadouts } from "../../core/readout";
 import { useSpatialTracker, useSpatialTrackerActions } from "../provider";
+import type { EngineTapeHandle } from "../../channel";
+import { createTapeLineSink, type TapeLineSink } from "../../runtime/engine-tape";
 import { serializeFrameToTraceRow } from "./dual-session-recorder";
 
 export interface GymSimLiveRequest {
@@ -55,6 +57,8 @@ export function GymSimLiveRunner({
   const startedRef = useRef(false);
   const postedRef = useRef(false);
   const sawPlaybackRef = useRef(false);
+  // Engine tape of the run (docs/REPLAY_FIDELITY.md): settings experiments replay it exactly.
+  const tapeRef = useRef<{ handle: EngineTapeHandle; sink: TapeLineSink } | null>(null);
   const hub = tracker.serviceUrl.replace(/\/+$/, "");
 
   // 1. Find the study and its defaults home; enter that Gym scenario; load the clip.
@@ -108,17 +112,24 @@ export function GymSimLiveRunner({
   // 2. Tap every frame, stamped with the clip's playback time (the same row fields the recorder writes).
   useEffect(() => {
     if (phase !== "playing") return;
+    if (!tapeRef.current) {
+      const sink = createTapeLineSink();
+      const handle = tracker.channel.openEngineTape?.((line) => sink.write(line), { origin: "gym-sim-live", clipId: request.clipId, runId: request.runId });
+      if (handle) tapeRef.current = { handle, sink };
+    }
     const unsub = tracker.channel.subscribe((frame) => {
       const t = actions.getPlaybackTimeSec();
       if (t > 0.01) sawPlaybackRef.current = true;
       const row = serializeFrameToTraceRow(frame, t * 1000, false);
+      const tape = tapeRef.current?.handle;
+      if (tape) row.engineTick = tape.lastUpdateTimestampMs === frame.timestampMs ? tape.lastUpdateIndex : null;
       const ro = freshReadouts(performance.now());
       if (ro.length) row.readout = ro.length === 1 ? ro[0] : ro;
       traceRef.current.push(row);
       if (traceRef.current.length % 30 === 0) setRows(traceRef.current.length);
     });
     return unsub;
-  }, [phase, tracker.channel, actions]);
+  }, [phase, tracker.channel, actions, request.clipId, request.runId]);
 
   // 3. When the clip ends, store the run.
   useEffect(() => {
@@ -128,18 +139,32 @@ export function GymSimLiveRunner({
     (async () => {
       try {
         const recipe = sessionRecipe(tracker.session);
-        const res = await fetch(`${hub}/api/datasets/${encodeURIComponent(request.clipId)}/runs`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            runId: request.runId,
-            kind: "sim-live",
-            label: request.label,
-            approach: "Gym sim-live",
-            config: { recipe, models: recipe.modelOverrides, driver: "studio-gym-sim-live" },
-            trace: traceRef.current,
-          }),
-        }).then((r) => r.json());
+        const tape = tapeRef.current;
+        tapeRef.current = null;
+        const tapeUpdates = tape?.handle.updateCount ?? 0;
+        tape?.handle.stop();
+        const tapeFile = tape ? await tape.sink.finish() : null;
+        const form = new FormData();
+        form.append(
+          "run",
+          new Blob(
+            [
+              JSON.stringify({
+                runId: request.runId,
+                kind: "sim-live",
+                label: request.label,
+                approach: "Gym sim-live",
+                fidelity: "as-if-live",
+                config: { recipe, models: recipe.modelOverrides, driver: "studio-gym-sim-live", engineTape: tapeFile ? { updates: tapeUpdates, lines: tapeFile.lines } : null },
+              }),
+            ],
+            { type: "application/json" },
+          ),
+          "run.json",
+        );
+        form.append("trace", new Blob([traceRef.current.map((r) => JSON.stringify(r)).join("\n") + "\n"], { type: "application/x-ndjson" }), "trace.jsonl");
+        if (tapeFile && tapeFile.blob.size > 0) form.append("engine_tape", tapeFile.blob, tapeFile.gzip ? "engine_tape.jsonl.gz" : "engine_tape.jsonl");
+        const res = await fetch(`${hub}/api/datasets/${encodeURIComponent(request.clipId)}/runs`, { method: "POST", body: form }).then((r) => r.json());
         if (!res?.ok) throw new Error(res?.error || "the hub refused the run");
         setPhase("done");
         setMsg(`Stored run ${request.runId} on ${request.clipId} (${traceRef.current.length} trace rows). It's graded once the clip's gold is locked.`);

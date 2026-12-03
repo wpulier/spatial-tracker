@@ -9,11 +9,38 @@ export type SpatialFrameListener = (frame: SpatialFrame) => void;
 export interface SpatialStreamChannel {
   getLatestFrame(): SpatialFrame;
   subscribe(listener: SpatialFrameListener): () => void;
+  /**
+   * Start an engine tape (src/runtime/engine-tape.ts) of the gesture engine behind this channel: every
+   * line goes to `onLine` until `stop()`. Null when no engine is attached (e.g. a backend-only stream).
+   */
+  openEngineTape?(onLine: (line: string) => void, meta?: Record<string, unknown>): EngineTapeHandle | null;
 }
+
+/** A running engine tape, as a recorder sees it. */
+export interface EngineTapeHandle {
+  stop(): void;
+  readonly updateCount: number;
+  /** timestampMs of the latest update: equals frame.timestampMs for the frame that update produced. */
+  readonly lastUpdateTimestampMs: number | null;
+  /** Tape index of the latest update. */
+  readonly lastUpdateIndex: number | null;
+}
+
+export type EngineTapeOpener = (onLine: (line: string) => void, meta?: Record<string, unknown>) => EngineTapeHandle | null;
 
 export class MutableSpatialStreamChannel implements SpatialStreamChannel {
   private latest: SpatialFrame = createEmptySpatialFrame();
   private listeners = new Set<SpatialFrameListener>();
+  private tapeOpener: EngineTapeOpener | null = null;
+
+  /** The pipeline attaches its gesture engine here so recorders can tape it. */
+  setEngineTapeOpener(opener: EngineTapeOpener | null): void {
+    this.tapeOpener = opener;
+  }
+
+  openEngineTape(onLine: (line: string) => void, meta?: Record<string, unknown>): EngineTapeHandle | null {
+    return this.tapeOpener ? this.tapeOpener(onLine, meta) : null;
+  }
 
   getLatestFrame(): SpatialFrame {
     return this.latest;

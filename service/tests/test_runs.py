@@ -189,6 +189,46 @@ class TestRuns(unittest.TestCase):
         d = self.vault.find_dataset(cid)[1]
         self.assertTrue((d / "runs" / "sim-live-defaults" / "overlay.mp4").is_file())
 
+    def test_engine_tapes_are_kept_with_the_recording_and_with_runs(self) -> None:
+        import gzip
+
+        port = self._serve()
+        self._study(port)
+        tape = gzip.compress(b'{"k":"tape","format":"spatial-engine-tape","v":1,"meta":{},"state":{}}\n')
+        meta = {"origin": "app-capture", "projectId": "telescope", "surface": "motor", "study": "select-dismiss", "mirrorX": True}
+        body, ctype = multipart(
+            [
+                ("meta", "session_meta.json", "application/json", json.dumps(meta).encode()),
+                ("raw", "raw.mp4", "video/mp4", self.clip.read_bytes()),
+                ("live_trace", "live_trace.jsonl", "application/x-ndjson", trace_rows()),
+                ("engine_tape", "engine_tape.jsonl.gz", "application/gzip", tape),
+            ]
+        )
+        res = self._call(port, "POST", "/api/datasets/ingest", raw=body, ctype=ctype)
+        self.assertEqual(res["_status"], 201, res)
+        cid = res["summary"]["id"]
+        d = self.vault.find_dataset(cid)[1]
+        self.assertEqual((d / "engine_tape.jsonl.gz").read_bytes(), tape)
+        as_rec = json.loads((d / "runs" / "as-recorded" / "run.json").read_text())
+        self.assertEqual(as_rec["tape"], "../../engine_tape.jsonl.gz")
+        # A sim-live run brings its own tape; its fidelity is recorded, unknown values are dropped.
+        body, ctype = multipart(
+            [
+                ("run", "run.json", "application/json", json.dumps({"runId": "sim-live-tape", "kind": "sim-live", "fidelity": "as-if-live"}).encode()),
+                ("trace", "trace.jsonl", "application/x-ndjson", trace_rows()),
+                ("engine_tape", "engine_tape.jsonl.gz", "application/gzip", tape),
+            ]
+        )
+        res = self._call(port, "POST", f"/api/datasets/{cid}/runs", raw=body, ctype=ctype)
+        self.assertEqual(res["_status"], 201, res)
+        self.assertEqual(res["run"]["tape"], "engine_tape.jsonl.gz")
+        self.assertEqual(res["run"]["fidelity"], "as-if-live")
+        self.assertTrue((d / "runs" / "sim-live-tape" / "engine_tape.jsonl.gz").is_file())
+        res = self._call(port, "POST", f"/api/datasets/{cid}/runs", {"runId": "tape-x", "kind": "tape-replay", "fidelity": "perfect", "from": "sim-live-tape", "trace": [{"seq": 1}]})
+        self.assertEqual(res["_status"], 201, res)
+        self.assertIsNone(res["run"]["fidelity"])
+        self.assertEqual(res["run"]["from"], "sim-live-tape")
+
     def test_readiness_moves_from_empty_to_ready(self) -> None:
         port = self._serve()
         self._study(port)

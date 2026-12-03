@@ -368,7 +368,8 @@ class DatasetHttpApi:
                 spec = json.loads(fields["run"][1].decode("utf-8", "replace")) if "run" in fields else {}
                 trace_text = fields["trace"][1].decode("utf-8", "replace") if "trace" in fields else None
                 overlay = (fields["overlay"][0] or "overlay.mp4", fields["overlay"][1]) if "overlay" in fields and fields["overlay"][1] else None
-                doc = add_run(d, spec, trace_text=trace_text, overlay=overlay)
+                tape = fields["engine_tape"][1] if "engine_tape" in fields and fields["engine_tape"][1] else None
+                doc = add_run(d, spec, trace_text=trace_text, overlay=overlay, tape=tape)
             else:
                 clen = int(handler.headers.get("Content-Length") or "0")
                 raw_b = handler.rfile.read(min(max(0, clen), 64_000_000)) if clen > 0 else b"{}"
@@ -983,6 +984,12 @@ class DatasetHttpApi:
                     if "live_trace" in fields and fields["live_trace"][1]:
                         trace_txt = fields["live_trace"][1].decode("utf-8", "replace")
 
+                    # Everything the gesture engine was given live (docs/REPLAY_FIDELITY.md): kept as uploaded.
+                    engine_tape = None
+                    if "engine_tape" in fields and fields["engine_tape"][1]:
+                        tape_fn, tape_bytes = fields["engine_tape"]
+                        engine_tape = (".jsonl.gz" if str(tape_fn or "").endswith(".gz") or tape_bytes[:2] == b"\x1f\x8b" else ".jsonl", tape_bytes)
+
                     meta: dict[str, Any] = {}
                     if "meta" in fields and fields["meta"][1]:
                         meta = json.loads(fields["meta"][1].decode("utf-8", "replace"))
@@ -998,6 +1005,7 @@ class DatasetHttpApi:
                         overlay_ext=ov_ext,
                         screen=screen,
                         live_trace_text=trace_txt,
+                        engine_tape=engine_tape,
                         session_meta=meta,
                         tags=meta.get("tags") if isinstance(meta.get("tags"), list) else [],
                         source_origin=meta.get("origin") or "studio-capture",

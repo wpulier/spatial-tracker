@@ -1,4 +1,5 @@
 import type { MutableSpatialStreamChannel } from "../channel";
+import { EngineTapeRecorder } from "./engine-tape";
 import {
   ALL_MODALITIES,
   SPATIAL_SCHEMA_VERSION,
@@ -444,7 +445,14 @@ export class SpatialRuntimePipeline {
     private readonly serviceClient: SpatialTrackerServiceClient,
     private readonly callbacks: PipelineCallbacks,
     private readonly assets?: BrowserRouterAssetOptions,
-  ) {}
+  ) {
+    // Recorders tape the engine that drives this channel (docs/REPLAY_FIDELITY.md).
+    channel.setEngineTapeOpener((onLine, meta) => {
+      const rec = new EngineTapeRecorder(this.gestureEngine, onLine);
+      rec.start(meta);
+      return rec;
+    });
+  }
 
   async ensureBrowserRouterLoaded(): Promise<BrowserPerceptionRouter> {
     if (!this.browserRouter) {

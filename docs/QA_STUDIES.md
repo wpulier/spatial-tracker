@@ -9,6 +9,12 @@ A study holds the question, the approaches worth comparing, the footage that ans
 
 The aim is to know which approach is best rather than guess. That only holds if the footage is labelled independently of the system being judged, and every result says which labels it stood on. The rules below enforce that even when nobody is watching the data.
 
+> **Replays must equal live.** Every recording carries an engine tape: what the gesture engine was given,
+> exactly. A tape replay reproduces the live trace byte for byte, and a settings change replays as the app
+> would have behaved on the same hand data. Only exact runs rank settings. Offline model replays are a
+> screen. See [REPLAY_FIDELITY.md](REPLAY_FIDELITY.md) for the fidelity of each run kind, how it's checked
+> (`scripts/tape-replay.mjs check`) and what we learned.
+
 ---
 
 ## 0. The whole loop
