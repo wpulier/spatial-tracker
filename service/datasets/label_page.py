@@ -92,6 +92,19 @@ D.kinds.forEach(k => { const l = document.createElement('label'); l.className = 
   l.innerHTML = `${k} <input type="number" min="0" style="width:64px" data-count="${k}" value="${scripted[k] ?? ''}">`; $('counts').appendChild(l); });
 try { $('who').value = localStorage.getItem('gold-labeller') || ''; } catch (e) {}
 function fmt(t){ return (Math.round(t*1000)/1000).toFixed(3); }
+// The study's per-window attributes (e.g. hand, nearFace): set on any row, including windows added here.
+function attrControls(w){
+  const spec = D.attributes || {};
+  const names = Object.keys(spec);
+  if (!names.length) {
+    const shown = ['hand', 'nearFace'].filter(a => w[a] !== undefined && w[a] !== false);
+    return shown.length ? `<div style="font-size:11.5px">${shown.map(a => a === 'nearFace' ? 'near face' : esc(w[a]) + ' ' + a).join(' · ')}</div>` : '';
+  }
+  return '<div class="row" style="gap:6px;margin-top:3px">' + names.map(a => spec[a] === 'boolean'
+    ? `<label class="dim" style="font-size:11.5px"><input type="checkbox" data-attr="${esc(a)}" ${w[a] ? 'checked' : ''}> ${esc(a)}</label>`
+    : `<select data-attr="${esc(a)}" style="font-size:11.5px;padding:2px 4px"><option value="">${esc(a)}?</option>${spec[a].map(o => `<option ${w[a] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+  ).join('') + '</div>';
+}
 function esc(x){ return String(x ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 const PALETTE = ['#2b59c3','#1f9d6b','#c0392b','#8e44ad','#c98a06','#16a085','#d35400'];
 function colorOf(kind){ const i = Math.max(0, D.kinds.indexOf(kind)); return PALETTE[(i < 0 ? D.kinds.length : i) % PALETTE.length]; }
@@ -149,12 +162,15 @@ function render(){
     const kinds = D.kinds.includes(w.kind) ? D.kinds : D.kinds.concat([w.kind]);
     tr.innerHTML = `<td><input type="checkbox" ${w.checked ? 'checked' : ''}></td>
       <td><select>${kinds.map(k => `<option ${k===w.kind?'selected':''}>${k}</option>`).join('')}</select>
-        ${(w.hand || w.nearFace) ? `<div style="font-size:11.5px">${[w.hand ? esc(w.hand) + ' hand' : '', w.nearFace ? 'near face' : ''].filter(Boolean).join(' · ')}</div>` : ''}
+        ${attrControls(w)}
         ${w.draftedBy ? `<div class="dim" style="font-size:11.5px">drafted by ${esc(w.draftedBy)}${w.agentCheck ? ` · ${w.agentCheck.ok ? 'agent-checked ✓' : 'agent unsure'}${w.agentCheck.note ? ': ' + esc(w.agentCheck.note) : ''}` : ''}</div>` : ''}</td>
       <td><input class="t mono" value="${fmt(w.startSec)}"> <button title="set to playhead">⤓</button></td>
       <td><input class="t mono" value="${fmt(w.endSec)}"> <button title="set to playhead">⤓</button></td>
       <td><button>▶</button> <button>✕</button></td>`;
     const [chk] = tr.querySelectorAll('input[type=checkbox]');
+    tr.querySelectorAll('[data-attr]').forEach(el => { el.onchange = () => {
+      const a = el.dataset.attr; const v = el.type === 'checkbox' ? el.checked : el.value;
+      if (v === '' || v === undefined) delete w[a]; else w[a] = v; }; });
     const [sel] = tr.querySelectorAll('select');
     const [inS, inE] = tr.querySelectorAll('input.t');
     const btns = tr.querySelectorAll('button');
@@ -315,6 +331,7 @@ def render_label_page(
     notice: str | None = None,
     context: dict[str, Any] | None = None,
     study: dict[str, Any] | None = None,
+    attributes: dict[str, Any] | None = None,
 ) -> str:
     events = dict(events_doc or {})
     events.setdefault("windows", [])
@@ -337,6 +354,7 @@ def render_label_page(
         "asks": {"goal": "What were you trying to do in this recording?", "feelsWrong": "What felt wrong while you did it? (\"nothing\" is a fine answer)"},
         "contextUrl": f"/api/datasets/{clip_id}/context",
         "study": study,
+        "attributes": attributes or {},
     }
     replacements = {
         "__TITLE__": html.escape(title),

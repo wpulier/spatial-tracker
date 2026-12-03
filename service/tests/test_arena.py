@@ -355,6 +355,21 @@ class TestArena(unittest.TestCase):
         # Like the overlay, it's use data: the labelling page never loads it.
         self.assertNotIn("screen", self._call(port, "GET", f"/api/datasets/{cid}/label")["text"].split("const D = ")[1].split("const FPS")[0])
 
+    def test_label_attributes_are_declared_on_the_study_and_editable_on_the_labelling_page(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        attrs = {"hand": ["left", "right"], "nearFace": "boolean"}
+        res = self._call(port, "POST", f"{GYM}/definition", {"labels": {"kinds": ["grab", "hold", "rest"], "attributes": attrs}})
+        self.assertTrue(res["ok"], res)
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual(rec["study"]["labels"]["attributes"], attrs)
+        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
+        self.assertEqual(data["attributes"], attrs)
+        self.assertIn("data-attr", page)
+        bad = self._call(port, "POST", f"{GYM}/definition", {"labels": {"attributes": {"hand": 3}}})
+        self.assertFalse(bad.get("ok"))
+
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()
         self._call(port, "POST", "/api/studies", {"projectId": "telescope", "surface": "motor", "id": "select-dismiss", "question": "Q?"})

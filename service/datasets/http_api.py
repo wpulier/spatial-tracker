@@ -440,6 +440,7 @@ class DatasetHttpApi:
             duration_sec=float(duration) if duration else None,
             context=clip_context(d),
             study=self._label_study_info(study),
+            attributes=labels.get("attributes") if isinstance(labels.get("attributes"), dict) else None,
         )
 
     def _sheet(self, handler: Any, dataset_id: str, query: dict[str, list[str]]) -> None:
