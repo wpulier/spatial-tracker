@@ -26,7 +26,7 @@
  *                     settling isn't one), split as falseGrabsAim / falseGrabsRest
  *   unintendedCloses  close / dismiss actions fired inside any labelled window (none of them asks for one; an
  *                     open palm held to aim can trip an open-palm-hold close)
- *   byCondition       missed / taken per hand and nearFace
+ *   byCondition       missed / taken per hand, per nearFace, and per hand × nearFace cell ("hand:left & nearFace:yes")
  */
 import { SCORER_VERSION, extractTraceTimeSec, gradeOf } from "../in-out-matcher.mjs";
 
@@ -183,7 +183,10 @@ export function score({ traceRows, eventsJson = null }) {
   for (const x of g.filter((x) => !x.r.took)) for (const [k, n] of Object.entries(x.r.blockReasons)) blockReasons[k] = (blockReasons[k] || 0) + n;
   const byCondition = {};
   for (const x of g) {
-    for (const key of [`hand:${x.w.hand || "unknown"}`, `nearFace:${x.w.nearFace ? "yes" : "no"}`]) {
+    const hand = `hand:${x.w.hand || "unknown"}`;
+    const face = `nearFace:${x.w.nearFace ? "yes" : "no"}`;
+    // Each condition alone, and the hand × nearFace cell, so "left hand fails" and "near the face fails" can be told apart.
+    for (const key of [hand, face, `${hand} & ${face}`]) {
       const c = (byCondition[key] ||= { grabs: 0, taken: 0, drops: 0 });
       c.grabs++;
       if (x.r.took) c.taken++;
@@ -277,7 +280,7 @@ export function diagnose(result) {
   }
   for (const [cond, c] of Object.entries(m.byCondition || {})) {
     if (c.grabs >= 2 && c.takeHoldRate !== null && c.takeHoldRate < 80 && (m.takeHoldRate ?? 100) - c.takeHoldRate >= 15) {
-      out.push({ layer: "perception", evidence: `Grabs with ${cond.replace(":", " = ")} took hold ${c.takeHoldRate}% vs ${m.takeHoldRate}% overall.`, try: "Record more of this condition (footage request) and compare models / the face-occlusion rule on it." });
+      out.push({ layer: "perception", evidence: `Grabs with ${cond.replace(/:/g, " = ")} took hold ${c.takeHoldRate}% vs ${m.takeHoldRate}% overall.`, try: "Record more of this condition (footage request) and compare models / the face-occlusion rule on it." });
     }
   }
   if ((m.dropsPerGrab ?? 0) > 0.1) {
