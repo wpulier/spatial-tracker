@@ -322,6 +322,35 @@ class TestQaStudies(unittest.TestCase):
         (od / "events.json").write_text(json.dumps(doc))
         self.assertFalse(evaluate_rubric(od)["passed"])
 
+    def test_frame_exact_clips_are_spot_checked_beside_their_recording(self) -> None:
+        clip = Path(self._tmp.name) / "old.mp4"
+        if not _make_synthetic_mp4(clip, duration_sec=1.0, fps=10):
+            self.skipTest("ffmpeg unavailable")
+        port = self._serve()
+        self._json(port, "POST", "/api/studies", {"projectId": "telescope", "surface": "motor", "id": "hand-states", "question": "Do states switch when my hand does?", "labels": {"mode": "frame_exact"}})
+        legacy = self.vault.ingest_untagged(raw_path=clip, raw_ext=".mp4", session_meta={"mirrorX": False})
+        self.assertTrue(self._json(port, "POST", "/api/studies/telescope/motor/hand-states/adopt", {"clipId": legacy["id"], "by": "test"})["ok"])
+        d = self.vault.find_dataset(legacy["id"])[1]
+        frames = [[i, round((i - 1) / 10, 3), 0 if i <= 5 else 1] for i in range(1, 11)]
+        (d / "timeline.json").write_text(json.dumps({"frames": frames, "segments": [{"index": 0, "state": "palm"}, {"index": 1, "state": "pinch"}]}))
+        folder = f"/api/studies/telescope/motor/hand-states/footage/{legacy['id']}/"
+
+        # Every way in lands on the clip's labelling page, which is the spot-check.
+        for old in (f"/api/datasets/{legacy['id']}/label", f"/api/datasets/{legacy['id']}/spotcheck"):
+            status, _, headers = self._call(port, "GET", old)
+            self.assertEqual(status, 302, old)
+            self.assertEqual(headers.get("Location"), folder + "label.html", old)
+        status, page, _ = self._call(port, "GET", folder + "label.html")
+        self.assertEqual(status, 200)
+        self.assertIn(b"Spot-check:", page)
+        self.assertIn(b'href="clip.html"', page)
+        self.assertIn(b'<a aria-current="page">Labelling</a>', page)
+        items = json.loads(page.split(b'type="application/json">')[1].split(b"</script>")[0])["items"]
+        self.assertTrue(items)
+        self.assertFalse(any("state" in it for it in items), "the answer key never reaches the page")
+        self.assertNotIn(b"alert(", page)
+        self.assertTrue(self._json(port, "GET", f"/api/datasets/{legacy['id']}/spotcheck?format=json&count=4")["ok"])
+
     def test_parity_on_broken_trust_and_blind_verdicts(self) -> None:
         clip = Path(self._tmp.name) / "c.mp4"
         if not _make_synthetic_mp4(clip, duration_sec=1.0, fps=10):
