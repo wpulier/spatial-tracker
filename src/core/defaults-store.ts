@@ -324,6 +324,28 @@ export const BUILTIN_STACKS: readonly StackedSituationDefault[] = [
     builtIn: true,
   },
   {
+    id: "edge-surfaces",
+    name: "Edge Lock & Physics Surfaces",
+    group: "ar-creative",
+    purpose: "Structural Edges + Depth/Normal Filter + Person Mask + Homography",
+    tagline: "Locks physical room ledges, ramps, walls & curved contours with foreground masking for real-time bounce physics.",
+    categories: ["hands", "geometry", "depth", "segmentation", "motion"],
+    modelOverrides: {
+      geometry: "backend:mlsd-lines",
+    },
+    actionBindings: makeBindings({
+      aim: { enabled: true, primitiveId: "relaxed-hand" },
+      select: { enabled: false, primitiveId: "pinch-down" },
+      pan: { enabled: false, primitiveId: "fist-drag" },
+      zoom: { enabled: false, primitiveId: "two-hand-pinch" },
+      grabThrow: { enabled: true, primitiveId: "pinch-grab" },
+      close: { enabled: false, primitiveId: "swipe-away" },
+    }),
+    interactionConfig: { ...DEFAULT_INTERACTION_CONFIG, pointerMapping: "full-frame" },
+    gymScenarioId: "stack-ar-tabletop",
+    builtIn: true,
+  },
+  {
     id: "depth-creative",
     name: "Depth Brush & Sun Orb",
     group: "ar-creative",

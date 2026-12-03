@@ -37,6 +37,7 @@ export * from "./processors/scenarios-multimodal";
 export * from "./processors/gym-evaluator";
 export * from "./processors/subject-tracker";
 export * from "./processors/edges-lines-processor";
+export * from "./processors/edge-lock";
 export * from "./processors/lane-scheduler";
 export * from "./processors/abc-benchmark";
 export * from "./sources/qr-svg";
@@ -65,6 +66,15 @@ export {
   type DrawableGestureConnection,
   type GestureConnectionDrawOptions,
 } from "./react/overlays/gesture-connection-overlay";
+export {
+  drawLockedSurfaces,
+  type DrawLockedSurfacesOptions,
+} from "./react/overlays/geometry-overlay";
+export {
+  useEdgeLock,
+  type UseEdgeLockOptions,
+  type UseEdgeLockResult,
+} from "./react/useEdgeLock";
 export { VerifiedModelPill, type VerifiedModelPillProps } from "./react/VerifiedModelPill";
 export { SessionDirtyBar, type SessionDirtyBarProps } from "./react/SessionDirtyBar";
 export { StudioTopBar, type StudioTabId, type StudioTopBarProps } from "./react/StudioTopBar";

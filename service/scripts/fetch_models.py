@@ -252,6 +252,30 @@ CATALOG: dict[str, dict[str, Any]] = {
         "url": "",
         "notes": "Place exported DSINE ONNX at models/dsine.onnx for per-pixel surface normals.",
     },
+    "mlsd-lines": {
+        "filename": "mlsd_large_512.onnx",
+        "modality": "geometry",
+        "engineId": "backend:mlsd-lines",
+        "size": "~6 MB ONNX (CoreML EP)",
+        "url": "https://raw.githubusercontent.com/hpc203/M-LSD-onnxrun-cpp-py/main/weights/model_512x512_large.onnx",
+        "notes": "M-LSD Large 512x512 structural wireframe line detector (~27ms CoreML) — isolates physical ledges, shelves & walls while ignoring flat texture.",
+    },
+    "teed-edges": {
+        "filename": "teed.onnx",
+        "modality": "geometry",
+        "engineId": "backend:teed-edges",
+        "size": "~243 KB ONNX (MIT)",
+        "url": "https://huggingface.co/Shaboomi/teed-onnx/resolve/main/teed.onnx",
+        "notes": "TEED (ICCV 2023, 58K params) neural structural edge & contour detector (~11ms CPU SIMD) — thin continuous boundaries for straight & curved surfaces.",
+    },
+    "deeplsd-lines": {
+        "filename": "deeplsd_wireframe.onnx",
+        "modality": "geometry",
+        "engineId": "backend:deeplsd-lines",
+        "size": "~33 MB ONNX (CoreML EP)",
+        "url": "https://huggingface.co/ShaderError/luxtractor-deeplsd/resolve/main/deeplsd_wireframe.onnx",
+        "notes": "ETH Zurich DeepLSD neural line attraction-field detector — highest geometric precision for scan & edge-lock.",
+    },
     # AUDIO & PREPROCESS
     "silero-vad": {
         "filename": "silero_vad.onnx",

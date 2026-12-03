@@ -302,6 +302,57 @@ class SotaRunnerPool:
             else (None, [])
         )
 
+    def run_mlsd_lines(
+        self,
+        jpeg_bytes: bytes,
+        mirror_x: bool,
+        *,
+        img_bgr: Any = None,
+        score_threshold: float = 0.22,
+        min_line_length: int = 18,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
+        return (
+            self.geometry.run_mlsd_lines(
+                img, score_threshold=score_threshold, min_line_length=min_line_length
+            )
+            if img is not None
+            else (None, [])
+        )
+
+    def run_teed_edges(
+        self,
+        jpeg_bytes: bytes,
+        mirror_x: bool,
+        edge_threshold: int = 44,
+        *,
+        img_bgr: Any = None,
+        min_line_length: int = 18,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+        img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
+        return (
+            self.geometry.run_teed_edges(
+                img, edge_threshold=edge_threshold, min_line_length=min_line_length
+            )
+            if img is not None
+            else (None, [], [])
+        )
+
+    def run_deeplsd_lines(
+        self,
+        jpeg_bytes: bytes,
+        mirror_x: bool,
+        *,
+        img_bgr: Any = None,
+        min_line_length: int = 18,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
+        return (
+            self.geometry.run_deeplsd_lines(img, min_line_length=min_line_length)
+            if img is not None
+            else (None, [])
+        )
+
     def run_optical_flow_and_points(
         self,
         jpeg_bytes: bytes,

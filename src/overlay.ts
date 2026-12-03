@@ -26,6 +26,14 @@ export {
   type GestureConnectionDrawOptions,
 } from "./react/overlays/gesture-connection-overlay";
 export {
+  drawLockedSurfaces,
+  type DrawLockedSurfacesOptions,
+} from "./react/overlays/geometry-overlay";
+export {
+  computeCoverRect,
+  resolveCoverRect,
+} from "./react/overlays/heatmap-helpers";
+export {
   drawHandOrthoPanel,
   HAND_ORTHO_BONES,
   type DrawHandOrthoPanelOptions,

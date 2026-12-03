@@ -193,6 +193,18 @@ CANONICAL_BACKEND_DIMENSION_SUPPORT: dict[str, dict[str, str]] = {
         "geometry:lines-horizon": "native",
         "geometry:manhattan-vp": "native",
     },
+    "backend:mlsd-lines": {
+        "geometry:lines-horizon": "native",
+        "geometry:manhattan-vp": "native",
+    },
+    "backend:teed-edges": {
+        "geometry:lines-horizon": "native",
+        "geometry:manhattan-vp": "native",
+    },
+    "backend:deeplsd-lines": {
+        "geometry:lines-horizon": "native",
+        "geometry:manhattan-vp": "native",
+    },
     "backend:apple-vision-ocr": {
         "semantics:ocr-vlm": "native",
         "semantics:scene-desk": "native",
