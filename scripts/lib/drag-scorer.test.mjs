@@ -45,6 +45,9 @@ describe("drag scorer", () => {
     assert.ok(r.metrics.holdJitterMilli > 5);
     assert.deepEqual(Object.keys(r.metrics.blockReasons), ["face-occlusion"]);
     assert.equal(r.metrics.byCondition["nearFace:yes"].takeHoldRate, 0);
+    // The hand × nearFace cell separates "left hand" from "near the face".
+    assert.deepEqual(r.metrics.byCondition["hand:left & nearFace:yes"], { grabs: 1, taken: 0, drops: 0, takeHoldRate: 0 });
+    assert.equal(r.metrics.byCondition["hand:right & nearFace:no"].grabs, 2);
     assert.equal(r.metrics.falseGrabs, 0);
     const verdicts = r.rows.filter((x) => x.kind === "grab").map((x) => x.verdict);
     assert.deepEqual(verdicts, ["MATCH", "MISSED", "DROPPED"]);
