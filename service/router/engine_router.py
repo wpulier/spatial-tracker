@@ -1317,11 +1317,22 @@ class PerceptionRouter:
             "timingsMs": {},
             "routingStatus": {},
         }
+        src = patch.get("source") if isinstance(patch.get("source"), dict) else {}
+        src_dims = (
+            (int(src["width"]), int(src["height"]))
+            if isinstance(src.get("width"), (int, float))
+            and isinstance(src.get("height"), (int, float))
+            and src["width"] > 0
+            and src["height"] > 0
+            else None
+        )
         self._apply_apple_vision_result(
             av_res,
             dt_ms,
             patch,
             requested_signals=self._native_cam.requested_signals,
+            img_dims=src_dims,
+            mirror_x=self._native_cam.mirror_x,
         )
         src_w = float(patch["source"]["width"] or 1280)
         src_h = float(patch["source"]["height"] or 720)
@@ -1350,6 +1361,8 @@ class PerceptionRouter:
         patch: dict[str, Any],
         av_tasks: list[str] | None = None,
         requested_signals: set[str] | None = None,
+        img_dims: tuple[int, int] | None = None,
+        mirror_x: bool = True,
     ) -> None:
         tasks_set = set(av_tasks or [])
         if "hands" in av_res:
@@ -1575,10 +1588,17 @@ class PerceptionRouter:
         if isinstance(av_res.get("homographyMatrix"), list) and len(av_res["homographyMatrix"]) == 9:
             hm = [float(v) for v in av_res["homographyMatrix"]]
             # Column-major simd_float3x3: c0=(hm[0..2]), c1=(hm[3..5]), c2=(hm[6..8])
+            # VNHomographicImageRegistrationRequest returns pixel-space warpTransform (bottom-up Y)
             rot_deg = round(math.degrees(math.atan2(hm[1], hm[0])), 2)
             scale = round(math.hypot(hm[0], hm[1]), 4)
-            dx = round(hm[6], 4)
-            dy = round(hm[7], 4)
+            if img_dims is not None and img_dims[0] > 0 and img_dims[1] > 0:
+                iw, ih = float(img_dims[0]), float(img_dims[1])
+                raw_dx = -hm[6] / iw
+                dx = round(-raw_dx if mirror_x else raw_dx, 4)
+                dy = round(hm[7] / ih, 4)
+            else:
+                dx = round(hm[6], 4)
+                dy = round(hm[7], 4)
             mf = dict(
                 patch.get("motionFlow")
                 or {
@@ -2609,6 +2629,8 @@ class PerceptionRouter:
                     patch,
                     task_subset,
                     requested_signals=ctx.requested_signals,
+                    img_dims=_probe_image_dimensions(ctx.infer_jpeg),
+                    mirror_x=ctx.mirror_x,
                 )
                 if av_res.get("depth") is not None:
                     patch.setdefault("_auditMeta", {})["depth"] = {
