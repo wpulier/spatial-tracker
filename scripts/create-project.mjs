@@ -948,8 +948,8 @@ export function App() {
       {/* Main Workspace: Live Camera + Perception Overlay + Raw Stream Telemetry */}
       <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         {/* Primary Live Perception Stage */}
-        <section className="relative flex min-h-[460px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0F1A]">
-          <div className="relative flex-1">
+        <section className="flex flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0F1A]">
+          <div className="relative aspect-video w-full bg-[#06070A]">
             <SpatialOverlayCanvas
               channel={tracker.channel}
               videoStream={tracker.videoStream}
@@ -1287,7 +1287,13 @@ export async function scaffoldProject(opts) {
         : ["hands"]
   );
   const finalCategories = categories.length > 0 ? Array.from(new Set(categories)) : ["hands"];
-  const models = typeof opts.models === "object" && opts.models !== null ? opts.models : parseModelsFlag(opts.models);
+  const parsedModels =
+    typeof opts.models === "object" && opts.models !== null ? { ...opts.models } : parseModelsFlag(opts.models);
+  // Default hands to zero-lag on-device 3D MediaPipe Hands (matching Hand Tremor) unless explicitly pinned
+  if (finalCategories.includes("hands") && !parsedModels.hands) {
+    parsedModels.hands = "browser:mediapipe-hands";
+  }
+  const models = parsedModels;
   const actions =
     typeof opts.actions === "string"
       ? opts.actions.split(",").map((s) => s.trim()).filter(Boolean)

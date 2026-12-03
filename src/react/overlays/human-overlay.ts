@@ -18,8 +18,10 @@ export const HALPE_26_CONNECTIONS = getPoseRigSchema("halpe-26").links;
 function drawPoseSkeleton(
   ctx: CanvasRenderingContext2D,
   pose: SpatialPose,
-  w: number,
-  h: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
   isCompact: boolean,
   accentStroke: string,
   accentDot: string,
@@ -41,8 +43,8 @@ function drawPoseSkeleton(
         (pose.rigFormat === "mediapipe-33" && (a >= 29 || b >= 29));
       ctx.strokeStyle = isFootBone ? "rgba(251, 191, 36, 0.92)" : accentStroke;
       ctx.beginPath();
-      ctx.moveTo(lms[a].x * w, lms[a].y * h);
-      ctx.lineTo(lms[b].x * w, lms[b].y * h);
+      ctx.moveTo(rx + lms[a].x * rw, ry + lms[a].y * rh);
+      ctx.lineTo(rx + lms[b].x * rw, ry + lms[b].y * rh);
       ctx.stroke();
     }
   }
@@ -53,7 +55,7 @@ function drawPoseSkeleton(
     const isFoot = footSet.has(i);
     ctx.fillStyle = isFoot ? "#fbbf24" : accentDot;
     ctx.beginPath();
-    ctx.arc(lm.x * w, lm.y * h, isCompact ? 2.2 : isFoot ? 4 : 3.2, 0, Math.PI * 2);
+    ctx.arc(rx + lm.x * rw, ry + lm.y * rh, isCompact ? 2.2 : isFoot ? 4 : 3.2, 0, Math.PI * 2);
     ctx.fill();
   }
   // Render RTMW3D 133-pt face (23..90) + hand (91..132) keypoints that were previously hidden!
@@ -64,7 +66,7 @@ function drawPoseSkeleton(
       const lm = lms[i];
       if ((lm.visibility ?? 1) < 0.15) continue;
       ctx.beginPath();
-      ctx.arc(lm.x * w, lm.y * h, 1.5, 0, Math.PI * 2);
+      ctx.arc(rx + lm.x * rw, ry + lm.y * rh, 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.fillStyle = "rgba(52, 211, 153, 0.88)";
@@ -72,7 +74,7 @@ function drawPoseSkeleton(
       const lm = lms[i];
       if ((lm.visibility ?? 1) < 0.15) continue;
       ctx.beginPath();
-      ctx.arc(lm.x * w, lm.y * h, 1.9, 0, Math.PI * 2);
+      ctx.arc(rx + lm.x * rw, ry + lm.y * rh, 1.9, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -82,13 +84,15 @@ function drawPoseSkeleton(
 function drawFaceOverlay(
   ctx: CanvasRenderingContext2D,
   f: SpatialFace,
-  w: number,
-  h: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
   isCompact: boolean,
   showGazeTarget: boolean,
 ): void {
-  const fx = f.center.x * w;
-  const fy = f.center.y * h;
+  const fx = rx + f.center.x * rw;
+  const fy = ry + f.center.y * rh;
   ctx.save();
   if (f.landmarks && f.landmarks.length > 0) {
     const dense = f.landmarks.length > 35;
@@ -98,23 +102,23 @@ function drawFaceOverlay(
     for (let i = 0; i < f.landmarks.length; i += stride) {
       const lm = f.landmarks[i];
       ctx.beginPath();
-      ctx.arc(lm.x * w, lm.y * h, r, 0, Math.PI * 2);
+      ctx.arc(rx + lm.x * rw, ry + lm.y * rh, r, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   const rayLen = isCompact ? 24 : 48;
-  const rx = fx + Math.sin((f.yawDeg * Math.PI) / 180) * rayLen;
-  const ry = fy - Math.sin((f.pitchDeg * Math.PI) / 180) * rayLen;
+  const rayX = fx + Math.sin((f.yawDeg * Math.PI) / 180) * rayLen;
+  const rayY = fy - Math.sin((f.pitchDeg * Math.PI) / 180) * rayLen;
   ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(fx, fy);
-  ctx.lineTo(rx, ry);
+  ctx.lineTo(rayX, rayY);
   ctx.stroke();
 
   if (showGazeTarget && f.gaze?.screenNorm) {
-    const gx = f.gaze.screenNorm.x * w;
-    const gy = f.gaze.screenNorm.y * h;
+    const gx = rx + f.gaze.screenNorm.x * rw;
+    const gy = ry + f.gaze.screenNorm.y * rh;
     ctx.strokeStyle = "rgba(34, 211, 238, 0.65)";
     ctx.setLineDash([3, 3]);
     ctx.lineWidth = 1.4;
@@ -143,14 +147,19 @@ export const humanOverlayPlugin: OverlayRendererPlugin = {
         (layers.face && (frame.face || (frame.faces && frame.faces.length > 0))) ||
         (layers.hands && (frame.hands.length > 0 || (frame.ghostHands && frame.ghostHands.length > 0))),
     ),
-  draw({ ctx, frame, layers, width, height, compact }) {
+  draw({ ctx, frame, layers, width, height, compact, coverRect }) {
+    const rx = coverRect?.x ?? 0;
+    const ry = coverRect?.y ?? 0;
+    const rw = coverRect?.width ?? width;
+    const rh = coverRect?.height ?? height;
+
     if (layers.subjects && frame.subjects && frame.subjects.length > 0) {
       ctx.save();
       for (const sub of frame.subjects) {
-        const bx = sub.bbox.x * width;
-        const by = sub.bbox.y * height;
-        const bw = sub.bbox.w * width;
-        const bh = sub.bbox.h * height;
+        const bx = rx + sub.bbox.x * rw;
+        const by = ry + sub.bbox.y * rh;
+        const bw = sub.bbox.w * rw;
+        const bh = sub.bbox.h * rh;
         const color = sub.accentColor || "#34d399";
         ctx.strokeStyle = sub.isPrimaryOperator ? color : `${color}99`;
         ctx.lineWidth = sub.isPrimaryOperator ? (compact ? 2 : 2.5) : 1.4;
@@ -182,8 +191,10 @@ export const humanOverlayPlugin: OverlayRendererPlugin = {
         drawPoseSkeleton(
           ctx,
           p,
-          width,
-          height,
+          rx,
+          ry,
+          rw,
+          rh,
           compact,
           pi === 0 ? "rgba(167, 139, 250, 0.9)" : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.85)`,
           pi === 0 ? "#c4b5fd" : `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`,
@@ -194,7 +205,7 @@ export const humanOverlayPlugin: OverlayRendererPlugin = {
     if (layers.face) {
       const allFaces = frame.faces && frame.faces.length > 0 ? frame.faces : frame.face ? [frame.face] : [];
       for (const f of allFaces) {
-        drawFaceOverlay(ctx, f, width, height, compact, layers.gazeTarget);
+        drawFaceOverlay(ctx, f, rx, ry, rw, rh, compact, layers.gazeTarget);
       }
     }
 
@@ -210,22 +221,22 @@ export const humanOverlayPlugin: OverlayRendererPlugin = {
         ctx.lineWidth = compact ? 1.5 : 2.2;
         for (const [a, b] of HAND_CONNECTIONS) {
           ctx.beginPath();
-          ctx.moveTo(lms[a].x * width, lms[a].y * height);
-          ctx.lineTo(lms[b].x * width, lms[b].y * height);
+          ctx.moveTo(rx + lms[a].x * rw, ry + lms[a].y * rh);
+          ctx.lineTo(rx + lms[b].x * rw, ry + lms[b].y * rh);
           ctx.stroke();
         }
         for (let i = 0; i < lms.length; i++) {
           const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
           ctx.fillStyle = isTip ? "#ffffff" : accent;
           ctx.beginPath();
-          ctx.arc(lms[i].x * width, lms[i].y * height, isTip ? (compact ? 2.6 : 4) : (compact ? 1.6 : 2.5), 0, Math.PI * 2);
+          ctx.arc(rx + lms[i].x * rw, ry + lms[i].y * rh, isTip ? (compact ? 2.6 : 4) : (compact ? 1.6 : 2.5), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.strokeStyle = hand.pinchDistance < 0.06 ? "#facc15" : "rgba(255,255,255,0.35)";
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
-        ctx.moveTo(lms[4].x * width, lms[4].y * height);
-        ctx.lineTo(lms[8].x * width, lms[8].y * height);
+        ctx.moveTo(rx + lms[4].x * rw, ry + lms[4].y * rh);
+        ctx.lineTo(rx + lms[8].x * rw, ry + lms[8].y * rh);
         ctx.stroke();
         ctx.restore();
       }
@@ -241,8 +252,8 @@ export const humanOverlayPlugin: OverlayRendererPlugin = {
         ctx.lineWidth = compact ? 1.2 : 1.7;
         for (const [a, b] of HAND_CONNECTIONS) {
           ctx.beginPath();
-          ctx.moveTo(lms[a].x * width, lms[a].y * height);
-          ctx.lineTo(lms[b].x * width, lms[b].y * height);
+          ctx.moveTo(rx + lms[a].x * rw, ry + lms[a].y * rh);
+          ctx.lineTo(rx + lms[b].x * rw, ry + lms[b].y * rh);
           ctx.stroke();
         }
         ctx.restore();
