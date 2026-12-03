@@ -74,6 +74,17 @@ describe("drag scorer", () => {
     assert.equal(settling.metrics.falseGrabs, 0);
   });
 
+  it("aiming is its own kind: grabs and closes fired while aiming are the app misfiring", () => {
+    const aimGold = { windows: [{ kind: "aim", startSec: 2, endSec: 6 }, { kind: "grab", startSec: 7, endSec: 9 }] };
+    const rows = trace((t) => (t >= 4 && t <= 4.4) || (t >= 7.1 && t <= 9));
+    rows.forEach((r) => (r.deselectSeq = r.tMs >= 5000 ? 1 : 0)); // a close fires at 5 s, mid-aim
+    const r = score({ traceRows: rows, eventsJson: aimGold });
+    assert.equal(r.metrics.falseGrabsAim, 1);
+    assert.equal(r.metrics.falseGrabsRest, 0);
+    assert.equal(r.metrics.unintendedCloses, 1);
+    assert.ok(r.diagnosis.some((d) => /open-palm hold/.test(d.try)));
+  });
+
   it("one odd hold doesn't swing the hold numbers (median), and the worst is still shown", () => {
     const holds = {
       windows: [
