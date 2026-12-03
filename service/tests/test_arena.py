@@ -369,6 +369,13 @@ class TestArena(unittest.TestCase):
         self.assertIn("data-attr", page)
         bad = self._call(port, "POST", f"{GYM}/definition", {"labels": {"attributes": {"hand": 3}}})
         self.assertFalse(bad.get("ok"))
+        # Contiguous labelling: every second gets exactly one label, and the page enforces it.
+        self.assertTrue(self._call(port, "POST", f"{GYM}/definition", {"labels": {"contiguous": True, "kinds": ["grab", "hold", "aim", "rest", "unclear"]}})["ok"])
+        page = self._call(port, "GET", f"/api/datasets/{cid}/label")["text"]
+        data = json.loads(page.split("const D = ", 1)[1].split(";\nconst FPS", 1)[0])
+        self.assertTrue(data["contiguous"])
+        self.assertEqual(data["attributes"], attrs, "a partial labels update keeps the attributes")
+        self.assertIn("loops until you pass it", page)
 
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()

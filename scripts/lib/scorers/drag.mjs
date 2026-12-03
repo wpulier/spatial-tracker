@@ -56,11 +56,40 @@ function frames(traceRows) {
   return out.sort((a, b) => a.t - b.t);
 }
 
+const TOUCH_SEC = 0.05;
+
+/**
+ * Labelled windows, with each pinch as one grab window. Labels can nest a hold inside a grab, or (in a
+ * contiguous labelling where every second has exactly one label) lay grab | hold | grab side by side:
+ * touching or overlapping grab/hold segments that contain a grab are one pinch, from first touch to release.
+ * Kinds the scorer doesn't know (e.g. "unclear") are left out.
+ */
 function windowsOf(eventsJson) {
-  return (eventsJson?.windows || [])
+  const ws = (eventsJson?.windows || [])
     .filter((w) => typeof w?.startSec === "number" && typeof w?.endSec === "number" && KIND[String(w.kind).toLowerCase()])
     .map((w) => ({ ...w, kind: KIND[String(w.kind).toLowerCase()] }))
     .sort((a, b) => a.startSec - b.startSec);
+  const pinchParts = ws.filter((w) => w.kind === "grab" || w.kind === "hold");
+  const pinches = [];
+  let run = null;
+  for (const w of pinchParts) {
+    if (run && w.startSec <= run.endSec + TOUCH_SEC) {
+      run.endSec = Math.max(run.endSec, w.endSec);
+      run.parts.push(w);
+    } else {
+      if (run) pinches.push(run);
+      run = { startSec: w.startSec, endSec: w.endSec, parts: [w] };
+    }
+  }
+  if (run) pinches.push(run);
+  const grabs = pinches
+    .filter((r) => r.parts.some((p) => p.kind === "grab"))
+    .map((r) => {
+      const first = r.parts.find((p) => p.kind === "grab");
+      const { kind, startSec, endSec, ...attrs } = first;
+      return { ...attrs, kind: "grab", startSec: r.startSec, endSec: r.endSec };
+    });
+  return [...grabs, ...ws.filter((w) => w.kind !== "grab")].sort((a, b) => a.startSec - b.startSec);
 }
 
 const within = (fs, a, b) => fs.filter((f) => f.t >= a && f.t <= b);

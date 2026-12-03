@@ -164,6 +164,8 @@ def _normalize_definition(spec: dict[str, Any]) -> dict[str, Any]:
             "howTo": str(labels.get("howTo") or "").strip() or None,
             # Per-window attributes the labelling page lets a person set, e.g. {"hand": ["left", "right"], "nearFace": "boolean"}.
             "attributes": _label_attributes(labels.get("attributes")),
+            # Every second gets exactly one label, each OUT the next IN (the labelling page enforces it).
+            "contiguous": bool(labels.get("contiguous")),
         },
     }
 
