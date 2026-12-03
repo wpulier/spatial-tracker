@@ -38,6 +38,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 .tl .w{position:absolute;top:3px;bottom:3px;border-radius:4px;opacity:.9;color:#fff;font-size:10.5px;line-height:22px;padding-left:4px;white-space:nowrap;overflow:hidden}
 .tl .w.draft{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.38) 0 4px,transparent 4px 8px)}
 .tl .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
+.tl.reviewing .w{opacity:.28}.tl.reviewing .w.cur{opacity:1;outline:3px solid var(--text);outline-offset:-1px;z-index:2}
 .review{display:none;margin-top:10px;border:2px solid var(--accent);border-radius:10px;padding:10px}.review.on{display:block}
 .ctx td,.ctx th{border-top:none;padding:3px 6px;vertical-align:top}.ctx th{width:200px}
 .miss{color:var(--bad);font-weight:600}textarea{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
@@ -61,7 +62,7 @@ th{border-top:none;font-size:12px;color:var(--dim)}.row{display:flex;flex-wrap:w
 <button id="rvIn">IN here (I)</button><button id="rvOut">OUT here (O)</button><button id="rvNo">✕ <span id="rvNoLabel">Not there</span> (X)</button>
 <button id="rvReplay">↺ From the start (R)</button><button id="rvStop">Stop review</button></div>
 <div class="row" id="rvKinds" style="margin-top:6px"></div>
-<div class="dim" style="font-size:12.5px;margin-top:6px">The window loops (from just before IN to just after OUT) until you pass it. While it loops: space pauses, ←/→ step a frame, I / O move IN / OUT to the playhead (the neighbouring window moves with it), a number changes the kind.</div></div>
+<div class="dim" style="font-size:12.5px;margin-top:6px">The window loops exactly from its IN to its OUT until you pass it (Y), then the next one starts. While it loops: space pauses, ←/→ step a frame, I / O move IN / OUT to the playhead (the neighbouring window moves with it), a number changes the kind. Progress is kept in this browser if you reload.</div></div>
 <p class="dim" id="gapsMsg" style="margin:6px 0 0;font-size:12.5px"></p>
 <div class="row" style="margin-top:10px">
 <button data-step="-1">−1 frame</button><button data-step="1">+1 frame</button>
@@ -115,7 +116,8 @@ function dur(){ return isFinite(v.duration) && v.duration > 0 ? v.duration : (D.
 function drawTimeline(){
   const tl = $('tl'); tl.querySelectorAll('.w').forEach(n => n.remove());
   const T = dur();
-  windows.forEach(w => { const d = document.createElement('div'); d.className = 'w' + (w.checked ? '' : ' draft');
+  tl.classList.toggle('reviewing', Boolean(review));
+  windows.forEach(w => { const d = document.createElement('div'); d.className = 'w' + (w.checked ? '' : ' draft') + (review && review.w === w ? ' cur' : '');
     d.style.left = (100 * w.startSec / T) + '%'; d.style.width = Math.max(0.4, 100 * (w.endSec - w.startSec) / T) + '%';
     d.style.background = colorOf(w.kind); d.textContent = w.kind; d.title = `${w.kind} ${fmt(w.startSec)}–${fmt(w.endSec)} s`; tl.appendChild(d); });
   const left = windows.filter(w => !w.checked).length;
@@ -129,7 +131,8 @@ function tick(){
   const f = $('flash'); const on = $('flashOn').checked;
   // In review, only the window under review flashes (its lead-in and tail overlap its neighbours).
   const pool = review ? [review.w] : windows;
-  if (review && !v.paused && t >= review.w.endSec + PAD) loopFrom();
+  // Loop exactly IN → OUT (and snap back in if IN just moved past the playhead).
+  if (review && !v.paused && (t >= review.w.endSec || t < review.w.startSec - 0.04)) loopFrom();
   const w = on ? pool.find(x => t >= x.startSec && t <= x.endSec) : null;
   if (w) {
     const edge = Math.abs(t - w.startSec) < 0.12 ? 'IN' : Math.abs(t - w.endSec) < 0.12 ? 'OUT' : '';
@@ -196,11 +199,11 @@ function gaps(){
 }
 // Review: each unchecked window loops until it's passed; boundaries and kind can change while it loops.
 let review = null;
-const PAD = 0.6;
-function loopFrom(){ if (!review) return; v.currentTime = Math.max(0, review.w.startSec - PAD); v.play(); }
+function loopFrom(){ if (!review) return; v.currentTime = review.w.startSec; v.play(); }
 function showReview(){
-  const w = review.w; $('review').classList.add('on');
-  $('reviewQ').textContent = `${w.kind.toUpperCase()} ${fmt(w.startSec)} → ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s) · loops until you pass it` +
+  const w = review.w; $('review').classList.add('on'); drawTimeline();
+  const pos = ordered().indexOf(w) + 1;
+  $('reviewQ').textContent = `${pos} of ${windows.length} · ${w.kind.toUpperCase()} ${fmt(w.startSec)} → ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s) · loops IN → OUT until you pass it` +
     (w.note ? ` · ${w.note}` : '');
   $('rvKinds').innerHTML = D.kinds.map((k, i) => `<button data-k="${esc(k)}" ${k === w.kind ? 'class="primary"' : ''}>${i + 1} ${esc(k)}</button>`).join('');
   $('rvKinds').querySelectorAll('[data-k]').forEach(b => b.onclick = () => setKind(b.dataset.k));
@@ -212,15 +215,22 @@ function reviewNext(){
   if (!left.length) { endReview('All windows checked. Confirm all & lock when you are sure.'); return; }
   review = {w: left[0]}; showReview(); loopFrom();
 }
-function endReview(text){ review = null; $('review').classList.remove('on'); v.pause(); if (text) msg(text, 'ok'); }
+function endReview(text){ review = null; $('review').classList.remove('on'); v.pause(); drawTimeline(); if (text) msg(text, 'ok'); }
+// Review progress survives a reload (this browser only): windows passed, by kind and exact IN/OUT.
+const PROGRESS_KEY = 'gold-review-' + D.clipId;
+const wkey = w => `${w.kind}|${fmt(w.startSec)}|${fmt(w.endSec)}`;
+function saveProgress(){ try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(windows.filter(w => w.checked).map(wkey))); } catch (e) {} }
+function restoreProgress(){
+  try { const done = new Set(JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]')); windows.forEach(w => { if (done.has(wkey(w))) w.checked = true; }); } catch (e) {}
+}
 $('reviewBtn').onclick = () => { v.playbackRate = Math.min(v.playbackRate || 1, 1); reviewNext(); };
-$('rvYes').onclick = () => { if (!review) return; review.w.checked = true; render(); reviewNext(); };
+$('rvYes').onclick = () => { if (!review) return; review.w.checked = true; saveProgress(); render(); reviewNext(); };
 $('rvNo').onclick = () => {
   if (!review) return;
   if (CONTIG && UNCLEAR) { review.w.kind = UNCLEAR; review.w.checked = true; }
   else if (CONTIG) { msg('In a contiguous labelling every second keeps a label: pick its kind instead.', 'bad'); return; }
   else windows.splice(windows.indexOf(review.w), 1);
-  render(); reviewNext();
+  saveProgress(); render(); reviewNext();
 };
 $('rvIn').onclick = () => { if (review) { setEdge(review.w, 'in', v.currentTime); showReview(); } };
 $('rvOut').onclick = () => { if (review) { setEdge(review.w, 'out', v.currentTime); showReview(); } };
@@ -385,6 +395,7 @@ async function saveCtx(){
   renderCtx(); msg('Saved in your words.', 'ok');
 }
 renderCtx();
+restoreProgress();
 $('save').onclick = () => save(false);
 $('confirm').onclick = () => save(true);
 $('none').onclick = () => save(true, true);
