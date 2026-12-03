@@ -23,6 +23,8 @@ export interface DualCaptureFlag {
 export interface DualCaptureResult {
   rawBlob: Blob;
   overlayBlob: Blob;
+  /** What the person actually saw: the browser tab (or screen) they were looking at, if captured. */
+  screenBlob?: Blob | null;
   liveTraceJsonl: string;
   frameCount: number;
   durationMs: number;
@@ -38,6 +40,12 @@ export interface DualSessionRecorderOptions {
   getPreviewSource: () => HTMLVideoElement | HTMLCanvasElement | null;
   getStageCanvas?: () => HTMLCanvasElement | null;
   getMirrorX: () => boolean;
+  /**
+   * The screen the person is looking at (from requestScreenCapture(), asked for in the Record click):
+   * recorded beside the camera and overlay as `screen.*`, so "it wasn't working" can be checked against
+   * what was actually on screen. Its tracks are stopped when the recording stops.
+   */
+  screenStream?: MediaStream | null;
   /** Metadata attached to session_meta.json (kept beside the original video, never used to draft labels) */
   meta: {
     title?: string;
@@ -261,6 +269,10 @@ export class DualSessionRecorder {
   private ovCanvas: HTMLCanvasElement | null = null;
   private rawRecorder: MediaRecorder | null = null;
   private ovRecorder: MediaRecorder | null = null;
+  private screenRecorder: MediaRecorder | null = null;
+  private screenChunks: Blob[] = [];
+  private screenStartPerfMs: number | null = null;
+  private screenEndedPerfMs: number | null = null;
   private rawChunks: Blob[] = [];
   private ovChunks: Blob[] = [];
   private traceRows: Record<string, unknown>[] = [];
@@ -355,6 +367,7 @@ export class DualSessionRecorder {
 
     this.rawRecorder.start(250);
     this.ovRecorder.start(250);
+    this.startScreen(mimeType);
     this.recording = true;
 
     // Subscribe directly to SpatialStreamChannel for zero-re-render per-frame trace capture
@@ -474,6 +487,31 @@ export class DualSessionRecorder {
     return flag;
   }
 
+  private startScreen(mimeType: string | undefined): void {
+    const stream = this.opts.screenStream;
+    this.screenChunks = [];
+    this.screenStartPerfMs = null;
+    this.screenEndedPerfMs = null;
+    const track = stream?.getVideoTracks()[0];
+    if (!stream || !track || track.readyState !== "live") return;
+    try {
+      this.screenRecorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_000_000 });
+    } catch {
+      this.screenRecorder = new MediaRecorder(stream);
+    }
+    this.screenRecorder.onstart = () => {
+      if (this.screenStartPerfMs === null) this.screenStartPerfMs = performance.now();
+    };
+    this.screenRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) this.screenChunks.push(ev.data);
+    };
+    // The person can stop sharing from the browser bar; the rest of the recording carries on.
+    track.addEventListener("ended", () => {
+      if (this.screenEndedPerfMs === null) this.screenEndedPerfMs = performance.now();
+    });
+    this.screenRecorder.start(250);
+  }
+
   async stop(): Promise<DualCaptureResult> {
     if (!this.recording) {
       throw new Error("Recorder is not active.");
@@ -507,10 +545,15 @@ export class DualSessionRecorder {
         }
       });
 
-    await Promise.all([stopOne(this.rawRecorder), stopOne(this.ovRecorder)]);
+    await Promise.all([stopOne(this.rawRecorder), stopOne(this.ovRecorder), stopOne(this.screenRecorder)]);
     const mime = this.rawRecorder?.mimeType || "video/webm";
     const rawBlob = new Blob(this.rawChunks, { type: mime });
     const overlayBlob = new Blob(this.ovChunks, { type: mime });
+    const screenTrack = this.opts.screenStream?.getVideoTracks()[0];
+    const screenSurface = (screenTrack?.getSettings?.() as { displaySurface?: string } | undefined)?.displaySurface ?? null;
+    const screenBlob = this.screenChunks.length ? new Blob(this.screenChunks, { type: this.screenRecorder?.mimeType || mime }) : null;
+    this.opts.screenStream?.getTracks().forEach((t) => t.stop());
+    this.screenRecorder = null;
 
     this.rawRecorder = null;
     this.ovRecorder = null;
@@ -524,9 +567,21 @@ export class DualSessionRecorder {
     const durationMs = Math.max(0, stopPerfMs - this.t0PerfMs - videoStartOffsetMs);
     const traceLines = rows.map((r) => JSON.stringify(r));
 
+    const screenMeta = screenBlob
+      ? {
+          screenCaptured: true,
+          screenSurface,
+          // Where screen.*'s first frame sits on the original video's clock (ms; usually a few tens).
+          screenStartOffsetMs:
+            this.screenStartPerfMs === null || this.videoStartPerfMs === null ? null : Math.round(this.screenStartPerfMs - this.videoStartPerfMs),
+          screenEndedEarlyMs:
+            this.screenEndedPerfMs === null ? null : Math.round(this.screenEndedPerfMs - (this.videoStartPerfMs ?? this.t0PerfMs)),
+        }
+      : { screenCaptured: false };
     return {
       rawBlob,
       overlayBlob,
+      screenBlob,
       liveTraceJsonl: traceLines.join("\n") + (traceLines.length ? "\n" : ""),
       frameCount: traceLines.length,
       durationMs: Math.round(durationMs),
@@ -543,6 +598,7 @@ export class DualSessionRecorder {
         mirrorX: this.opts.getMirrorX(),
         traceFrames: traceLines.length,
         userFlags: flags,
+        ...screenMeta,
       },
     };
   }
@@ -552,5 +608,25 @@ export class DualSessionRecorder {
     if (this.recording) {
       void this.stop().catch(() => {});
     }
+  }
+}
+
+/**
+ * Ask the browser for the screen the person is looking at (Chrome offers this tab first). Call it from the
+ * Record click itself (browsers require a user gesture); null if refused or unsupported.
+ */
+export async function requestScreenCapture(): Promise<MediaStream | null> {
+  const md = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+  if (!md?.getDisplayMedia) return null;
+  try {
+    return await md.getDisplayMedia({
+      video: { frameRate: 30 },
+      audio: false,
+      // Chrome: put the current tab first and allow picking it.
+      preferCurrentTab: true,
+      selfBrowserSurface: "include",
+    } as DisplayMediaStreamOptions);
+  } catch {
+    return null;
   }
 }

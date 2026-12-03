@@ -54,7 +54,7 @@ from .study_pages import (
 )
 from .vault import DatasetVault, utc_now_iso
 
-MAX_INGEST_BYTES = 512 * 1024 * 1024  # 512 MB cap for raw+overlay dual video capture
+MAX_INGEST_BYTES = 1024 * 1024 * 1024  # 1 GB cap: raw + overlay + screen videos of a several-minute take
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
@@ -929,6 +929,12 @@ class DatasetHttpApi:
                         ov_fn, ov_bytes = fields["overlay"]
                         ov_ext = Path(ov_fn or "overlay.webm").suffix or ".webm"
 
+                    # What the person actually saw (the tab/screen), when the recorder captured it.
+                    screen = None
+                    if "screen" in fields and fields["screen"][1]:
+                        sc_fn, sc_bytes = fields["screen"]
+                        screen = (Path(sc_fn or "screen.webm").suffix or ".webm", sc_bytes)
+
                     trace_txt = None
                     if "live_trace" in fields and fields["live_trace"][1]:
                         trace_txt = fields["live_trace"][1].decode("utf-8", "replace")
@@ -946,6 +952,7 @@ class DatasetHttpApi:
                         raw_ext=raw_ext,
                         overlay_bytes=ov_bytes,
                         overlay_ext=ov_ext,
+                        screen=screen,
                         live_trace_text=trace_txt,
                         session_meta=meta,
                         tags=meta.get("tags") if isinstance(meta.get("tags"), list) else [],

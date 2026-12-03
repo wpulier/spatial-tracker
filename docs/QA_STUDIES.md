@@ -40,6 +40,7 @@ Steps 1 and 2 cost the person a minute and can't be rebuilt later, so the record
       raw.webm | raw.mp4 | raw.mov                 the original camera video: the only source of gold labels
       playback.mp4                                 the same footage re-encoded so it can be stepped frame by frame
       overlay.webm  live_trace.jsonl  session_meta.json   use data: what the system did and how it was set up
+      screen.webm                                  what the person actually saw (the tab they looked at), when captured
       events.json                                  gold labels (IN/OUT windows)
       runs/<runId>/                                what the app did on this footage, graded against gold (below)
       audit/changelog.jsonl                        gold history: recorded, labels saved/locked, spot-checks, promotion, scores
@@ -228,6 +229,8 @@ buildMeta: () => ({
 }),
 ```
 
+Pass `captureScreen: true` to also record the screen the person sees (the browser asks once per recording; they pick the app's tab). It's stored as `screen.*`, hidden during the blind labelling pass like the overlay, and shown as the as-recorded run's video afterwards. For apps whose overlay isn't what the person looks at (Telescope's sky, hand-tremor's guided panel), this is the only record of the actual experience.
+
 `fetchStudies(serviceUrl, { projectId, surface })` lists a screen's studies with their open footage requests, and `createStudy(serviceUrl, spec)` creates one. `studyPageUrl` and `clipPageUrl` link to the pages.
 
 ## 8. Hub API
@@ -365,7 +368,7 @@ The Gym is a project like any other (`projectId` `tracker`, surface `gym`), with
 - **Solo scenario** (e.g. Hands): study `tracker/gym/<scenarioId>` (`solo-hands`). Its defaults are the category's default model, that model's serving params, and `gymScenarioOverrides[<scenarioId>]` (bindings, calibration, action shapers) in the hub's defaults document. The Gym lays these over the scenario's built-in bindings whenever you enter it.
 - **Stack** (e.g. Expert sky): study `tracker/gym/<stackId>`. Its defaults are that stack in the hub's defaults document (`stacks[<id>]`), which is what Save to Stack also writes.
 
-**Rec Test** in the Gym files the recording into that study. It carries the full live settings (`recipe`, what its as-recorded run is graded with), the scenario's saved defaults at that moment (`savedRecipe`: what the Gym runs on a fresh entry, without anything tuned live; the study's baseline), what was performed, where the defaults live (`defaultsTarget`), and label kinds from the actions that were live (`select`, `dismiss`, `rest`). After Stop it asks "What were you trying to do?" and "What felt wrong?" (skip leaves them explicitly missing). The study page link appears next to the saved chip, and Studio › Powering lists Gym studies under **Gym studies (this Studio)**.
+**Rec Test** in the Gym files the recording into that study. With **Screen** ticked (the default), the browser first asks which tab to share: pick this one. The tab is recorded as `screen.*` beside the camera and overlay. When someone says "it wasn't working", you can watch what really happened on screen instead of trusting the trace's account of it. On the review pages it's the as-recorded run's video. It carries the full live settings (`recipe`, what its as-recorded run is graded with), the scenario's saved defaults at that moment (`savedRecipe`: what the Gym runs on a fresh entry, without anything tuned live; the study's baseline), what was performed, where the defaults live (`defaultsTarget`), and label kinds from the actions that were live (`select`, `dismiss`, `rest`). After Stop it asks "What were you trying to do?" and "What felt wrong?" (skip leaves them explicitly missing). The study page link appears next to the saved chip, and Studio › Powering lists Gym studies under **Gym studies (this Studio)**.
 
 From there it's the same loop:
 

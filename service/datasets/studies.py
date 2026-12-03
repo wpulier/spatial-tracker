@@ -381,7 +381,14 @@ def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
         return {"file": name, "bytes": p.stat().st_size} if p.is_file() else None
 
     raw = next((finfo(n) for n in ("raw.webm", "raw.mp4", "raw.mov", "raw.mkv") if (clip_dir / n).is_file()), None)
-    use_data = [x for x in (finfo(n) for n in ("overlay.webm", "overlay.mp4", "overlay_playback.mp4", "live_trace.jsonl", "session_meta.json")) if x]
+    use_data = [
+        x
+        for x in (
+            finfo(n)
+            for n in ("overlay.webm", "overlay.mp4", "overlay_playback.mp4", "screen.webm", "screen.mp4", "screen_playback.mp4", "live_trace.jsonl", "session_meta.json")
+        )
+        if x
+    ]
     gold_log = read_log(clip_dir / "audit" / "changelog.jsonl")
     evals = []
     evals_dir = clip_dir / "evals"

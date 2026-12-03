@@ -36,6 +36,12 @@ describe("uploadRecordedSession", () => {
     expect(meta).toMatchObject({ projectId: "telescope", datasetId: "select-dismiss-desk", mirrorX: true });
   });
 
+  it("sends the screen the person saw as its own part, only when it was captured", () => {
+    expect(buildRecordedSessionForm(result()).get("screen")).toBeNull();
+    const form = buildRecordedSessionForm(result({ screenBlob: new Blob(["screen-video"], { type: "video/webm" }) }));
+    expect((form.get("screen") as File).name).toBe("screen.webm");
+  });
+
   it("returns the vault id the hub filed the clip under", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, summary: { id: "select-dismiss-desk" } }), { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
