@@ -98,7 +98,7 @@ function runTrace(clipDir, runId) {
   const tracePath = path.resolve(runDir, run.trace || "trace.jsonl");
   if (!tracePath.startsWith(path.resolve(clipDir))) throw new Error(`Run ${runId}'s trace points outside its clip`);
   const overlay = run.kind === "as-recorded"
-    ? ["overlay_playback.mp4", "overlay.mp4", "overlay.webm"].map((n) => path.join(clipDir, n)).find((p) => fs.existsSync(p))
+    ? ["screen_playback.mp4", "screen.mp4", "screen.webm", "overlay_playback.mp4", "overlay.mp4", "overlay.webm"].map((n) => path.join(clipDir, n)).find((p) => fs.existsSync(p))
     : run.overlay
       ? path.join(runDir, run.overlay)
       : null;

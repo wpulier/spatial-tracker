@@ -331,6 +331,30 @@ class TestArena(unittest.TestCase):
         kept = self.router.get_defaults()["defaults"]["gymScenarioOverrides"]
         self.assertEqual(kept["solo-hands"]["actionBindings"]["select"]["primitiveId"], "pinch-release")
 
+    def test_the_screen_the_person_saw_is_stored_and_shown_as_the_as_recorded_video(self) -> None:
+        port = self._serve()
+        meta = {"origin": "gym-capture", "schemaId": "hand-4state-v1", "projectId": "tracker", "surface": "gym", "study": "solo-hands",
+                "defaultsTarget": SOLO_TARGET, "mirrorX": True, "recipe": RECIPE, "screenCaptured": True, "screenStartOffsetMs": 40}
+        body, ctype = multipart([
+            ("meta", "session_meta.json", "application/json", json.dumps(meta).encode()),
+            ("raw", "raw.mp4", "video/mp4", self.clip.read_bytes()),
+            ("screen", "screen.mp4", "video/mp4", self.clip.read_bytes()),
+            ("live_trace", "live_trace.jsonl", "application/x-ndjson", trace_rows()),
+        ])
+        res = self._call(port, "POST", "/api/datasets/ingest", raw=body, ctype=ctype)
+        self.assertEqual(res["_status"], 201, res)
+        cid = res["summary"]["id"]
+        d = study_dir(self.vault_dir, "tracker", "gym", "solo-hands") / "footage" / cid
+        self.assertTrue((d / "screen.mp4").is_file())
+        self.assertTrue(json.loads((d / "manifest.json").read_text())["hasScreen"])
+        from datasets.studies import clip_record
+        from datasets.study_pages import _run_video
+
+        self.assertIn("screen.mp4", [f["file"] for f in clip_record(d)["useData"]])
+        self.assertEqual(_run_video(d, {"id": "as-recorded", "kind": "as-recorded"}), "screen.mp4")
+        # Like the overlay, it's use data: the labelling page never loads it.
+        self.assertNotIn("screen", self._call(port, "GET", f"/api/datasets/{cid}/label")["text"].split("const D = ")[1].split("const FPS")[0])
+
     def test_app_studies_have_no_hub_defaults(self) -> None:
         port = self._serve()
         self._call(port, "POST", "/api/studies", {"projectId": "telescope", "surface": "motor", "id": "select-dismiss", "question": "Q?"})

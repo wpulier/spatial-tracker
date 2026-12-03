@@ -19,6 +19,9 @@ export function buildRecordedSessionForm(result: DualCaptureResult): FormData {
   form.append("meta", new Blob([JSON.stringify(result.meta)], { type: "application/json" }), "session_meta.json");
   form.append("raw", result.rawBlob, `raw.${ext}`);
   if (result.overlayBlob.size > 0) form.append("overlay", result.overlayBlob, `overlay.${ext}`);
+  if (result.screenBlob && result.screenBlob.size > 0) {
+    form.append("screen", result.screenBlob, `screen.${result.screenBlob.type.includes("mp4") ? "mp4" : "webm"}`);
+  }
   if (result.liveTraceJsonl.trim().length > 0) {
     form.append("live_trace", new Blob([result.liveTraceJsonl], { type: "application/x-ndjson" }), "live_trace.jsonl");
   }

@@ -7,6 +7,7 @@
  */
 export {
   DualSessionRecorder,
+  requestScreenCapture,
   serializeFrameToTraceRow,
   type DualCaptureFlag,
   type DualCaptureResult,

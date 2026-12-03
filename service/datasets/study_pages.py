@@ -247,7 +247,8 @@ def _clip_video(clip_dir: Path) -> str | None:
 
 def _run_video(clip_dir: Path, run: dict[str, Any]) -> str | None:
     if run.get("kind") == "as-recorded":
-        for name in ("overlay_playback.mp4", "overlay.mp4", "overlay.webm", "overlay.mov"):
+        # What the person saw beats the overlay when the recorder captured their screen.
+        for name in ("screen_playback.mp4", "screen.mp4", "screen.webm", "overlay_playback.mp4", "overlay.mp4", "overlay.webm", "overlay.mov"):
             if (clip_dir / name).is_file():
                 return name
         return None

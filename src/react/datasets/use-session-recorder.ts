@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { SpatialStreamChannel } from "../../channel";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
-import { DualSessionRecorder, type DualSessionRecorderOptions } from "./dual-session-recorder";
+import { DualSessionRecorder, requestScreenCapture, type DualSessionRecorderOptions } from "./dual-session-recorder";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
 export interface UseSessionRecorderOptions {
@@ -26,6 +26,11 @@ export interface UseSessionRecorderOptions {
   overlayCaptureRefs?: MutableRefObject<SpatialOverlayCaptureRefs | null>;
   stageCanvasRef?: MutableRefObject<HTMLCanvasElement | null>;
   buildMeta: () => DualSessionRecorderOptions["meta"];
+  /**
+   * Also record the screen the person sees (asks the browser once per recording; they pick this tab).
+   * Lets anyone check "it wasn't working" against what was actually on screen. Default off.
+   */
+  captureScreen?: boolean;
 }
 
 export interface SessionRecorderState {
@@ -37,7 +42,7 @@ export interface SessionRecorderState {
   /** Set after a successful upload: the vault id the clip was filed under. */
   savedDatasetId: string | null;
   error: string | null;
-  start: () => void;
+  start: () => void | Promise<void>;
   stop: () => Promise<void>;
   flag: (note?: string) => void;
 }
@@ -62,12 +67,15 @@ export function useSessionRecorder(options: UseSessionRecorderOptions): SessionR
     [],
   );
 
-  const start = useCallback(() => {
+  const start = useCallback(async () => {
     if (recorderRef.current?.isRecording) return;
     setError(null);
     setSavedDatasetId(null);
     const o = optsRef.current;
+    // Asked first, inside the Record click (the browser needs the gesture).
+    const screenStream = o.captureScreen ? await requestScreenCapture() : null;
     const rec = new DualSessionRecorder({
+      screenStream,
       channel: o.channel,
       getOverlayRefs: () => optsRef.current.overlayCaptureRefs?.current ?? null,
       getPreviewSource: () => optsRef.current.previewSource,

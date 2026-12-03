@@ -6,7 +6,7 @@ import { getGymRecordTarget, gymContextKey, gymStudyStamp, savedScenarioRecipe, 
 import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
-import { DualSessionRecorder } from "./dual-session-recorder";
+import { DualSessionRecorder, requestScreenCapture } from "./dual-session-recorder";
 import { saveClipContext, studyPageUrl } from "./studies-api";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
@@ -54,6 +54,14 @@ export function SessionRecordControl({
   const [savedToast, setSavedToast] = useState<{ id: string; frames: number; study: GymStudyStamp | null } | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const studyRef = useRef<GymStudyStamp | null>(null);
+  // Also record the screen the person is looking at (what actually moved, or didn't). Remembered per viewer.
+  const [withScreen, setWithScreen] = useState<boolean>(() => {
+    try {
+      return globalThis.localStorage?.getItem("spatial-tracker-rec-screen") !== "0";
+    } catch {
+      return true;
+    }
+  });
   // After a Gym recording: ask what the person was trying to do and what felt wrong (skippable;
   // skipped answers stay explicitly "not given" and the study keeps asking).
   const [ask, setAsk] = useState<{ id: string; goal: string; feelsWrong: string; state: "open" | "saving" | "saved" | "skipped" } | null>(null);
@@ -96,8 +104,11 @@ export function SessionRecordControl({
     window.setTimeout(() => setFlagFlash(false), 600);
   };
 
-  const handleStart = () => {
-    setErrMsg(null);
+  const handleStart = async () => {
+    // The browser only offers screen capture inside the click: ask before anything else.
+    const screenStream = withScreen ? await requestScreenCapture() : null;
+    if (withScreen && !screenStream) setErrMsg("Screen not recorded (not shared); recording camera, overlay and trace.");
+    else setErrMsg(null);
     setSavedToast(null);
     setAsk(null);
     const activeModels: Record<string, string> = {};
@@ -121,6 +132,7 @@ export function SessionRecordControl({
         : null;
     studyRef.current = stamp;
     const rec = new DualSessionRecorder({
+      screenStream,
       channel: tracker.channel,
       getOverlayRefs: () => overlayCaptureRefs.current,
       getPreviewSource: () => previewRef.current,
@@ -242,10 +254,29 @@ export function SessionRecordControl({
 
   return (
     <div className="relative inline-flex items-center gap-1.5">
+      <label
+        className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-white/55"
+        title="Also record the screen you're looking at (the browser asks which tab; pick this one)"
+      >
+        <input
+          type="checkbox"
+          checked={withScreen}
+          onChange={(e) => {
+            setWithScreen(e.target.checked);
+            try {
+              globalThis.localStorage?.setItem("spatial-tracker-rec-screen", e.target.checked ? "1" : "0");
+            } catch {
+              // per-viewer convenience only
+            }
+          }}
+          className="h-3 w-3 accent-rose-400"
+        />
+        Screen
+      </label>
       <button
         type="button"
         disabled={!tracker.running}
-        onClick={handleStart}
+        onClick={() => void handleStart()}
         title={
           tracker.running
             ? origin === "gym-capture"

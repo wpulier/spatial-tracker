@@ -621,6 +621,7 @@ class DatasetVault:
         raw_path: Path | None = None,
         raw_ext: str = ".webm",
         overlay_bytes: bytes | None = None,
+        screen: tuple[str, bytes] | None = None,
         overlay_path: Path | None = None,
         overlay_ext: str = ".webm",
         live_trace_text: str | None = None,
@@ -712,6 +713,15 @@ class DatasetVault:
                 elif overlay_bytes is not None:
                     ov_dest.write_bytes(overlay_bytes)
 
+            # The screen the person was looking at (use data, like the overlay: hidden while labelling).
+            sc_dest = None
+            if screen is not None and screen[1]:
+                sc_ext = screen[0] if screen[0].startswith(".") else f".{screen[0]}"
+                if sc_ext.lower() not in (".webm", ".mp4", ".mov", ".mkv"):
+                    sc_ext = ".webm"
+                sc_dest = target / f"screen{sc_ext.lower()}"
+                sc_dest.write_bytes(screen[1])
+
             if live_trace_path is not None and live_trace_path.is_file():
                 shutil.copy2(live_trace_path, target / "live_trace.jsonl")
             elif live_trace_text is not None and live_trace_text.strip():
@@ -739,6 +749,7 @@ class DatasetVault:
                 "rawSha256": sha256_file(raw_dest),
                 "rawSha256Full": sha256_full(raw_dest),
                 "hasOverlay": ov_dest is not None,
+                "hasScreen": sc_dest is not None,
                 "hasLiveTrace": (target / "live_trace.jsonl").is_file(),
                 "createdAt": now_iso,
                 "updatedAt": now_iso,
@@ -776,7 +787,11 @@ class DatasetVault:
                 origin=source_origin,
                 rawFile=raw_dest.name,
                 rawSha256Full=manifest["rawSha256Full"],
-                useData=[n for n in ("overlay" + (ov_dest.suffix if ov_dest else ""), "live_trace.jsonl", "session_meta.json") if (target / n).is_file()],
+                useData=[
+                    n
+                    for n in ("overlay" + (ov_dest.suffix if ov_dest else ""), "screen" + (sc_dest.suffix if sc_dest else ""), "live_trace.jsonl", "session_meta.json")
+                    if (target / n).is_file()
+                ],
                 request=request_id,
             )
             if study_d is not None:
@@ -788,6 +803,8 @@ class DatasetVault:
             _start_playback_copy(target, raw_dest, "playback.mp4")
             if ov_dest is not None:
                 _start_playback_copy(target, ov_dest, "overlay_playback.mp4")
+            if sc_dest is not None:
+                _start_playback_copy(target, sc_dest, "screen_playback.mp4")
             self._changed(target, "untagged")
             return self._summarize_dir("untagged", target)
 
