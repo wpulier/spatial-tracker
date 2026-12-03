@@ -14,6 +14,7 @@ import {
 import type { CategoryId } from "../protocol";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
+import { TrackerCameraControls } from "./TrackerCameraControls";
 
 export interface TrackerServiceBadgeProps {
   /** Optional explicit project ID (defaults to `tracker.activeProject?.id`) */
@@ -24,6 +25,8 @@ export interface TrackerServiceBadgeProps {
   theme?: "dark" | "light";
   /** Minimal non-devy pill label ("Tracker" / "On-Device") hiding port/model jargon inside the popover */
   minimal?: boolean;
+  /** Render the universal camera feed switcher (Webcam / Mac ANE / Blackmagic / Phone QR / Vault Clip) + lane health */
+  showCameraControls?: boolean;
   /** Optional extra controls rendered cleanly inside the popover (e.g., camera source picker) */
   popoverExtra?: ReactNode;
   className?: string;
@@ -41,6 +44,7 @@ export function TrackerServiceBadge({
   studioHref,
   theme = "dark",
   minimal = false,
+  showCameraControls = false,
   popoverExtra,
   className = "",
 }: TrackerServiceBadgeProps) {
@@ -124,7 +128,7 @@ export function TrackerServiceBadge({
 
       {open && (
         <div
-          className={`absolute top-10 right-0 z-50 w-[308px] rounded-2xl border p-4 backdrop-blur-2xl ${
+          className={`absolute top-10 right-0 z-50 ${showCameraControls ? "w-[336px]" : "w-[308px]"} rounded-2xl border p-4 backdrop-blur-2xl ${
             isLight
               ? "border-black/[0.08] bg-white/95 text-[#1D1D1F] shadow-[0_20px_50px_rgba(15,23,42,0.14)]"
               : "border-white/[0.12] bg-[#0B0F19]/96 text-white shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
@@ -168,6 +172,21 @@ export function TrackerServiceBadge({
               <RefreshCw size={12} />
             </button>
           </div>
+
+          {/* Built-in Universal Camera Feed & Lane Health Controls (opt-in) */}
+          {showCameraControls && (
+            <div
+              className={`mt-3 border-b pb-3 ${
+                isLight ? "border-black/[0.06]" : "border-white/[0.08]"
+              }`}
+            >
+              <TrackerCameraControls
+                theme={theme}
+                categories={effectiveCats}
+                onClose={() => setOpen(false)}
+              />
+            </div>
+          )}
 
           {/* Optional extra controls (e.g., Camera source selector) */}
           {popoverExtra && (

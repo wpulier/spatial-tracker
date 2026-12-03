@@ -52,6 +52,8 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
       /:9710\b/,
       /\bhand-tremor\b/,
       /\.\.\/hand-tremor/,
+      /\btosser\b/i,
+      /\.\.\/tosser/,
     ];
 
     for (const file of files) {
@@ -179,7 +181,7 @@ export type { AbcSuiteId } from "./processors/abc-benchmark";`,
       path.join(PKG_SRC, "runtime", "controllers", "lab-benchmark-controller.ts"),
     ]);
 
-    for (const entryRel of ["provider.ts", "overlay.ts", "phone.ts"]) {
+    for (const entryRel of ["provider.ts", "overlay.ts", "phone.ts", "vite.ts"]) {
       const entryAbs = path.join(PKG_SRC, entryRel);
       const visited = new Set<string>();
       const queue: Array<{ file: string; chain: string[] }> = [
@@ -207,7 +209,7 @@ export type { AbcSuiteId } from "./processors/abc-benchmark";`,
 
   it("ensures services/spatial-tracker never collides with core eyepiece ports or scripts", () => {
     const pyFiles = walkFiles(SVC_DIR, [".py", ".swift"]);
-    const forbidden = [/\bcamera_bridge\.py\b/, /\bscope-ctl\b/, /\bMicroscopeMind SRT\b/, /\bhand-tremor\b/];
+    const forbidden = [/\bcamera_bridge\.py\b/, /\bscope-ctl\b/, /\bMicroscopeMind SRT\b/, /\bhand-tremor\b/, /\btosser\b/i];
     for (const file of pyFiles) {
       const content = fs.readFileSync(file, "utf8");
       const rel = path.relative(REPO_ROOT, file);

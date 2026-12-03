@@ -101,7 +101,11 @@ export class TrackerPhoneQrReceiver {
         // ignore
       }
 
-      const joinUrl = `${window.location.origin}${this.phoneJoinPath}?r=${encodeURIComponent(code)}`;
+      const baseJoin = /^https?:\/\//i.test(this.phoneJoinPath)
+        ? this.phoneJoinPath
+        : `${window.location.origin}${this.phoneJoinPath}`;
+      const sep = baseJoin.includes("?") ? "&" : "?";
+      const joinUrl = `${baseJoin}${sep}r=${encodeURIComponent(code)}`;
       let qrSvgUri: string | null = null;
       try {
         qrSvgUri = renderTrackerQrDataUri(joinUrl, 4);

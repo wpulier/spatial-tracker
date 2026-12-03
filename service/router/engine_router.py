@@ -694,6 +694,15 @@ class PerceptionRouter:
 
         rec_models = manifest.get("recommendedModels") if isinstance(manifest.get("recommendedModels"), dict) else {}
         default_bindings = manifest.get("defaultActionBindings") if isinstance(manifest.get("defaultActionBindings"), dict) else {}
+        repo_path = str(manifest.get("repoPath") or "").strip()[:300] or None
+        defaults_path = str(manifest.get("defaultsPath") or "").strip()[:200] or None
+        qa_dir = str(manifest.get("qaDir") or "").strip()[:120] or None
+        raw_surfaces = manifest.get("surfaces")
+        surfaces = (
+            list(dict.fromkeys(str(s).strip()[:64] for s in raw_surfaces if isinstance(s, str) and s.strip()))
+            if isinstance(raw_surfaces, list)
+            else None
+        )
 
         with self._lock:
             existing = self._projects.get(pid)
@@ -725,6 +734,14 @@ class PerceptionRouter:
                     "lastSeenAtMs": now_ms,
                     "updatedAtMs": now_ms,
                 }
+                if repo_path:
+                    record["repoPath"] = repo_path
+                if defaults_path:
+                    record["defaultsPath"] = defaults_path
+                if qa_dir:
+                    record["qaDir"] = qa_dir
+                if surfaces:
+                    record["surfaces"] = surfaces
                 self._projects[pid] = record
                 changed_persisted = True
             else:
@@ -733,12 +750,24 @@ class PerceptionRouter:
                 prev_url = updated.get("url")
                 prev_name = updated.get("name")
                 prev_desc = updated.get("description")
+                prev_repo = updated.get("repoPath")
+                prev_defaults_path = updated.get("defaultsPath")
+                prev_qa_dir = updated.get("qaDir")
+                prev_surfaces = updated.get("surfaces")
                 if isinstance(manifest.get("name"), str) and manifest["name"].strip():
                     updated["name"] = manifest["name"].strip()[:80]
                 if isinstance(manifest.get("description"), str):
                     updated["description"] = manifest["description"].strip()[:240]
                 if isinstance(manifest.get("url"), str) and manifest["url"].strip():
                     updated["url"] = manifest["url"].strip()[:260]
+                if repo_path:
+                    updated["repoPath"] = repo_path
+                if defaults_path:
+                    updated["defaultsPath"] = defaults_path
+                if qa_dir:
+                    updated["qaDir"] = qa_dir
+                if surfaces:
+                    updated["surfaces"] = surfaces
                 # Merge any newly declared categories or actions without clobbering existing pins/bindings
                 merged_cats = list(dict.fromkeys([*(updated.get("categories") or []), *declared_cats]))
                 merged_actions = list(dict.fromkeys([*(updated.get("actions") or []), *declared_actions]))
@@ -764,6 +793,10 @@ class PerceptionRouter:
                     updated.get("url") != prev_url
                     or updated.get("name") != prev_name
                     or updated.get("description") != prev_desc
+                    or updated.get("repoPath") != prev_repo
+                    or updated.get("defaultsPath") != prev_defaults_path
+                    or updated.get("qaDir") != prev_qa_dir
+                    or updated.get("surfaces") != prev_surfaces
                     or updated["categories"] != (existing.get("categories") or [])
                     or updated["actions"] != (existing.get("actions") or [])
                 )

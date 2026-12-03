@@ -18,15 +18,19 @@
     "./overlay": "./src/overlay.ts",
     "./avatar": "./src/avatar.ts",
     "./phone": "./src/phone.ts",
-    "./capture": "./src/capture.ts"
+    "./capture": "./src/capture.ts",
+    "./vite": "./src/vite.ts"
   },
   "scripts": {
     "studio": "vite --config studio/vite.config.mjs",
     "studio:build": "vite build --config studio/vite.config.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:scripts": "node --test scripts/lib/*.test.mjs",
-    "check": "npm run typecheck && npm run test && npm run test:scripts"
+    "test:scripts": "node --test scripts/lib/*.test.mjs scripts/*.test.mjs",
+    "check": "npm run typecheck && npm run test && npm run test:scripts",
+    "new-project": "node scripts/create-project.mjs",
+    "propose": "node scripts/propose-to-tracker.mjs",
+    "proposals": "node scripts/triage-proposals.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.17",
