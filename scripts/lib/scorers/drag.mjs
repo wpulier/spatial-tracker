@@ -7,8 +7,10 @@
  *   grab   thumb and index touch → part (one per pinch attempt). Optional "hand": "left"|"right" and
  *          "nearFace": true break the results down by condition.
  *   hold   inside a grab, the hand held still (placing).
- *   rest   hands up, nothing meant to happen.
- *   (aliases: drag = grab, place = hold)
+ *   aim    open hand moving the cursor on purpose (in most stacks the open hand IS the aim gesture):
+ *          nothing should grab or close while aiming.
+ *   rest   hand lowered / out of the tracked zone, or deliberately doing nothing.
+ *   (aliases: drag = grab, place = hold, open = aim)
  * From the trace (live, replay or sim-live rows): controls.pinchActive (or a grab gesture / the pan channel),
  * blockReason (why a pinch was refused), pointerNorm (what the person sees move), handsCount.
  *
@@ -20,14 +22,17 @@
  *   holdJitterMilli   RMS frame-to-frame pointer movement while the hand is held still (×1000, normalized),
  *                     median across holds (one odd hold can't swing it; holdJitterMaxMilli shows the worst)
  *   holdSpreadMilli   how far the pointer wanders from where it rests during a hold (×1000), median across holds
- *   falseGrabs        grabs that started during rest (after its first 0.3 s, so a release settling isn't one)
+ *   falseGrabs        grabs that started while aiming or at rest (after a window's first 0.3 s, so a release
+ *                     settling isn't one), split as falseGrabsAim / falseGrabsRest
+ *   unintendedCloses  close / dismiss actions fired inside any labelled window (none of them asks for one; an
+ *                     open palm held to aim can trip an open-palm-hold close)
  *   byCondition       missed / taken per hand and nearFace
  */
 import { SCORER_VERSION, extractTraceTimeSec, gradeOf } from "../in-out-matcher.mjs";
 
 export const id = "drag";
 
-const KIND = { grab: "grab", drag: "grab", hold: "hold", place: "hold", rest: "rest" };
+const KIND = { grab: "grab", drag: "grab", hold: "hold", place: "hold", aim: "aim", open: "aim", rest: "rest" };
 const TAKE_HOLD_SEC = 0.6;
 const REST_GRACE_SEC = 0.3;
 const DROP_MIN_SEC = 0.1;
@@ -45,6 +50,7 @@ function frames(traceRows) {
       block: r.blockReason || null,
       hands: Number(r.handsCount ?? (Array.isArray(r.hands) ? r.hands.length : 0)),
       p: r.pointerNorm && typeof r.pointerNorm.x === "number" ? r.pointerNorm : null,
+      closeSeq: Number(r.deselectSeq ?? r.dismissSeq ?? 0),
     });
   }
   return out.sort((a, b) => a.t - b.t);
@@ -113,19 +119,31 @@ export function score({ traceRows, eventsJson = null }) {
   const grabs = wins.filter((w) => w.kind === "grab");
   const holds = wins.filter((w) => w.kind === "hold");
   const rests = wins.filter((w) => w.kind === "rest");
+  const aims = wins.filter((w) => w.kind === "aim");
   const base = { scorer: id, scorerVersion: SCORER_VERSION, labelMode: "event_windows" };
-  if (!grabs.length && !holds.length && !rests.length) {
-    return { ...base, composite: null, grade: null, metrics: { frames: fs.length }, coverage: { grab: false, hold: false, rest: false } };
+  if (!grabs.length && !holds.length && !rests.length && !aims.length) {
+    return { ...base, composite: null, grade: null, metrics: { frames: fs.length }, coverage: { grab: false, hold: false, aim: false, rest: false } };
   }
   const g = grabs.map((w) => ({ w, r: grabResult(w, fs) }));
   const h = holds.map((w) => ({ w, r: holdResult(w, fs) }));
-  let falseGrabs = 0;
+  let falseGrabsRest = 0;
+  let falseGrabsAim = 0;
   let restActiveFrames = 0;
-  for (const w of rests) {
-    // A grab still releasing as the rest begins isn't a new grab: only onsets after a short grace count.
+  for (const w of [...rests, ...aims]) {
+    // A grab still releasing as the window begins isn't a new grab: only onsets after a short grace count.
     const inside = within(fs, w.startSec, w.endSec);
     restActiveFrames += inside.filter((f) => f.active && f.t >= w.startSec + REST_GRACE_SEC).length;
-    for (let i = 1; i < inside.length; i++) if (inside[i].t >= w.startSec + REST_GRACE_SEC && inside[i].active && !inside[i - 1].active) falseGrabs++;
+    let n = 0;
+    for (let i = 1; i < inside.length; i++) if (inside[i].t >= w.startSec + REST_GRACE_SEC && inside[i].active && !inside[i - 1].active) n++;
+    if (w.kind === "aim") falseGrabsAim += n;
+    else falseGrabsRest += n;
+  }
+  const falseGrabs = falseGrabsRest + falseGrabsAim;
+  // Nothing in a drag study asks for a close: every close fired inside a labelled window is unintended.
+  let unintendedCloses = 0;
+  for (const w of wins) {
+    const inside = within(fs, w.startSec, w.endSec);
+    for (let i = 1; i < inside.length; i++) if (inside[i].closeSeq > inside[i - 1].closeSeq) unintendedCloses += inside[i].closeSeq - inside[i - 1].closeSeq;
   }
   const taken = g.filter((x) => x.r.took).length;
   const takeHoldRate = grabs.length ? (taken / grabs.length) * 100 : null;
@@ -149,7 +167,7 @@ export function score({ traceRows, eventsJson = null }) {
   const composite =
     takeHoldRate === null
       ? null
-      : round(Math.max(0, Math.min(100, takeHoldRate - Math.min(30, 20 * dropsPerGrab) - Math.min(20, 2 * (holdJitterMilli ?? 0)) - Math.min(20, 5 * falseGrabs))));
+      : round(Math.max(0, Math.min(100, takeHoldRate - Math.min(30, 20 * dropsPerGrab) - Math.min(20, 2 * (holdJitterMilli ?? 0)) - Math.min(20, 5 * falseGrabs) - Math.min(20, 5 * unintendedCloses))));
   const result = {
     ...base,
     composite,
@@ -168,11 +186,15 @@ export function score({ traceRows, eventsJson = null }) {
       holdSpreadMilli: round(median(spr), 2),
       holdSpreadMaxMilli: round(spr.length ? Math.max(...spr) : null, 2),
       falseGrabs,
+      falseGrabsAim,
+      falseGrabsRest,
+      unintendedCloses,
+      aims: aims.length,
       restActiveFrames,
       blockReasons,
       byCondition,
     },
-    coverage: { grab: grabs.length > 0, hold: holds.length > 0, rest: rests.length > 0 },
+    coverage: { grab: grabs.length > 0, hold: holds.length > 0, aim: aims.length > 0, rest: rests.length > 0 },
     rows: [
       ...g.map(({ w, r }) => ({
         kind: "grab",
@@ -236,7 +258,18 @@ export function diagnose(result) {
     out.push({ layer: "signal", evidence: `The pointer moves ${m.holdJitterMilli} (×1000 per frame, RMS) while the hand is held still.`, try: "Smoothing while grabbed: a settings axis on the kinematic filter; if smoothing adds too much lag, a code candidate (deadband / adaptive filter while pinched)." });
   }
   if (m.falseGrabs) {
-    out.push({ layer: "limit", evidence: `${m.falseGrabs} grab(s) started during rest.`, try: "Raise the pinch threshold or require a short dwell before grabbing." });
+    out.push({
+      layer: "limit",
+      evidence: `${m.falseGrabs} grab(s) started while not pinching (${m.falseGrabsAim ?? 0} while aiming, ${m.falseGrabsRest ?? 0} at rest).`,
+      try: "Raise the pinch threshold or require a short dwell before grabbing.",
+    });
+  }
+  if (m.unintendedCloses) {
+    out.push({
+      layer: "logic",
+      evidence: `${m.unintendedCloses} close/dismiss action(s) fired, and nothing in this study asked for one.`,
+      try: "Binding conflict: if close is an open-palm hold, aiming with an open palm can trip it. Try close on swipe-away, or off, as a bindings/settings axis.",
+    });
   }
   return out;
 }
