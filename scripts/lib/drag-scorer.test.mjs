@@ -67,8 +67,24 @@ describe("drag scorer", () => {
     assert.equal(diagnose({ metrics: {} }).length, 0);
   });
 
-  it("grabs during rest are false grabs", () => {
+  it("grabs during rest are false grabs, but a release still settling as the rest begins isn't", () => {
     const r = score({ traceRows: trace((t) => t >= 14 && t <= 14.5), eventsJson: gold });
     assert.equal(r.metrics.falseGrabs, 1);
+    const settling = score({ traceRows: trace((t) => t >= 12.5 && t <= 13.2), eventsJson: gold });
+    assert.equal(settling.metrics.falseGrabs, 0);
+  });
+
+  it("one odd hold doesn't swing the hold numbers (median), and the worst is still shown", () => {
+    const holds = {
+      windows: [
+        { kind: "grab", startSec: 1, endSec: 12 },
+        { kind: "hold", startSec: 2, endSec: 3 },
+        { kind: "hold", startSec: 5, endSec: 6 },
+        { kind: "hold", startSec: 8, endSec: 9 },
+      ],
+    };
+    const r = score({ traceRows: trace((t) => t >= 1 && t <= 12, () => null, (t) => (t >= 8 && t <= 9 ? 0.02 : 0.0005)), eventsJson: holds });
+    assert.ok(r.metrics.holdJitterMilli < 2, String(r.metrics.holdJitterMilli));
+    assert.ok(r.metrics.holdJitterMaxMilli > 20);
   });
 });

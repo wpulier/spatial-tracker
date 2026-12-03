@@ -162,8 +162,27 @@ def _normalize_definition(spec: dict[str, Any]) -> dict[str, Any]:
             "mode": label_mode,
             "kinds": [str(k).strip().lower() for k in (labels.get("kinds") or ["select", "dismiss"]) if str(k).strip()],
             "howTo": str(labels.get("howTo") or "").strip() or None,
+            # Per-window attributes the labelling page lets a person set, e.g. {"hand": ["left", "right"], "nearFace": "boolean"}.
+            "attributes": _label_attributes(labels.get("attributes")),
         },
     }
+
+
+def _label_attributes(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for name, spec in raw.items():
+        key = str(name).strip()
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_]{0,31}$", key):
+            raise ValueError(f"labels.attributes: bad attribute name {name!r}")
+        if spec == "boolean":
+            out[key] = "boolean"
+        elif isinstance(spec, list) and spec and all(isinstance(v, str) and v.strip() for v in spec):
+            out[key] = [v.strip() for v in spec][:12]
+        else:
+            raise ValueError(f'labels.attributes.{key} must be "boolean" or a list of options')
+    return out or None
 
 
 def create_study(vault_root: Path, spec: dict[str, Any], *, by: str = "") -> dict[str, Any]:

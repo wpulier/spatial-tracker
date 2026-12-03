@@ -17,9 +17,10 @@
  *   medianTakeHoldMs  pinch → app grabbing
  *   missedGrabs       grabs never taken, with the block reasons seen while the pinch was refused
  *   drops             grabbing → not grabbing inside a pinch (≥100 ms), i.e. the drag let go on its own
- *   holdJitterMilli   RMS frame-to-frame pointer movement while the hand is held still (×1000, normalized)
- *   holdSpreadMilli   how far the pointer wanders from where it rests during a hold (max, ×1000)
- *   falseGrabs        grabs that started during rest
+ *   holdJitterMilli   RMS frame-to-frame pointer movement while the hand is held still (×1000, normalized),
+ *                     median across holds (one odd hold can't swing it; holdJitterMaxMilli shows the worst)
+ *   holdSpreadMilli   how far the pointer wanders from where it rests during a hold (×1000), median across holds
+ *   falseGrabs        grabs that started during rest (after its first 0.3 s, so a release settling isn't one)
  *   byCondition       missed / taken per hand and nearFace
  */
 import { SCORER_VERSION, extractTraceTimeSec, gradeOf } from "../in-out-matcher.mjs";
@@ -28,6 +29,7 @@ export const id = "drag";
 
 const KIND = { grab: "grab", drag: "grab", hold: "hold", place: "hold", rest: "rest" };
 const TAKE_HOLD_SEC = 0.6;
+const REST_GRACE_SEC = 0.3;
 const DROP_MIN_SEC = 0.1;
 
 function frames(traceRows) {
@@ -120,10 +122,10 @@ export function score({ traceRows, eventsJson = null }) {
   let falseGrabs = 0;
   let restActiveFrames = 0;
   for (const w of rests) {
+    // A grab still releasing as the rest begins isn't a new grab: only onsets after a short grace count.
     const inside = within(fs, w.startSec, w.endSec);
-    restActiveFrames += inside.filter((f) => f.active).length;
-    for (let i = 1; i < inside.length; i++) if (inside[i].active && !inside[i - 1].active) falseGrabs++;
-    if (inside[0]?.active) falseGrabs++;
+    restActiveFrames += inside.filter((f) => f.active && f.t >= w.startSec + REST_GRACE_SEC).length;
+    for (let i = 1; i < inside.length; i++) if (inside[i].t >= w.startSec + REST_GRACE_SEC && inside[i].active && !inside[i - 1].active) falseGrabs++;
   }
   const taken = g.filter((x) => x.r.took).length;
   const takeHoldRate = grabs.length ? (taken / grabs.length) * 100 : null;
@@ -142,7 +144,7 @@ export function score({ traceRows, eventsJson = null }) {
     }
   }
   for (const c of Object.values(byCondition)) c.takeHoldRate = round((c.taken / c.grabs) * 100, 1);
-  const holdJitterMilli = jit.length ? jit.reduce((a, b) => a + b, 0) / jit.length : null;
+  const holdJitterMilli = median(jit);
   const dropsPerGrab = grabs.length ? drops / grabs.length : 0;
   const composite =
     takeHoldRate === null
@@ -162,7 +164,9 @@ export function score({ traceRows, eventsJson = null }) {
       dropsPerGrab: round(dropsPerGrab, 3),
       holds: holds.length,
       holdJitterMilli: round(holdJitterMilli, 3),
-      holdSpreadMilli: round(spr.length ? Math.max(...spr) : null, 2),
+      holdJitterMaxMilli: round(jit.length ? Math.max(...jit) : null, 3),
+      holdSpreadMilli: round(median(spr), 2),
+      holdSpreadMaxMilli: round(spr.length ? Math.max(...spr) : null, 2),
       falseGrabs,
       restActiveFrames,
       blockReasons,
