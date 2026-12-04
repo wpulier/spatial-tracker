@@ -277,6 +277,20 @@ class TestRuns(unittest.TestCase):
         self.assertEqual(self._call(port, "POST", f"{base}/requests/r9/attach", {"clipId": cid})["_status"], 400)
         log = (self.vault_dir / "projects" / "telescope" / "motor" / "select-dismiss" / "log.jsonl").read_text()
         self.assertIn('"attached": true', log)
+        # A request can want several takes; a false start is left out with a reason and stops counting.
+        self.assertTrue(self._call(port, "POST", f"{base}/requests/{rid}/edit", {"takes": 2, "by": "test"})["ok"])
+        loop = {x["id"]: x for x in self._call(port, "GET", f"{base}/record.json")["loop"]}
+        self.assertEqual((loop["footage"]["state"], loop["footage"]["todo"]), ("you", f"Record {rid}: take 2 of 2"))
+        self.assertEqual(self._call(port, "POST", f"{base}/requests/{rid}/exclude", {"clipId": cid, "by": "test"})["_status"], 400, "needs a reason")
+        out = self._call(port, "POST", f"{base}/requests/{rid}/exclude", {"clipId": cid, "reason": "false start: the app lagged", "by": "test"})
+        self.assertEqual((out["request"]["clips"], out["request"]["excluded"][0]["clip"]), ([], cid))
+        loop = {x["id"]: x for x in self._call(port, "GET", f"{base}/record.json")["loop"]}
+        self.assertEqual(loop["footage"]["todo"], f"Record {rid}: take 1 of 2")
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        conn.request("GET", f"{base}/index.html")
+        page = conn.getresponse().read().decode()
+        conn.close()
+        self.assertIn("Not used: false start: the app lagged", page)
 
     def test_labels_may_trim_the_recording_to_its_usable_footage(self) -> None:
         port = self._serve()

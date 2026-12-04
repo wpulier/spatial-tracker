@@ -939,12 +939,17 @@ def render_study_page(rec: dict[str, Any]) -> str:
         '<ul class="issues">' + "".join("<li>" + esc(n) + "</li>" for n in notes) + "</ul>" if notes else '<p class="muted">You\'re asked after each recording.</p>'
     ) + "</section>"
     gym = bool(doc.get("defaultsTarget"))
+    def _take_line(r: dict[str, Any]) -> str:
+        want, got = int(r.get("takes") or 1), len(r.get("clips") or [])
+        return f": take {got + 1} of {want}" if want > 1 else ""
+
     needed = "".join(
-        '<div class="needed"><div><b>Record ' + esc(r["id"]) + "</b><p>" + esc(r["ask"]) + "</p></div>"
+        '<div class="needed"><div><b>Record ' + esc(r["id"]) + esc(_take_line(r)) + "</b><p>" + esc(r["ask"]) + "</p></div>"
         + ('<a class="btn primary" href="' + esc(f"/studio/?tab=gym&study={doc['projectId']}/{doc['surface']}/{doc['id']}&request={r['id']}") + '">Open Studio</a>' if gym else "") + "</div>"
         for r in rec["requests"]
-        if r["state"] == "open"
+        if r["state"] != "closed" and len(r.get("clips") or []) < int(r.get("takes") or 1)
     )
+    left_out = {x["clip"]: x["reason"] for r in rec["requests"] for x in r.get("excluded") or []}
     clips = []
     for c in rec["clips"]:
         video = _clip_video(Path(c["dir"])) if c.get("dir") else None
@@ -957,7 +962,9 @@ def render_study_page(rec: dict[str, Any]) -> str:
         )
         clips.append(
             '<figure class="clip">' + ('<video src="footage/' + c["id"] + "/" + esc(video) + '" controls preload="metadata" playsinline></video>' if video else "")
-            + '<figcaption><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a> " + badge(st["status"], st.get("goldBy")) + act + "</figcaption></figure>"
+            + '<figcaption><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a> "
+            + ('<span class="muted small">Not used: ' + esc(left_out[c["id"]]) + "</span>" if c["id"] in left_out else badge(st["status"], st.get("goldBy")) + act)
+            + "</figcaption></figure>"
         )
     you += '<section class="h-sec"><h2>Footage</h2>' + needed + ('<div class="clips">' + "".join(clips) + "</div>" if clips else "") + "</section></div>"
 
