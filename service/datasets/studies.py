@@ -772,7 +772,184 @@ def _count_kinds(windows: list[Any]) -> dict[str, int]:
     return out
 
 
+# The QA loop a person walks through (docs/QA_STUDIES.md › The whole loop), as the pages show it.
+LOOP = [
+    ("goal", "Goal"),
+    ("win", "Win"),
+    ("footage", "Footage"),
+    ("labels", "Labels"),
+    ("results", "Results"),
+    ("ship", "Ship"),
+]
+
+VERDICT_WORDS = {
+    "PROVEN_BETTER": "Better, proven on fresh footage",
+    "BETTER_ON_SEEN_FOOTAGE": "Better, but only on footage already used",
+    "BETTER_FIRST_HALF_ONLY": "Better on one half only",
+    "NOT_BETTER": "Not better",
+    "WORSE": "Worse",
+    "NO_EFFECT": "No effect on this footage",
+    "NEEDS_SIM_LIVE": "Needs a live run to judge",
+    "BASELINE": "Current defaults",
+}
+
+
+def plain_change(text: Any) -> str:
+    """A config's settings without the recipe section prefixes (calibrationOverrides.pinchThreshold → pinchThreshold)."""
+    out = str(text or "")
+    for prefix in ("calibrationOverrides.", "interactionConfig.", "actionShapers.", "modelOverrides.", "actionBindings."):
+        out = out.replace(prefix, "")
+    return out
+
+
+def latest_result(rec: dict[str, Any]) -> dict[str, Any] | None:
+    """The most recent experiment run that still stands (not withdrawn): its configs, verdicts, and how it was judged."""
+    exps = [e for e in rec.get("experiments") or [] if not e.get("withdrawn")]
+    if not exps:
+        return None
+    last = exps[-1]
+    group = [e for e in exps if e.get("experimentId") == last.get("experimentId") and str(e.get("at") or "") >= _minus_seconds(str(last.get("at") or ""), 300)]
+    win = rec.get("win") or {}
+    configs = [
+        {
+            "label": plain_change(e.get("approach") or e.get("change")),
+            "verdict": e.get("verdict"),
+            "words": VERDICT_WORDS.get(str(e.get("verdict")), str(e.get("verdict") or "")),
+            "promotable": bool(e.get("promotable")),
+            "runId": (e.get("candidate") or {}).get("runId"),
+            "metrics": next((c.get("metrics") for c in e.get("clips") or [] if c.get("metrics")), None),
+        }
+        for e in group
+    ]
+    fresh = all((f or {}).get("fresh") for f in last.get("footage") or [{}]) if last.get("footage") else None
+    judged_by_win = bool(last.get("winConfirmed")) and win.get("status") == "confirmed" and last.get("winSha") == win.get("sha")
+    return {
+        "experimentId": last.get("experimentId"),
+        "at": last.get("at"),
+        "configs": configs,
+        "fresh": fresh,
+        "judgedByWin": judged_by_win,
+        "clips": [c.get("id") for c in last.get("clips") or []],
+    }
+
+
+def _minus_seconds(iso: str, sec: int) -> str:
+    try:
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    from datetime import timedelta
+
+    return (t - timedelta(seconds=sec)).astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Where the study stands in the QA loop, step by step: done, the person's turn ("you"), an agent's turn
+    ("agent"), or waiting on an earlier step. Each open step says the one thing to do next, in plain words."""
+    from .context import study_context
+
+    doc = rec["study"]
+    clips = rec.get("clips") or []
+    sc = study_context(doc)
+    st: dict[str, dict[str, Any]] = {}
+
+    def put(key: str, state: str, todo: str | None = None, href: str | None = None, detail: str | None = None, short: str | None = None) -> None:
+        st[key] = {"state": state, "todo": todo, "href": href or f"#{key}", "detail": detail, "short": short}
+
+    # 1. Goal
+    if "goal" in sc["missing"]:
+        put("goal", "you", "Say what this study should find out", short="Write the goal")
+    else:
+        put("goal", "done", detail=doc.get("question"))
+    # 2. Win
+    ws = (rec.get("win") or {}).get("status", "none")
+    if ws == "confirmed":
+        put("win", "done", detail=(rec.get("win") or {}).get("plain"))
+    elif ws == "none":
+        put("win", "agent", "Draft what counts as a win from the goal")
+    else:
+        put("win", "you", "Confirm what counts as a win" if ws == "draft" else "Confirm the changed win", short="Confirm the win")
+    # 3. Footage
+    open_reqs = rec.get("openRequests") or []
+    bad_replay = [
+        c for c in clips
+        for r in c.get("runs") or []
+        if r.get("kind") == "as-recorded" and r.get("tape") and (r.get("parity") or {}).get("status") not in (None, "exact")
+    ]
+    if open_reqs:
+        r = open_reqs[0]
+        put("footage", "you", f"Record the footage request {r['id']} asks for", detail=r.get("ask"), short=f"Record {r['id']}")
+    elif not clips:
+        put("footage", "you", "Record into this study", short="Record")
+    elif bad_replay:
+        put("footage", "agent", f"Find out why {bad_replay[0]['title']} doesn't replay exactly")
+    else:
+        put("footage", "done", detail=f"{len(clips)} recording{'s' if len(clips) != 1 else ''}")
+    # 4. Labels
+    pending = [c for c in clips if c["status"]["status"] != "VALID"]
+    if pending:
+        c = pending[0]
+        w = c.get("windows") or {}
+        lab = "footage/" + c["id"] + "/label.html"
+        if c["status"]["status"] == "INVALID":
+            put("labels", "you", f"Re-confirm the labels for {c['title']}", lab, short="Re-confirm labels")
+        elif c["status"]["labelMode"] == "unlabeled" or not w.get("total"):
+            put("labels", "agent", f"Draft and check the labels for {c['title']}")
+        elif w.get("confirmed", 0) < w.get("total", 0):
+            put("labels", "you", f"Review and confirm the labels for {c['title']}", lab, short="Confirm labels")
+        else:
+            put("labels", "you", f"Promote {c['title']} to gold", lab, detail="; ".join(c["status"]["reasons"][:2]), short="Promote to gold")
+    elif st["footage"]["state"] != "done":
+        put("labels", "waiting", detail="After the new recordings")
+    else:
+        put("labels", "done")
+    # 5. Results
+    res = latest_result(rec)
+    ready = all(st[k]["state"] == "done" for k in ("win", "footage", "labels"))
+    if not ready:
+        put("results", "waiting", detail="Once the win is confirmed and the footage is gold")
+    elif res and res["judgedByWin"] and all(cid in {c["id"] for c in clips if c["status"]["status"] == "VALID"} for cid in res["clips"]):
+        put("results", "done", detail=", ".join(f"{c['label']}: {c['words']}" for c in res["configs"] if c["verdict"] != "BASELINE"))
+    else:
+        put("results", "agent", "Run the experiment on the gold footage")
+    # 6. Ship
+    promoted = [e for e in rec.get("log") or [] if e.get("event") == "note" and str(e.get("text") or "").startswith("Promoted run ")]
+    winner = next((c for c in (res or {}).get("configs") or [] if c["promotable"]), None) if st["results"]["state"] == "done" else None
+    if winner and not any(f"Promoted run {winner['runId']} " in str(e.get("text")) for e in promoted):
+        put("ship", "you", f"Decide whether to promote: {winner['label']}", detail=winner["words"], short="Decide on promoting")
+    elif winner:
+        put("ship", "done", detail=f"Promoted {winner['label']}")
+    elif st["results"]["state"] == "done":
+        put("ship", "waiting", detail="Nothing proven better yet, so nothing to promote")
+    else:
+        put("ship", "waiting")
+    out = []
+    current_found = False
+    for i, (key, label) in enumerate(LOOP, 1):
+        s = st[key]
+        current = not current_found and s["state"] != "done"
+        current_found = current_found or current
+        out.append({"id": key, "n": i, "label": label, "current": current, **s})
+    return out
+
+
 def study_record(d: Path) -> dict[str, Any]:
+    rec = _study_record(d)
+    # The leaderboard leaves out runs whose latest logged result was withdrawn (they stay in the log, marked).
+    latest_by_run: dict[str, dict[str, Any]] = {}
+    for e in rec["experiments"]:
+        rid = (e.get("candidate") or {}).get("runId") or next((c.get("runId") for c in e.get("clips") or [] if c.get("runId")), None)
+        if rid:
+            latest_by_run[rid] = e
+    withdrawn = {rid for rid, e in latest_by_run.items() if e.get("withdrawn")}
+    rec["withdrawnRuns"] = sorted(withdrawn)
+    if withdrawn:
+        rec["leaderboard"] = [b for b in rec.get("leaderboard") or [] if b.get("runId", b.get("id")) not in withdrawn]
+    rec["loop"] = loop_steps(rec)
+    return rec
+
+
+def _study_record(d: Path) -> dict[str, Any]:
     doc = load_study(d)
     if doc is None:
         raise FileNotFoundError(f"No study at {d}")
@@ -868,6 +1045,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "clipCount": len(rec["clips"]),
                 "openRequests": rec["openRequests"],
                 "activeRequests": rec["activeRequests"],
+                "loop": rec.get("loop"),
                 "experimentCount": len(rec["experiments"]),
                 "latestInsight": latest,
                 "labelKinds": (doc.get("labels") or {}).get("kinds") or [],

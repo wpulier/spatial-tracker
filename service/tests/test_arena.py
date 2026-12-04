@@ -309,6 +309,46 @@ class TestArena(unittest.TestCase):
         fresh = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
         self.assertNotIn("changed since", fresh["error"], "same defaults as the experiment saw: only the arena blocks it")
 
+    def test_every_page_shows_the_loop_and_the_one_thing_the_person_should_do_next(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+
+        def steps() -> dict:
+            return {x["id"]: x for x in self._call(port, "GET", f"{GYM}/record.json")["loop"]}
+
+        st = steps()
+        self.assertEqual([x for x in st], ["goal", "win", "footage", "labels", "results", "ship"])
+        self.assertEqual((st["goal"]["state"], st["goal"]["current"]), ("you", True), "no goal yet: that's the person's first step")
+        self.assertEqual(st["win"]["state"], "agent", "the agent drafts the win")
+        self.assertEqual(st["footage"]["state"], "done")
+        self.assertEqual(st["labels"]["state"], "agent", "nothing labelled yet: the agent drafts and checks first")
+        self.assertEqual(st["results"]["state"], "waiting")
+
+        self._call(port, "POST", f"{GYM}/definition", {"question": "Do clicks land when I pinch?", "success": "Every pinch clicks once"})
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "by": "agent:test"})
+        st = steps()
+        self.assertEqual((st["goal"]["state"], st["win"]["state"], st["win"]["current"], st["win"]["short"]), ("done", "you", True, "Confirm the win"))
+        page = self._call(port, "GET", f"{GYM}/index.html")["text"]
+        self.assertIn('<ol class="loop"', page)
+        self.assertIn('aria-current="step"', page)
+        self.assertIn(">Your turn<", page)
+        self.assertIn('class="btn primary turn" href="#win">Confirm the win<', page)
+        # A drafted label asks the person to confirm it, on its labelling page.
+        self._call(port, "POST", f"/api/datasets/{cid}/events", {"draftedFrom": ["raw.mp4"], "windows": [{"kind": "select", "startSec": 1.0, "endSec": 1.4, "confirmed": False, "draftedBy": "agent:test"}]})
+        st = steps()
+        self.assertEqual((st["labels"]["state"], st["labels"]["href"]), ("you", f"footage/{cid}/label.html"))
+        # The recording's two pages carry the same loop, each step linking back to the study page.
+        clip = (sd / "footage" / cid / "clip.html").read_text()
+        self.assertIn('<ol class="loop"', clip)
+        self.assertIn('href="../../index.html#win"', clip)
+        label = self._call(port, "GET", f"{GYM}/footage/{cid}/label.html")["text"]
+        self.assertIn('<ol class="loop"', label)
+        # The screen's index puts the studies waiting on the person first, with their next step.
+        index = self._call(port, "GET", "/api/studies/tracker/gym/index.html")["text"]
+        self.assertIn("1 of 1 study needs you", index)
+        self.assertIn('href="solo-hands/index.html#win">Confirm the win<', index)
+
     def test_what_counts_as_a_win_is_drafted_by_an_agent_confirmed_by_a_person_and_gates_promotion(self) -> None:
         port = self._serve()
         cid = self._record_gym(port)
