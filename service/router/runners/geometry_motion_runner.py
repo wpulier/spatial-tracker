@@ -220,6 +220,7 @@ class GeometryMotionRunner:
         self._track_ids: list[int] = []
         self._next_pt_id = 1
         self._trails: dict[int, deque[dict[str, float]]] = {}
+        self._last_binary_planes: list[tuple[dict[str, Any], bytes]] = []
 
     def _get_neuflow_session(self) -> Any:
         if self._neuflow_sess is not None or self._neuflow_failed:
@@ -771,9 +772,10 @@ class GeometryMotionRunner:
         }
 
     def run_neuflow_onnx(
-        self, img_bgr: Any, *, include_physics: bool = False
+        self, img_bgr: Any, *, include_physics: bool = False, emit_binary: bool = False
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         """Runs genuine NeuFlow v2 ONNX optical flow; returns (None, []) when weights are absent."""
+        self._last_binary_planes = []
         sess = self._get_neuflow_session()
         if sess is None:
             return None, []
@@ -842,6 +844,24 @@ class GeometryMotionRunner:
         }
         if include_physics:
             out_flow.update(_compute_flow_physics(vectors, cols, rows))
+        if emit_binary:
+            flow_norm = np.stack(
+                (flow[..., 0] / max(1.0, float(fw)), flow[..., 1] / max(1.0, float(fh))),
+                axis=-1,
+            ).astype(np.float32)
+            flow_hq = cv2.resize(flow_norm, (128, 72), interpolation=cv2.INTER_AREA).astype(np.float16)
+            self._last_binary_planes.append(
+                (
+                    {
+                        "kind": "flow",
+                        "width": 128,
+                        "height": 72,
+                        "format": "rg16f",
+                        "engineId": "backend:neuflow-v2",
+                    },
+                    np.ascontiguousarray(flow_hq).tobytes(),
+                )
+            )
         return out_flow, []
 
     def run_optical_flow_and_points(
@@ -851,9 +871,11 @@ class GeometryMotionRunner:
         *,
         max_points: int = 20,
         include_physics: bool = False,
+        emit_binary: bool = False,
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         if engine_id == "backend:neuflow-v2":
-            return self.run_neuflow_onnx(img_bgr, include_physics=include_physics)
+            return self.run_neuflow_onnx(img_bgr, include_physics=include_physics, emit_binary=emit_binary)
+        self._last_binary_planes = []
 
         import cv2
         import numpy as np
@@ -919,6 +941,21 @@ class GeometryMotionRunner:
         }
         if include_physics:
             motion_flow.update(_compute_flow_physics(vectors, cols, rows))
+        if emit_binary:
+            flow_norm = np.stack((flow[..., 0] / 160.0, flow[..., 1] / 90.0), axis=-1).astype(np.float32)
+            flow_hq = cv2.resize(flow_norm, (128, 72), interpolation=cv2.INTER_AREA).astype(np.float16)
+            self._last_binary_planes.append(
+                (
+                    {
+                        "kind": "flow",
+                        "width": 128,
+                        "height": 72,
+                        "format": "rg16f",
+                        "engineId": "backend:opencv-flow-lk",
+                    },
+                    np.ascontiguousarray(flow_hq).tobytes(),
+                )
+            )
 
         tracked: list[dict[str, Any]] = []
         if self._prev_track_pts is None or len(self._prev_track_pts) < 6:

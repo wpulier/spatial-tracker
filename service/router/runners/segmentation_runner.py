@@ -32,7 +32,9 @@ class SegmentationRunner:
         self._failed: set[str] = set()
         # Recurrent hidden states for RobustVideoMatting (r1, r2, r3, r4)
         self._rvm_rec: list[Any] | None = None
+        self._rvm_shape_key: tuple[int, int, float, str] | None = None
         self._prev_alpha: Any = None
+        self._last_binary_planes: list[tuple[dict[str, Any], bytes]] = []
 
     def _get_session(self, filename: str) -> Any:
         if filename in self._failed:
@@ -60,24 +62,33 @@ class SegmentationRunner:
                 return None
 
     def run_rvm(
-        self, img_bgr: Any, *, downsample_ratio: float = 0.5, include_fgr: bool = False
+        self,
+        img_bgr: Any,
+        *,
+        downsample_ratio: float = 0.5,
+        include_fgr: bool = False,
+        emit_binary: bool = False,
     ) -> dict[str, Any] | None:
         """Runs RobustVideoMatting ONNX with recurrent temporal memory for silky hair-level alpha."""
+        self._last_binary_planes = []
         sess = self._get_session("rvm_mobilenetv3_fp32.onnx") or self._get_session("rvm_mobilenetv3_fp16.onnx")
         if sess is None:
             return None
         import cv2
         import numpy as np
 
-        rgb = cv2.cvtColor(cv2.resize(img_bgr, (384, 216), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+        in_w, in_h = 384, 216
+        rgb = cv2.cvtColor(cv2.resize(img_bgr, (in_w, in_h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
         src = np.transpose(rgb.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
         dtype = np.float16 if "float16" in str(sess.get_inputs()[0].type) else np.float32
         src = src.astype(dtype)
 
-        if self._rvm_rec is None:
-            self._rvm_rec = [np.zeros((1, 1, 1, 1), dtype=dtype) for _ in range(4)]
-
         eff_ds = max(0.2, min(0.75, float(downsample_ratio)))
+        shape_key = (in_w, in_h, round(eff_ds, 3), str(dtype))
+        if self._rvm_rec is None or self._rvm_shape_key != shape_key:
+            self._rvm_rec = [np.zeros((1, 1, 1, 1), dtype=dtype) for _ in range(4)]
+            self._rvm_shape_key = shape_key
+
         downsample = np.array([eff_ds], dtype=np.float32)
         feed: dict[str, Any] = {
             sess.get_inputs()[0].name: src,
@@ -93,6 +104,23 @@ class SegmentationRunner:
         pha = np.squeeze(outs[1]).astype(np.float32)
         if len(outs) >= 6:
             self._rvm_rec = [outs[2], outs[3], outs[4], outs[5]]
+
+        if emit_binary:
+            pha_hq = np.clip(np.round(np.clip(pha, 0.0, 1.0) * 255.0), 0, 255).astype(np.uint8)
+            hq_h, hq_w = pha_hq.shape[:2]
+            self._last_binary_planes.append(
+                (
+                    {
+                        "kind": "segAlpha",
+                        "width": int(hq_w),
+                        "height": int(hq_h),
+                        "format": "r8",
+                        "engineId": "backend:rvm",
+                        "meta": {"isAlphaMatte": True},
+                    },
+                    np.ascontiguousarray(pha_hq).tobytes(),
+                )
+            )
 
         small = cv2.resize(np.clip(pha, 0.0, 1.0), (128, 72), interpolation=cv2.INTER_AREA)
         grid = np.clip(np.round(small * 255.0), 0, 255).astype(np.uint8)
@@ -111,6 +139,20 @@ class SegmentationRunner:
                 if fgr.ndim == 3 and fgr.shape[0] == 3:
                     fgr = np.transpose(fgr, (1, 2, 0))
                 fgr_u8 = np.clip(np.round(fgr * 255.0), 0, 255).astype(np.uint8)
+                if emit_binary:
+                    fh, fw = fgr_u8.shape[:2]
+                    self._last_binary_planes.append(
+                        (
+                            {
+                                "kind": "segFgr",
+                                "width": int(fw),
+                                "height": int(fh),
+                                "format": "rgb8",
+                                "engineId": "backend:rvm",
+                            },
+                            np.ascontiguousarray(fgr_u8).tobytes(),
+                        )
+                    )
                 fgr_bgr = cv2.cvtColor(cv2.resize(fgr_u8, (128, 72), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR)
                 ok_enc, buf = cv2.imencode(".jpg", fgr_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
                 if ok_enc:

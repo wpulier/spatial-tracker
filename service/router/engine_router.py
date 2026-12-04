@@ -26,6 +26,7 @@ import time
 from typing import Any
 
 from router.builtin_plugins import register_builtin_plugins
+from router.field_codec import pack_stfd_packet, strip_dense_base64
 from router.hand_geometry import enrich_hands_list
 from router.hub_logs import get_hub_logs
 from router.manifest_loader import MANIFEST_MODALITIES
@@ -436,6 +437,15 @@ class PerceptionRouter:
         self._worker_thread: threading.Thread | None = None
         self._vmc_bridge: Any = None
         self._broadcast_listeners: list[Any] = []
+        self._frame_variant_listeners: list[Any] = []
+        self._binary_field_listeners: list[Any] = []
+        self._ws_sub_summary: dict[str, Any] = {
+            "wantsBinaryFields": False,
+            "fieldsClients": 0,
+            "anyOmitLegacyBase64": False,
+            "anyFullJsonFrames": True,
+            "fieldSpecs": {},
+        }
         self._apple_vision = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
         # Dedicated CoreML depth worker so medium-lane da2-coreml (34ms) never holds
         # self._apple_vision._lock behind fast-lane apple-vision-hands (16ms)!
@@ -1196,6 +1206,7 @@ class PerceptionRouter:
             req_tasks=ctx.req_tasks,
             model_params=worker_model_params,
             requested_signals=ctx.requested_signals,
+            field_profile=ctx.field_profile,
         )
         if not resp.get("ok"):
             raise MlWorkerError(str(resp.get("error") or f"Worker inference failed for {plugin.id}"))
@@ -2150,12 +2161,44 @@ class PerceptionRouter:
         with self._lock:
             self._subscribers.discard(q)
 
-    def _broadcast(self, frame: dict[str, Any]) -> None:
-        serialized = json.dumps(frame, separators=(",", ":"))
+    def add_frame_variant_listener(self, cb: Any) -> None:
+        with self._lock:
+            self._frame_variant_listeners.append(cb)
+
+    def add_binary_field_listener(self, cb: Any) -> None:
+        with self._lock:
+            self._binary_field_listeners.append(cb)
+
+    def update_ws_subscriptions(self, summary: dict[str, Any]) -> None:
+        if not isinstance(summary, dict):
+            return
+        with self._lock:
+            self._ws_sub_summary = dict(summary)
+
+    def get_active_field_profile(self) -> str:
+        with self._lock:
+            return "gpu-hq" if self._ws_sub_summary.get("wantsBinaryFields") else "legacy"
+
+    def _broadcast(
+        self,
+        frame: dict[str, Any],
+        binary_planes: list[tuple[dict[str, Any], bytes]] | None = None,
+    ) -> None:
         with self._lock:
             self._latest_frame = frame
             subs = list(self._subscribers)
             listeners = list(self._broadcast_listeners)
+            variant_listeners = list(self._frame_variant_listeners)
+            field_listeners = list(self._binary_field_listeners)
+            sub_summary = dict(self._ws_sub_summary)
+
+        any_omit_b64 = bool(sub_summary.get("anyOmitLegacyBase64"))
+        serialized = json.dumps(frame, separators=(",", ":"))
+        lean_serialized = (
+            json.dumps(strip_dense_base64(frame), separators=(",", ":"))
+            if any_omit_b64 and variant_listeners
+            else None
+        )
         for q in subs:
             try:
                 if q.full():
@@ -2171,8 +2214,35 @@ class PerceptionRouter:
                 cb(serialized)
             except Exception:
                 pass
+        for vcb in variant_listeners:
+            try:
+                vcb(serialized, lean_serialized)
+            except Exception:
+                pass
+        if binary_planes and field_listeners:
+            timing = frame.get("timing") if isinstance(frame.get("timing"), dict) else {}
+            try:
+                stfd_bytes = pack_stfd_packet(
+                    binary_planes,
+                    frame_seq=int(frame.get("frameSeq") or 0),
+                    source_frame_id=int(timing.get("sourceFrameId") or 0),
+                    capture_ts_ms=float(timing.get("captureTsMs") or frame.get("timestampMs") or 0),
+                )
+            except Exception:
+                stfd_bytes = b""
+            if stfd_bytes:
+                for fcb in field_listeners:
+                    try:
+                        fcb(stfd_bytes)
+                    except Exception:
+                        pass
 
-    def ingest_external_frame(self, patch: dict[str, Any]) -> dict[str, Any]:
+    def ingest_external_frame(
+        self,
+        patch: dict[str, Any],
+        *,
+        binary_planes: list[tuple[dict[str, Any], bytes]] | None = None,
+    ) -> dict[str, Any]:
         """Merges any SpatialFrame patch (POST /api/frame), including `customOutputs` & `routingStatus`."""
         with self._lock:
             self._seq += 1
@@ -2208,7 +2278,7 @@ class PerceptionRouter:
                 merged_t = dict(base.get("timingsMs") or {})
                 merged_t.update(patch["timingsMs"])
                 base["timingsMs"] = merged_t
-        self._broadcast(base)
+        self._broadcast(base, binary_planes=binary_planes)
         return {"ok": True, "frameSeq": base["frameSeq"]}
 
     def _ensure_zero_dce(self) -> Any:
@@ -2706,8 +2776,46 @@ class PerceptionRouter:
         source_frame_id: int | None = None,
         capture_ts_ms: float | None = None,
         video_frame_indexed: bool | None = None,
+        field_profile: str | None = None,
     ) -> dict[str, Any]:
-        """Synchronously runs requested perception plugins on a JPEG frame."""
+        patch, _planes = self.infer_jpeg_with_planes(
+            jpeg_bytes,
+            tasks=tasks,
+            engines=engines,
+            mirror_x=mirror_x,
+            edge_threshold=edge_threshold,
+            broadcast=broadcast,
+            dark_room_boost=dark_room_boost,
+            open_vocab_prompts=open_vocab_prompts,
+            model_params=model_params,
+            requested_signals=requested_signals,
+            helper_modalities=helper_modalities,
+            source_frame_id=source_frame_id,
+            capture_ts_ms=capture_ts_ms,
+            video_frame_indexed=video_frame_indexed,
+            field_profile=field_profile,
+        )
+        return patch
+
+    def infer_jpeg_with_planes(
+        self,
+        jpeg_bytes: bytes,
+        tasks: list[str] | None = None,
+        engines: dict[str, str] | None = None,
+        mirror_x: bool | None = None,
+        edge_threshold: int | None = None,
+        broadcast: bool = False,
+        dark_room_boost: bool | None = None,
+        open_vocab_prompts: list[str] | None = None,
+        model_params: dict[str, dict[str, Any]] | None = None,
+        requested_signals: list[str] | None = None,
+        helper_modalities: list[str] | None = None,
+        source_frame_id: int | None = None,
+        capture_ts_ms: float | None = None,
+        video_frame_indexed: bool | None = None,
+        field_profile: str | None = None,
+    ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], bytes]]]:
+        """Synchronously runs requested perception plugins and returns `(json_patch, binary_planes)`."""
         t0_infer_wall = time.perf_counter()
         self._last_jpeg = jpeg_bytes
         if not broadcast:
@@ -2906,6 +3014,11 @@ class PerceptionRouter:
 
         # 1. Stage-0 upstream operator isolation (runs ANE person-instances + body2d FIRST, masks bystanders!)
         helper_set_in = {str(m).strip() for m in (helper_modalities or []) if isinstance(m, str) and m.strip()}
+        eff_field_profile = (
+            str(field_profile).strip().lower()
+            if isinstance(field_profile, str) and field_profile.strip()
+            else self.get_active_field_profile()
+        )
         ctx = InferContext(
             raw_jpeg=jpeg_bytes,
             infer_jpeg=infer_bytes,
@@ -2918,6 +3031,7 @@ class PerceptionRouter:
             req_tasks=req_tasks,
             model_params=eff_model_params,
             requested_signals=eff_requested_signals,
+            field_profile=eff_field_profile,
         )
         stage0_internal_helpers = self._run_stage0_operator_isolation(
             ctx,
@@ -3027,10 +3141,25 @@ class PerceptionRouter:
                 "modalityFrames": mod_frames,
             }
 
-        if broadcast and patch["activeEngines"]:
-            self.ingest_external_frame(patch)
+        raw_binary_planes = patch.pop("_binaryPlanes", None)
+        binary_planes: list[tuple[dict[str, Any], bytes]] = (
+            raw_binary_planes if isinstance(raw_binary_planes, list) else []
+        )
+        if binary_planes and (source_frame_id is not None or capture_ts_ms is not None):
+            enriched_planes: list[tuple[dict[str, Any], bytes]] = []
+            for p_desc, p_bytes in binary_planes:
+                d = dict(p_desc)
+                if source_frame_id is not None:
+                    d.setdefault("sourceFrameId", int(source_frame_id))
+                if capture_ts_ms is not None:
+                    d.setdefault("captureTsMs", float(capture_ts_ms))
+                enriched_planes.append((d, p_bytes))
+            binary_planes = enriched_planes
 
-        return patch
+        if broadcast and patch["activeEngines"]:
+            self.ingest_external_frame(patch, binary_planes=binary_planes or None)
+
+        return patch, binary_planes
 
     def run_quick_benchmark(self) -> dict[str, Any]:
         """Runs a fast synthetic multi-domain self-benchmark across ready local plugins."""

@@ -169,6 +169,7 @@ class SotaRunnerPool:
         far_percentile: float = 98.0,
         input_size: int | None = None,
         include_normals: bool = False,
+        emit_binary: bool = False,
     ) -> dict[str, Any] | None:
         img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
         return (
@@ -180,6 +181,7 @@ class SotaRunnerPool:
                 far_percentile=far_percentile,
                 input_size=input_size,
                 include_normals=include_normals,
+                emit_binary=emit_binary,
             )
             if img is not None
             else None
@@ -236,13 +238,19 @@ class SotaRunnerPool:
         img_bgr: Any = None,
         rvm_downsample: float = 0.5,
         include_fgr: bool = False,
+        emit_binary: bool = False,
     ) -> dict[str, Any] | None:
         img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
         if img is None:
             return None
         if engine_id == "backend:birefnet-lite":
             return self.segmentation.run_birefnet(img)
-        return self.segmentation.run_rvm(img, downsample_ratio=rvm_downsample, include_fgr=include_fgr)
+        return self.segmentation.run_rvm(
+            img,
+            downsample_ratio=rvm_downsample,
+            include_fgr=include_fgr,
+            emit_binary=emit_binary,
+        )
 
     def run_sapiens_parts(self, jpeg_bytes: bytes, mirror_x: bool, *, img_bgr: Any = None) -> dict[str, Any] | None:
         img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
@@ -362,6 +370,7 @@ class SotaRunnerPool:
         img_bgr: Any = None,
         max_points: int = 20,
         include_physics: bool = False,
+        emit_binary: bool = False,
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         img = img_bgr if img_bgr is not None else self.decode_bgr(jpeg_bytes, mirror_x)
         return (
@@ -370,6 +379,7 @@ class SotaRunnerPool:
                 engine_id=engine_id,
                 max_points=max_points,
                 include_physics=include_physics,
+                emit_binary=emit_binary,
             )
             if img is not None
             else (None, [])

@@ -1210,6 +1210,9 @@ export class SpatialRuntimePipeline {
             }
             continue;
           }
+          const wantsGpuFields =
+            this.channel.getFieldBank().listenerCount() > 0 ||
+            this.requestedSignals.has("gpuFields");
           const meta = {
             tasks: item.plan.tasks,
             engines: item.plan.engines,
@@ -1223,9 +1226,14 @@ export class SpatialRuntimePipeline {
               item.plan.helperModalities.length > 0 ? item.plan.helperModalities : undefined,
             sourceFrameId: opts?.sourceFrameId,
             captureTsMs: opts?.captureTsMs ?? nowMs,
+            ...(wantsGpuFields ? { fieldProfile: "gpu-hq" as const } : {}),
             broadcast: false,
           };
-          const reqOpts = { signal: item.ctrl.signal, timeoutMs: LANE_TIMEOUT_MS[item.laneId] };
+          const reqOpts = {
+            signal: item.ctrl.signal,
+            timeoutMs: LANE_TIMEOUT_MS[item.laneId],
+            acceptStfd: wantsGpuFields,
+          };
           const reqPromise = blob
             ? this.serviceClient.inferFrameBinary(blob, meta, reqOpts)
             : fallbackDataUrl
@@ -1236,6 +1244,9 @@ export class SpatialRuntimePipeline {
               if (!item.ctrl.signal.aborted && res && res.ok) {
                 for (const mod of item.plan.modalities) {
                   this.laneErrors.delete(mod);
+                }
+                if (res.binaryFields && res.binaryFields.length > 0) {
+                  this.channel.getFieldBank().putMany(res.binaryFields, performance.now());
                 }
                 this.backendCache.applyLaneResponse(
                   item.plan.modalities,
@@ -2320,6 +2331,16 @@ export class SpatialRuntimePipeline {
       externalHands: backendSource?.hands,
       externalFace: backendSource?.face,
     });
+    if (browserRes?.binaryFields && browserRes.binaryFields.length > 0) {
+      this.channel.getFieldBank().putMany(
+        browserRes.binaryFields.map((bf) => ({
+          ...bf,
+          sourceFrameId: bf.sourceFrameId ?? sourceFrameId,
+          captureTsMs: bf.captureTsMs ?? captureTsMs,
+        })),
+        nowMs,
+      );
+    }
 
     const backendEnginesMap = (backendSource?.activeEngines ?? {}) as Record<string, string | undefined>;
     const pickBackend = (cat: CategoryId): boolean => {

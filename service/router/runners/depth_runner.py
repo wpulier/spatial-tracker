@@ -28,6 +28,8 @@ from router.hub_logs import record_runner_load_error
 
 GRID_W = 96
 GRID_H = 54
+HQ_GRID_W = 256
+HQ_GRID_H = 144
 
 
 @dataclass
@@ -47,6 +49,7 @@ class DepthRunner:
         self._torch_models: dict[str, tuple[Any, str]] = {}
         self._temporal: dict[str, _DepthTemporalState] = {}
         self._last_normals: dict[str, Any] | None = None
+        self._last_binary_planes: list[tuple[dict[str, Any], bytes]] = []
         self._last_precision: dict[str, str] = {}
 
     def _resolve_da2_file(self) -> Path | None:
@@ -174,10 +177,12 @@ class DepthRunner:
         near_percentile: float,
         far_percentile: float,
         include_normals: bool,
+        emit_binary: bool = False,
     ) -> dict[str, Any]:
         import cv2
         import numpy as np
 
+        self._last_binary_planes = []
         st = self._temporal.setdefault(engine_id, _DepthTemporalState())
         disp_small = cv2.resize(disparity_2d.astype(np.float32), (GRID_W, GRID_H), interpolation=cv2.INTER_AREA)
 
@@ -302,6 +307,59 @@ class DepthRunner:
             near_m = None
             far_m = None
 
+        if emit_binary:
+            disp_hq = cv2.resize(disparity_2d.astype(np.float32), (HQ_GRID_W, HQ_GRID_H), interpolation=cv2.INTER_AREA)
+            norm_hq = np.clip((disp_hq - float(st.lo_ema or 0.0)) / max(1e-5, float((st.hi_ema or 1.0) - (st.lo_ema or 0.0))), 0.0, 1.0).astype(np.float32)
+            norm_hq = cv2.bilateralFilter(norm_hq, d=5, sigmaColor=0.055, sigmaSpace=2.0)
+            depth_u16 = np.clip(np.round(norm_hq * 65535.0), 0, 65535).astype(np.uint16)
+            self._last_binary_planes.append(
+                (
+                    {
+                        "kind": "depth",
+                        "width": HQ_GRID_W,
+                        "height": HQ_GRID_H,
+                        "format": "r16u",
+                        "engineId": engine_id,
+                        "meta": {
+                            "mode": "metric" if is_metric else "relative",
+                            "subjectDepthNorm": round(center, 4),
+                            "subjectDepthM": center_m,
+                            "nearM": near_m,
+                            "farM": far_m,
+                        },
+                    },
+                    np.ascontiguousarray(depth_u16).tobytes(),
+                )
+            )
+            if include_normals:
+                gx_h = cv2.Sobel(norm_hq, cv2.CV_32F, 1, 0, ksize=3)
+                gy_h = cv2.Sobel(norm_hq, cv2.CV_32F, 0, 1, ksize=3)
+                nx_h = -gx_h * 3.8
+                ny_h = -gy_h * 3.8
+                nz_h = np.ones_like(nx_h, dtype=np.float32)
+                mag_h = np.sqrt(nx_h * nx_h + ny_h * ny_h + nz_h * nz_h) + 1e-6
+                rgb_norm_h = np.stack(
+                    (
+                        np.clip((nx_h / mag_h) * 0.5 + 0.5, 0.0, 1.0),
+                        np.clip((ny_h / mag_h) * 0.5 + 0.5, 0.0, 1.0),
+                        np.clip((nz_h / mag_h) * 0.5 + 0.5, 0.0, 1.0),
+                    ),
+                    axis=-1,
+                )
+                rgb_u8_h = np.clip(np.round(rgb_norm_h * 255.0), 0, 255).astype(np.uint8)
+                self._last_binary_planes.append(
+                    (
+                        {
+                            "kind": "normals",
+                            "width": HQ_GRID_W,
+                            "height": HQ_GRID_H,
+                            "format": "rgb8",
+                            "engineId": engine_id,
+                        },
+                        np.ascontiguousarray(rgb_u8_h).tobytes(),
+                    )
+                )
+
         return {
             "width": GRID_W,
             "height": GRID_H,
@@ -325,6 +383,7 @@ class DepthRunner:
         far_percentile: float = 98.0,
         input_size: int | None = None,
         include_normals: bool = False,
+        emit_binary: bool = False,
     ) -> dict[str, Any] | None:
         import numpy as np
 
@@ -365,6 +424,7 @@ class DepthRunner:
                 near_percentile=near_percentile,
                 far_percentile=far_percentile,
                 include_normals=include_normals,
+                emit_binary=emit_binary,
             )
 
         # 2. Real Depth Anything V3 Small ONNX (5D input [1, 1, 3, H, W], relative depth -> inverted disparity!)
@@ -396,6 +456,7 @@ class DepthRunner:
                 near_percentile=near_percentile,
                 far_percentile=far_percentile,
                 include_normals=include_normals,
+                emit_binary=emit_binary,
             )
 
         # 3. MoGe-2 Metric Geometry + Surface Normals ONNX (strictly requires moge2.onnx)
@@ -428,6 +489,7 @@ class DepthRunner:
                 near_percentile=near_percentile,
                 far_percentile=far_percentile,
                 include_normals=include_normals,
+                emit_binary=emit_binary,
             )
 
         # 4. Depth Anything V2 Small ONNX (prefers clean FP16 over INT8 quantized!)
@@ -462,6 +524,7 @@ class DepthRunner:
                 near_percentile=near_percentile,
                 far_percentile=far_percentile,
                 include_normals=include_normals,
+                emit_binary=emit_binary,
             )
 
         return None

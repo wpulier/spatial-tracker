@@ -5,6 +5,7 @@
  * safe to import from `@spatial-tracker/sdk/provider` at app root with <1 KB overhead.
  */
 
+import type { SpatialBinaryFieldEntry } from "../runtime/binary-field-codec";
 import type {
   ArenaHitContext,
   CategoryId,
@@ -100,6 +101,8 @@ export interface BrowserFramePatch {
   activeEngines?: Partial<Record<CategoryId, string>>;
   routingStatus?: Record<string, CategoryRoutingStatus>;
   timingsMs?: Record<string, number>;
+  /** Raw typed binary fields emitted directly by local browser WebGPU/WASM plugins (zero base64) */
+  binaryFields?: SpatialBinaryFieldEntry[];
 }
 
 export interface BrowserPluginContext {

@@ -25,6 +25,7 @@ import {
   type SpatialScene3DState,
   type SpatialWildlifeDocsState,
 } from "../protocol";
+import type { SpatialBinaryFieldEntry } from "../runtime/binary-field-codec";
 import type {
   BrowserEnginePlugin,
   BrowserEngineRuntimeInfo,
@@ -73,6 +74,7 @@ export interface BrowserFrameResult {
   activeEngines: Partial<Record<CategoryId, string>>;
   routingStatus: Record<string, CategoryRoutingStatus>;
   timingsMs: Record<string, number>;
+  binaryFields?: SpatialBinaryFieldEntry[];
 }
 
 type TasksVisionMod = typeof import("@mediapipe/tasks-vision");
@@ -635,6 +637,13 @@ export class BrowserPerceptionRouter {
       for (const [engId, ms] of Object.entries(patch.timingsMs)) {
         const isOnlyHelper = categories.every((c) => helperOnlyCats.has(c));
         if (!isOnlyHelper) out.timingsMs[engId] = ms;
+      }
+    }
+    if (patch.binaryFields && patch.binaryFields.length > 0) {
+      const isOnlyHelper = categories.every((c) => helperOnlyCats.has(c));
+      if (!isOnlyHelper) {
+        if (!out.binaryFields) out.binaryFields = [];
+        out.binaryFields.push(...patch.binaryFields);
       }
     }
 

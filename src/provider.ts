@@ -172,6 +172,23 @@ export {
   SKY_HAND_CLASSIC_PROFILE,
 } from "./protocol";
 export {
+  STFD_MAGIC,
+  STFD_MIME,
+  decodeStfdPacket,
+  encodeStfdPacket,
+  type BinaryFieldDescriptor,
+  type BinaryFieldFormat,
+  type BinaryFieldKind,
+  type DecodedStfdPacket,
+  type SpatialBinaryFieldEntry,
+  type StfdPacketHeader,
+} from "./runtime/binary-field-codec";
+export {
+  SpatialFieldBank,
+  type SpatialFieldBankListener,
+  type StoredBinaryFieldEntry,
+} from "./runtime/field-bank";
+export {
   VideoFrameSyncBuffer,
   predictKinematicPosition,
   resolveAnchorSourceFrameId,
