@@ -2188,7 +2188,7 @@ class PerceptionRouter:
                 "calibration3d", "preprocess", "acoustic", "affect", "biometrics",
                 "optics", "pointTrack", "grounding", "scene3d", "wildlifeDocs",
                 "avatar", "avatars", "bodyActions", "stageCalibration",
-                "controls", "compare",
+                "timing", "controls", "compare",
             ):
                 if key in patch:
                     base[key] = patch[key]
@@ -2703,8 +2703,12 @@ class PerceptionRouter:
         model_params: dict[str, dict[str, Any]] | None = None,
         requested_signals: list[str] | None = None,
         helper_modalities: list[str] | None = None,
+        source_frame_id: int | None = None,
+        capture_ts_ms: float | None = None,
+        video_frame_indexed: bool | None = None,
     ) -> dict[str, Any]:
         """Synchronously runs requested perception plugins on a JPEG frame."""
+        t0_infer_wall = time.perf_counter()
         self._last_jpeg = jpeg_bytes
         if not broadcast:
             self._last_http_infer_at = time.monotonic()
@@ -3000,6 +3004,29 @@ class PerceptionRouter:
             if self._ml_supervisor is not None:
                 self._ml_supervisor.sweep_idle(now_mono)
 
+        if source_frame_id is not None:
+            patch["sourceFrameId"] = int(source_frame_id)
+        if capture_ts_ms is not None:
+            patch["captureTsMs"] = float(capture_ts_ms)
+        if source_frame_id is not None or capture_ts_ms is not None:
+            infer_total_ms = round((time.perf_counter() - t0_infer_wall) * 1000.0, 2)
+            sfid = int(source_frame_id) if source_frame_id is not None else 0
+            cts = float(capture_ts_ms) if capture_ts_ms is not None else float(int(time.time() * 1000))
+            mod_frames: dict[str, dict[str, Any]] = {}
+            for cat, eng_id in (patch.get("activeEngines") or {}).items():
+                lat = patch.get("timingsMs", {}).get(eng_id) if isinstance(eng_id, str) else None
+                mod_frames[str(cat)] = {
+                    "sourceFrameId": sfid,
+                    "captureTsMs": cts,
+                    "latencyMs": round(float(lat), 2) if isinstance(lat, (int, float)) else infer_total_ms,
+                }
+            patch["timing"] = {
+                "sourceFrameId": sfid,
+                "captureTsMs": cts,
+                "videoFrameIndexed": bool(video_frame_indexed) if video_frame_indexed is not None else True,
+                "modalityFrames": mod_frames,
+            }
+
         if broadcast and patch["activeEngines"]:
             self.ingest_external_frame(patch)
 
@@ -3093,7 +3120,14 @@ class PerceptionRouter:
                 continue
             if not self._has_active_backend_tasks():
                 continue
-            self.infer_jpeg(jpeg_bytes, tasks=None, broadcast=True)
+            self.infer_jpeg(
+                jpeg_bytes,
+                tasks=None,
+                broadcast=True,
+                source_frame_id=int(seq),
+                capture_ts_ms=float(int(time.time() * 1000)),
+                video_frame_indexed=False,
+            )
 
     def start(self) -> None:
         self._stop_event.clear()

@@ -864,6 +864,10 @@ def make_handler(
                 req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
                 hm_raw = meta.get("helperModalities")
                 helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
+                sfid_raw = meta.get("sourceFrameId")
+                source_frame_id = int(sfid_raw) if isinstance(sfid_raw, (int, float)) and not isinstance(sfid_raw, bool) else None
+                cts_raw = meta.get("captureTsMs")
+                capture_ts_ms = float(cts_raw) if isinstance(cts_raw, (int, float)) and not isinstance(cts_raw, bool) else None
                 self._send_json(
                     router.infer_jpeg(
                         jpeg_bytes,
@@ -877,6 +881,8 @@ def make_handler(
                         model_params=model_params,
                         requested_signals=req_sigs,
                         helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
                     )
                 )
                 return
@@ -930,6 +936,10 @@ def make_handler(
                 req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
                 hm_raw = body.get("helperModalities")
                 helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
+                sfid_raw = body.get("sourceFrameId")
+                source_frame_id = int(sfid_raw) if isinstance(sfid_raw, (int, float)) and not isinstance(sfid_raw, bool) else None
+                cts_raw = body.get("captureTsMs")
+                capture_ts_ms = float(cts_raw) if isinstance(cts_raw, (int, float)) and not isinstance(cts_raw, bool) else None
                 self._send_json(
                     router.infer_jpeg(
                         jpeg_bytes,
@@ -943,6 +953,8 @@ def make_handler(
                         model_params=model_params,
                         requested_signals=req_sigs,
                         helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
                     )
                 )
                 return

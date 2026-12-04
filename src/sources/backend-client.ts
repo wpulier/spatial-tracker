@@ -212,6 +212,12 @@ export interface BackendModelSlot {
 
 export interface BackendInferResponse {
   ok: boolean;
+  /** Optional echoed source frame correlation ID from the request */
+  sourceFrameId?: number;
+  /** Optional echoed capture timestamp (ms) from the request */
+  captureTsMs?: number;
+  /** Optional Hub-stamped frame correlation metadata */
+  timing?: SpatialFrame["timing"];
   hands?: SpatialFrame["hands"];
   face?: SpatialFrame["face"];
   faces?: SpatialFrame["faces"];
@@ -852,6 +858,8 @@ export class SpatialTrackerServiceClient {
       modelParams?: Record<string, Record<string, unknown>>;
       requestedSignals?: string[];
       helperModalities?: string[];
+      sourceFrameId?: number;
+      captureTsMs?: number;
     },
     opts?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<BackendInferResponse> {
@@ -879,6 +887,8 @@ export class SpatialTrackerServiceClient {
       modelParams?: Record<string, Record<string, unknown>>;
       requestedSignals?: string[];
       helperModalities?: string[];
+      sourceFrameId?: number;
+      captureTsMs?: number;
     },
     opts?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<BackendInferResponse> {

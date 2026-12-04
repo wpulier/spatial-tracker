@@ -14,12 +14,14 @@ import {
   type EngineCompareSnapshot,
   type FingerCurlVector,
   type GestureFsmState,
+  type ModalityFrameTiming,
   type ModalityId,
   type RecordedScenarioId,
   type RouterConfigMap,
   type RouterEngineDescriptor,
   type RoutingUnavailableKind,
   type SpatialFrame,
+  type SpatialFrameTiming,
   type SpatialGestureKind,
   type SpatialTrackerConfig,
   type UxProfileConfig,
@@ -283,6 +285,8 @@ export class SpatialRuntimePipeline {
   /** Monotonic decoded-frame counter driven by HTMLVideoElement.requestVideoFrameCallback when supported */
   public recordedVideoFrameSeq = 0;
   private lastRecordedVideoFrameSeq = -1;
+  /** Monotonic source-frame counter stamped per pixel frame processed by this pipeline */
+  private sourceFrameCounter = 0;
   public arenaHitContext: ArenaHitContext = {};
 
   public recordingClip = false;
@@ -1002,6 +1006,8 @@ export class SpatialRuntimePipeline {
       useLatestFrame?: boolean;
       excludeNativeAneEngines?: boolean;
       excludeCategories?: ReadonlySet<CategoryId>;
+      sourceFrameId?: number;
+      captureTsMs?: number;
     },
   ): void {
     if (this.getResolvedServiceState() !== "online") return;
@@ -1075,6 +1081,8 @@ export class SpatialRuntimePipeline {
               modelParams: buildLaneModelParams(plan),
               requestedSignals: activeRequestedSignals,
               helperModalities: plan.helperModalities.length > 0 ? plan.helperModalities : undefined,
+              sourceFrameId: opts?.sourceFrameId,
+              captureTsMs: opts?.captureTsMs ?? nowMs,
               broadcast: false,
             },
             { signal: ctrl.signal, timeoutMs: LANE_TIMEOUT_MS[laneId] },
@@ -1084,7 +1092,14 @@ export class SpatialRuntimePipeline {
               for (const mod of plan.modalities) {
                 this.laneErrors.delete(mod);
               }
-              this.backendCache.applyLaneResponse(plan.modalities, sentEpochs, plan.ttlMs, res, performance.now());
+              this.backendCache.applyLaneResponse(
+                plan.modalities,
+                sentEpochs,
+                plan.ttlMs,
+                res,
+                performance.now(),
+                { sourceFrameId: opts?.sourceFrameId, captureTsMs: opts?.captureTsMs ?? nowMs },
+              );
             }
           })
           .catch((err) => {
@@ -1206,6 +1221,8 @@ export class SpatialRuntimePipeline {
             requestedSignals: activeRequestedSignals,
             helperModalities:
               item.plan.helperModalities.length > 0 ? item.plan.helperModalities : undefined,
+            sourceFrameId: opts?.sourceFrameId,
+            captureTsMs: opts?.captureTsMs ?? nowMs,
             broadcast: false,
           };
           const reqOpts = { signal: item.ctrl.signal, timeoutMs: LANE_TIMEOUT_MS[item.laneId] };
@@ -1226,6 +1243,7 @@ export class SpatialRuntimePipeline {
                   item.plan.ttlMs,
                   res,
                   performance.now(),
+                  { sourceFrameId: opts?.sourceFrameId, captureTsMs: opts?.captureTsMs ?? nowMs },
                 );
               }
             })
@@ -2262,11 +2280,20 @@ export class SpatialRuntimePipeline {
       tickT0,
     } = params;
 
+    const sourceFrameId = ++this.sourceFrameCounter;
+    const captureTsMs = nowMs;
+    const videoFrameIndexed =
+      sourceKind === "webcam" || sourceKind === "recorded-video" || sourceKind === "phone-qr";
+
     if (sourceKind === "blackmagic") {
       // Zero-upload 3-lane inference directly on the newest SRT JPEG already in :8770 RAM!
-      this.scheduleBackendInfer(null, cfg, nowMs, { useLatestFrame: true });
+      this.scheduleBackendInfer(null, cfg, nowMs, {
+        useLatestFrame: true,
+        sourceFrameId,
+        captureTsMs,
+      });
     } else {
-      this.scheduleBackendInfer(sourceEl, cfg, nowMs);
+      this.scheduleBackendInfer(sourceEl, cfg, nowMs, { sourceFrameId, captureTsMs });
     }
 
     const sseFrame = this.latestBackendFrame;
@@ -2478,12 +2505,36 @@ export class SpatialRuntimePipeline {
 
     const procMs = Object.values(timingsMs).reduce((s, v) => s + v, 0) || performance.now() - tickT0;
 
+    const modalityFrames: Partial<Record<CategoryId, ModalityFrameTiming>> = {};
+    for (const [cat, engId] of Object.entries(activeEngines)) {
+      if (!engId) continue;
+      const catId = cat as CategoryId;
+      const fromBackend = backendInfer?.modalityFrames?.[catId];
+      if (fromBackend && engId.startsWith("backend:")) {
+        modalityFrames[catId] = fromBackend;
+      } else {
+        const lat = typeof timingsMs[engId] === "number" ? timingsMs[engId] : Math.max(0, performance.now() - tickT0);
+        modalityFrames[catId] = {
+          sourceFrameId,
+          captureTsMs,
+          latencyMs: Math.round(lat * 10) / 10,
+        };
+      }
+    }
+    const timing: SpatialFrameTiming = {
+      sourceFrameId,
+      captureTsMs,
+      videoFrameIndexed,
+      modalityFrames,
+    };
+
     return {
       procMs,
       frame: {
         schemaVersion: SPATIAL_SCHEMA_VERSION,
         frameSeq: ++this.seq,
         timestampMs: nowMs,
+        timing,
         source: { kind: sourceKind, width, height, fps: this.fpsCounter.fps || 30, mirrored: cfg.calibration.mirrorX },
         hands: cfg.router.hands.enabled ? (multiRes ? multiRes.annotatedHands : hands) : [],
         face,

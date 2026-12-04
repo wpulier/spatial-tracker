@@ -171,6 +171,17 @@ export {
   OPEN_HAND_DEPTH_PROFILE,
   SKY_HAND_CLASSIC_PROFILE,
 } from "./protocol";
+export {
+  VideoFrameSyncBuffer,
+  predictKinematicPosition,
+  resolveAnchorSourceFrameId,
+  type BufferedVideoFrame,
+  type SyncedVideoResult,
+  type VideoFrameSyncBufferOptions,
+  type VideoSyncAnchorPolicy,
+  type VideoSyncMode,
+  type VideoSyncSurface,
+} from "./runtime/video-sync-buffer";
 export { MutableSpatialStreamChannel, type SpatialStreamChannel } from "./channel";
 export type {
   AbcDomainMetrics,
@@ -201,6 +212,7 @@ export type {
   HandAnatomy,
   HandRigKind,
   KinematicFilterMode,
+  ModalityFrameTiming,
   ModalityGroupId,
   ModalityId,
   ModelAuditEntry,
@@ -223,6 +235,7 @@ export type {
   SpatialControlSignals,
   SpatialFace,
   SpatialFrame,
+  SpatialFrameTiming,
   SpatialGestureKind,
   SpatialGroundingState,
   SpatialHand,

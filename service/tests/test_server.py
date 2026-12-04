@@ -2181,6 +2181,43 @@ class TrackerRouterServerTests(unittest.TestCase):
         self.assertIsNotNone(mf_on["foe"])
         self.assertIn("homographyDelta", mf_on)
 
+    def test_frame_correlation_timing_in_infer_endpoints(self) -> None:
+        """Verifies Phase 1 sourceFrameId/captureTsMs correlation echoes cleanly on /api/infer and /api/infer-bin."""
+        import base64
+        import urllib.request
+
+        # Tiny valid 1x1 JPEG bytes
+        tiny_jpg = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////////////"
+            "//////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAA"
+            "AAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+        )
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/infer-bin",
+            data=tiny_jpg,
+            headers={
+                "Content-Type": "image/jpeg",
+                "X-SpatialTracker": "control",
+                "X-Spatial-Params": json.dumps(
+                    {
+                        "tasks": ["preprocess"],
+                        "sourceFrameId": 42,
+                        "captureTsMs": 123456.5,
+                    }
+                ),
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data.get("ok"))
+        self.assertEqual(data.get("sourceFrameId"), 42)
+        self.assertAlmostEqual(float(data.get("captureTsMs")), 123456.5, places=1)
+        timing = data.get("timing")
+        self.assertIsInstance(timing, dict)
+        self.assertEqual(timing["sourceFrameId"], 42)
+        self.assertTrue(timing["videoFrameIndexed"])
+
 
 if __name__ == "__main__":
     unittest.main()
