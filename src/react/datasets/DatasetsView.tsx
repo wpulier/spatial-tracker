@@ -179,7 +179,9 @@ export function DatasetsView({
       setSelectedStudy((prev) => {
         if (prev && all.some((x) => studyRef(x) === prev)) return prev;
         if (wanted?.study) return studyRef(wanted.study);
-        const first = all.find((x) => (x.loop || []).some((st) => st.state === "you")) || all[0];
+        // In the order the list shows them: the Gym first, then projects.
+        const shown = [...all].sort((a, b) => Number(!(a.projectId === "tracker" && a.surface === "gym")) - Number(!(b.projectId === "tracker" && b.surface === "gym")));
+        const first = shown.find((x) => (x.loop || []).some((st) => st.state === "you")) || shown[0];
         return first ? studyRef(first) : null;
       });
     } catch (err) {
