@@ -327,15 +327,17 @@ class TestArena(unittest.TestCase):
 
         self._call(port, "POST", f"{GYM}/definition", {"question": "Do clicks land when I pinch?", "success": "Every pinch clicks once"})
         st = steps()
-        self.assertEqual((st["goal"]["state"], st["goal"]["short"]), ("you", "Describe it"), "the question alone isn't the person's words about the feel")
+        self.assertEqual(st["goal"]["state"], "waiting", "nothing is asked up front: what felt wrong is asked after recording")
         page = self._call(port, "GET", f"{GYM}/index.html")["text"]
         self.assertIn('<ol class="loop"', page)
         self.assertIn('aria-current="step"', page)
-        self.assertIn(">Your turn<", page)
-        self.assertIn('class="btn primary turn" href="#goal">Describe it<', page)
-        self.assertIn("When it works, it should feel like", page)
+        self.assertNotIn("<textarea id=\"ideal\"", page, "no up-front forms for the person")
         self.assertNotIn("Confirm this win", page, "a person is never asked to confirm measurements")
-        self.assertTrue(self._call(port, "POST", f"{GYM}/feel", {"ideal": "I pinch and it clicks once, right away", "pains": ["It clicks when my hand is just resting"], "by": "Will"})["ok"])
+        # Their note after recording is what's wrong now, in their words.
+        self.assertTrue(self._call(port, "POST", f"/api/datasets/{cid}/context", {"goal": "Click the orb", "feelsWrong": "It clicks when my hand is just resting", "by": "Will"})["ok"])
+        st = steps()
+        self.assertEqual(st["goal"]["state"], "done")
+        self.assertTrue(self._call(port, "POST", f"{GYM}/feel", {"pains": [{"text": "It clicks when my hand is just resting", "source": "note after recording"}], "by": "agent:test", "saidBy": "Will"})["ok"])
         st = steps()
         self.assertEqual((st["goal"]["state"], st["win"]["state"], st["win"]["todo"]), ("done", "agent", "Turn your words into measurements"))
         self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "pain": "p1"}], "by": "agent:test"})
@@ -344,6 +346,7 @@ class TestArena(unittest.TestCase):
         page = self._call(port, "GET", f"{GYM}/index.html")["text"]
         self.assertIn("You said:</span> “It clicks when my hand is just resting”", page)
         self.assertIn("selects you didn&#x27;t make, at least 1 fewer", page)
+        self.assertIn('<details class="fold all" id="details">', page, "the agents' material is folded away")
         # A drafted label asks the person to confirm it, on its labelling page.
         self._call(port, "POST", f"/api/datasets/{cid}/events", {"draftedFrom": ["raw.mp4"], "windows": [{"kind": "select", "startSec": 1.0, "endSec": 1.4, "confirmed": False, "draftedBy": "agent:test"}]})
         st = steps()

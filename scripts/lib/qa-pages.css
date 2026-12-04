@@ -152,6 +152,13 @@ details.fold[open] > summary { margin-bottom: 12px; }
 .verdicts .baseline .v { color: var(--graphite); font-weight: 500; }
 .verdicts .what { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .agents { opacity: 0.92; }
+.minimal .study-hero { padding: 40px 0 20px; }
+.minimal .study-hero h1 { font-size: 32px; }
+.minimal .turn h2, .result h2, .recs-min h2 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
+.result, .recs-min { margin: 28px 0 0; }
+.recs-min li { padding: 4px 0; }
+details.all { margin-top: 36px; border-top: 1px solid var(--hair); padding-top: 14px; }
+details.all > summary { font-size: 15px; }
 .section.step textarea { width: 100%; max-width: 46em; font: inherit; font-size: 16px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--hair); border-radius: 12px; background: var(--paper); color: var(--ink); }
 .said { margin: 0 0 4px; font-size: 17px; line-height: 1.45; max-width: 46em; }
 .pains { margin: 0 0 12px; padding: 0; list-style: none; }

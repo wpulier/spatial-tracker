@@ -134,9 +134,9 @@ class TestRuns(unittest.TestCase):
         rec = self._call(port, "GET", f"{STUDY}/record.json")
         self.assertEqual({r["runId"] for r in rec["leaderboard"]}, {"as-recorded", "replay-defaults"})
 
-        # The study page is the review workstation: this gold clip's tab carries both graded runs.
+        # The recording's page is the review workstation: it carries both graded runs.
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-        conn.request("GET", f"{STUDY}/")
+        conn.request("GET", f"{STUDY}/footage/{cid}/clip.html")
         page_html = conn.getresponse().read().decode()
         conn.close()
         data = json.loads(page_html.split("const DATA = ", 1)[1].split(";\nlet curScenarioIdx", 1)[0])
@@ -180,7 +180,7 @@ class TestRuns(unittest.TestCase):
         self.assertEqual(res["scoring"], "waiting for gold labels")
         # Before the lock the workstation shows the original footage only: no runs, no lanes.
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-        conn.request("GET", f"{STUDY}/")
+        conn.request("GET", f"{STUDY}/footage/{cid}/clip.html")
         page_html = conn.getresponse().read().decode()
         conn.close()
         data = json.loads(page_html.split("const DATA = ", 1)[1].split(";\nlet curScenarioIdx", 1)[0])

@@ -32,11 +32,18 @@ The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. 
 - a dashed ring is an agent's turn;
 - faint is waiting on an earlier step.
 
-The button at the right of the bar is the person's one next step, and each step links to its section. The study page starts with "Your turn", listing everything that needs the person, before the sections in loop order. Agent material (the arena checklist, every experiment, notes) is folded under "Details for agents" at the bottom. The studies index lists the studies that need the person first. The data is `loop` in `record.json` (`service/datasets/studies.py` `loop_steps`).
+The button at the right of the bar is the person's one next step. **The study page is for the person and stays short:**
+- the bar;
+- **Next**, the few things only they can do, one line each with a button (record a footage request opens Studio; confirm labels opens the labelling page);
+- one line on what the agent is doing;
+- the latest result, only once it counts;
+- their recordings.
+
+Everything else is folded under **Details**: the goal and pain points, the measurements, requests, labels, every experiment, notes and the arena checklist. Step links open it. Videos and scoreboards live on each recording's page. **Nothing is asked of the person up front:** what felt wrong is asked after each recording, and that note is what the measurements are built from. The studies index lists the studies that need the person first. The data is `loop` in `record.json` (`service/datasets/studies.py` `loop_steps`).
 
 | Step | What happens | Who | Where | Done when |
 | --- | --- | --- | --- | --- |
-| 1. Goal | In the person's own words: what the study should find out, what the ideal interaction feels like, and what's wrong now (pain points). Per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for | Person | Study page Goal form; after Stop; `POST .../feel`, `.../context`, `.../definition` (§11) | The ideal and at least one pain point are in their words |
+| 1. Goal | What the study should find out, and what's wrong now in the person's words: their note after each recording ("what felt wrong"), which an agent may quote into the study's pain points. Nothing is asked up front | Person (after Stop) | After Stop; `POST .../context`, `.../feel` (quotes), `.../definition` (§11) | At least one thing that's wrong, in their words |
 | 2. Win | Each pain point turned into measurements, in the scorer's plain words, locked before any result | Agent (the person can push back) | Study page, "How we'll know it's better" (§2½) | Locked, with nothing the person said still open |
 | 3. Footage | Record real use, answering a footage request. The original video, the overlay, the live trace with its engine tape, and the full live settings are filed into the study. The tape is replayed against the trace when it lands | Person records, agent checks | Rec Test (the **For** menu links the request) or the app's Record control | The requested takes are in, each replaying exactly like live |
 | 4. Labels | IN/OUT windows from the original video, trimmed to the usable footage | Agent drafts and checks, person confirms | `draft-gold.mjs`, `merge-reviews.py`, labelling page "Review drafts" (§2) | Every recording is gold |
@@ -226,11 +233,7 @@ Labels must not be shaped by what the system did:
 
 Before any experiment, a study says what "better" means. If it doesn't, a result can be read whichever way suits, and a promotion can't be checked.
 
-**The person gives their own words.** On the study page's Goal section they answer:
-- what the ideal interaction feels like when it works;
-- what's wrong with it now, as a list of pain points, each with how much it bothers them (a lot, some, a little).
-
-An agent may fill these in only by quoting the person word for word, from a recording's "what felt wrong" or the chat. It does so with `saidBy` and a `source` for each, and the page shows where each came from. They're stored as `study.json` `feel`. Nobody writes them for the person. A person is never asked to confirm measurements.
+**The person's own words are the input, and they're never asked up front.** After each recording the person is asked what felt wrong. Those notes are what's wrong now. An agent quotes them word for word into the study's pain points (`study.json` `feel`, with `saidBy` and a `source` for each), optionally with how much each bothers them, or an ideal if the person volunteers one. Nobody writes them for the person, and a person is never asked to confirm measurements.
 
 **The agent turns those words into measurements** (`study.json` `win`), written in the scorer's own plain words:
 - Each target cites the pain point it answers (`"pain": "p2"`) or the study's question (`"from": "question"`).
