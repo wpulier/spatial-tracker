@@ -115,27 +115,34 @@ def _label(m: str, cat: dict[str, Any] | None) -> tuple[str, str, str]:
     return meta.get("label") or m, meta.get("better") or "lower", meta.get("unit") or ""
 
 
+def _is_count(unit: str) -> bool:
+    """Plain counts ("pinches", "frames") read without their unit: "at least 1 fewer"."""
+    return bool(unit) and unit.isalpha() and unit.islower() and unit not in ("ms", "points")
+
+
 def target_text(t: dict[str, Any], cat: dict[str, Any] | None) -> str:
     label, better, unit = _label(t["metric"], cat)
-    word = "fewer" if better == "lower" else "more"
     if "minGainPct" in t:
         amt = f"at least {_fmt(t['minGainPct'])}% {'lower' if better == 'lower' else 'higher'}"
         if t.get("minGainFloor"):
-            amt += f" (and by at least {_fmt(t['minGainFloor'])} {unit})".replace("  ", " ")
+            amt += f" (and by at least {_fmt(t['minGainFloor'])}{'' if _is_count(unit) else ' ' + unit})"
+    elif _is_count(unit) or not unit:
+        amt = f"at least {_fmt(t.get('minGain', 0))} {'fewer' if better == 'lower' else 'more'}"
     else:
-        amt = f"at least {_fmt(t.get('minGain', 0))} {unit} {word}".replace("  ", " ")
+        amt = f"at least {_fmt(t.get('minGain', 0))} {unit} {'lower' if better == 'lower' else 'higher'}"
     return f"{label}: {amt}"
 
 
 def guard_text(g: dict[str, Any], cat: dict[str, Any] | None) -> str:
     label, better, unit = _label(g["metric"], cat)
-    worse = "more" if better == "lower" else "fewer"
     if "marginPct" in g:
         allow = f"at most {_fmt(g['marginPct'])}% worse"
     elif not g.get("margin"):
         allow = "no worse"
+    elif _is_count(unit) or not unit:
+        allow = f"at most {_fmt(g['margin'])} {'more' if better == 'lower' else 'fewer'}"
     else:
-        allow = f"at most {_fmt(g['margin'])} {unit} {worse}".replace("  ", " ")
+        allow = f"at most {_fmt(g['margin'])} {unit} worse"
     return f"{label}: {allow}"
 
 

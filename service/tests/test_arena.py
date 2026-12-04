@@ -328,7 +328,7 @@ class TestArena(unittest.TestCase):
         self.assertEqual(drafted["win"]["targets"], [{"metric": "phantomSelects", "minGain": 1, "margin": 0}], "amounts come from the scorer's suggestions")
         w = self._call(port, "GET", f"{GYM}/win")
         self.assertEqual(w["status"], "draft")
-        self.assertIn("selects you didn't make: at least 1 selects fewer", w["plain"])
+        self.assertIn("selects you didn't make: at least 1 fewer", w["plain"])
         self.assertIn("missed selects: no worse", w["plain"])
         page = (sd / "index.html").read_text()
         self.assertIn("What counts as a win", page)
