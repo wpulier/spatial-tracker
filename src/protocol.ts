@@ -1902,6 +1902,14 @@ export interface SpatialCalibrationConfig {
   actionShapers?: Partial<ActionShapersConfig>;
   /** Optional calibrated projector wall, floor plane, and 3D stage box */
   stageCalibration?: ProjectorStageCalibration | null;
+  /**
+   * Pinch math: a hand whose 21 joints all say visibility 0 isn't reporting visibility (browser
+   * MediaPipe leaves it at 0), so treat its joints as seen. Off (default): the gesture engine reads
+   * them as hidden and judges the thumb–index pinch on monocular depth alone, which misses curled
+   * pinches with the back of the hand to the camera. Gesture engine only (tape-replayable); pinch
+   * distances the hand builder bakes upstream are unchanged. See docs/REPLAY_FIDELITY.md.
+   */
+  ignoreAllZeroVisibility?: boolean;
 }
 
 export interface SpatialTrackerConfig {

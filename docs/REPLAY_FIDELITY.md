@@ -220,3 +220,32 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
   are alike; in this clip the person switched hands and moved toward the face late, so almost every miss is in
   the second half. A clip whose misses have all been looked at is a development clip; proof needs new footage.
 
+
+### 2026-12-04: the drag misses were a visibility bug, found by measuring and not by reading
+
+- **Landmarks drawn on the missed frames** (80–92 s): the thumb and index tips touch in the image, just as on
+  taken pinches. So perception is fine and the pinch math is at fault.
+- **The first cause given was wrong.** From reading `computeFingerPinchRatio` it looked like the "finger
+  pointing at the camera" rule (`isForeshortenedPoint`) misfired on curled back-of-hand pinches. Replaying the
+  tape exactly and recomputing every input of that function per frame showed the rule fires on **none** of the
+  misses.
+- **The real cause: browser MediaPipe hands report visibility 0 on all 21 joints, on every frame**
+  (`browser:mediapipe-hands`; its hand model doesn't fill visibility in). `isJointVisible()` reads 0 as
+  "hidden", so for every browser hand:
+  - the palm-facing 2D contact branch never runs;
+  - the fingertip pads collapse to the tip points;
+  - the ratio comes from monocular depth, which MediaPipe inflates by 0.5–0.76 hand widths when the back of a
+    curled hand faces the camera. Ratios were 0.45–0.66 while the 2D pads touched (0.06–0.13).
+- **The unit tests never saw it.** They build browser-MediaPipe hands without a `visibility` field, which counts
+  as visible, so they test a 2D path that production never takes. **Rule: test fixtures should carry what the
+  real rig emits.** The new tests use visibility 0 on every joint.
+- **The fix is an engine setting, off by default: `calibrationOverrides.ignoreAllZeroVisibility`.** It treats a
+  hand whose joints all say 0 as not reporting visibility. A rig that reports real per-joint visibility is
+  unchanged.
+  - **Where it's read:** only inside `engine.update()`. The hand builder upstream ignores it, and its baked chord
+    `pinchDistances` don't change.
+  - **What that buys:** it stays tape-replayable and can be promoted like any Gym default.
+  - **Flag off is still exact:** `sim-live-ref` 2,795/2,795 and `sim-live-ref2` 2,206/2,206.
+- **Rule: before naming a cause, measure which branch ran.** This is the second cause in this study stated from
+  reading code. The first was "hand scale collapse", built from minima taken from different frames. An exact
+  tape makes measuring cheap: replay it, recompute the function's inputs per frame, and print the branch.
