@@ -102,6 +102,7 @@ code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 .loop .here a { color: var(--ink); font-weight: 600; }
 .loop .here .node { border-color: var(--blue); background: var(--blue); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 20%, transparent); }
 .loop .on a { background: var(--mist); }
+.loop .agent.here .node { border-style: solid; border-color: var(--graphite); background: var(--graphite); box-shadow: 0 0 0 4px color-mix(in srgb, var(--graphite) 18%, transparent); }
 .btn.turn { flex: none; padding: 6px 14px; font-size: 13px; }
 .turn-wait { flex: none; font-size: 13px; color: var(--graphite); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
