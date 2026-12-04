@@ -12,6 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { RECIPE_SECTIONS } from "./experiment-matrix.mjs";
 import { compareCandidateAgainstBaseline } from "./goal-evaluator.mjs";
 import { extractTraceTimeSec } from "./in-out-matcher.mjs";
 import { loadTapeSdk } from "./load-sdk.mjs";
@@ -29,10 +30,14 @@ export function flattenRecipe(obj, prefix = "", out = {}) {
   return out;
 }
 
-/** The changes that turn settings `from` into `to`, as recipe paths. */
+/**
+ * The changes that turn settings `from` into `to`, as recipe paths. Only the settings sections count
+ * (RECIPE_SECTIONS, the same rule promotion uses): a recipe's id and label are names, not settings.
+ */
 export function recipeDiff(from, to) {
-  const a = flattenRecipe(from);
-  const b = flattenRecipe(to);
+  const pick = (r) => Object.fromEntries(RECIPE_SECTIONS.filter((k) => r?.[k] !== undefined).map((k) => [k, r[k]]));
+  const a = flattenRecipe(pick(from));
+  const b = flattenRecipe(pick(to));
   const out = [];
   for (const p of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
     if (JSON.stringify(a[p]) !== JSON.stringify(b[p])) out.push({ path: p, value: b[p] === undefined ? null : b[p], removed: b[p] === undefined });
