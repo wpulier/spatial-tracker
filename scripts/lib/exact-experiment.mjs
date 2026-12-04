@@ -58,10 +58,75 @@ export function applyToRecipe(recipe, changes) {
 }
 
 /**
+ * Where does a sim-live run behave like the live session it replays? Exactness only proves a tape reproduces
+ * its own run; a sim-live run can still differ from live, e.g. when the browser drops frames (2026-12-03: the
+ * drag clip's sim-live fell to 1–3 rows/s for its last 23 s and missed 7 pinches live took). Compared in 10 s
+ * blocks where live ran, from the two traces alone (no gold): a block is like live when the run grabs when live
+ * grabbed at least 88% of the time (each run row against the nearest live row) and sees a hand about as often
+ * (within 0.2). A slow but agreeing block is fine; the rate is reported.
+ */
+export function liveFidelity(liveRows, runRows, { blockSec = 10, minAgreement = 0.88 } = {}) {
+  const t = (r) => extractTraceTimeSec(r);
+  const grabbing = (r) => Boolean(r?.controls?.pinchActive);
+  const hasHand = (r) => Number(r.handsCount ?? (r.hands || []).length) > 0;
+  const live = liveRows.filter((r) => typeof t(r) === "number").sort((a, b) => t(a) - t(b));
+  const lt = live.map(t);
+  const nearest = (x) => {
+    let lo = 0;
+    let hi = lt.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (lt[mid] < x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && Math.abs(lt[lo - 1] - x) <= Math.abs(lt[lo] - x) ? live[lo - 1] : live[lo];
+  };
+  const end = lt.length ? lt[lt.length - 1] : 0;
+  const blocks = [];
+  for (let a = 0; a < end; a += blockSec) {
+    // The last block can be short; one under half a block is too short to judge.
+    const span = Math.min(blockSec, end - a);
+    if (span < blockSec / 2) break;
+    const inB = (rows) => rows.filter((r) => {
+      const x = t(r);
+      return typeof x === "number" && x >= a && x < a + blockSec;
+    });
+    const lv = inB(live);
+    const rn = inB(runRows);
+    const share = (rows, f) => (rows.length ? rows.filter(f).length / rows.length : null);
+    const agreement = rn.length ? rn.filter((r) => grabbing(r) === grabbing(nearest(t(r)))).length / rn.length : null;
+    const b = { fromSec: a, toSec: a + blockSec, liveRate: lv.length / span, runRate: rn.length / span, liveHand: share(lv, hasHand), runHand: share(rn, hasHand), agreement };
+    b.problem =
+      !lv.length ? null
+      : !rn.length ? "the run has no rows here"
+      : agreement < minAgreement ? `grabs agree with live ${Math.round(agreement * 100)}% of the time (< ${Math.round(minAgreement * 100)}%)`
+      : b.liveHand !== null && b.runHand !== null && Math.abs(b.runHand - b.liveHand) > 0.2 ? `sees a hand ${Math.round(b.runHand * 100)}% of the time vs ${Math.round(b.liveHand * 100)}% live`
+      : null;
+    blocks.push(b);
+  }
+  const judged = blocks.filter((b) => b.liveRate);
+  const faithful = [];
+  for (const b of judged.filter((x) => !x.problem)) {
+    const last = faithful[faithful.length - 1];
+    if (last && Math.abs(last[1] - b.fromSec) < 1e-6) last[1] = b.toSec;
+    else faithful.push([b.fromSec, b.toSec]);
+  }
+  const problems = judged.filter((b) => b.problem).map((b) => `${b.fromSec}–${b.toSec} s ${b.problem} (${b.runRate.toFixed(1)} rows/s)`);
+  const coverage = judged.length ? judged.filter((b) => !b.problem).length / judged.length : 0;
+  return { ok: problems.length === 0, problems, faithful, coverage, blocks };
+}
+
+/** Gold windows that lie wholly inside the stretches where the reference behaved like live. */
+export function windowsInside(windows, ranges) {
+  if (!ranges) return windows;
+  return windows.filter((w) => ranges.some(([a, b]) => w.startSec >= a - 1e-6 && w.endSec <= b + 1e-6));
+}
+
+/**
  * The clip's exact reference: the run whose tape reproduces its trace byte for byte. Prefers the original
  * recording's own tape; else the newest sim-live run with one. Writes parity.json beside it.
  */
-export async function exactReference(clipDir, { root } = {}) {
+export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) {
   const runsDir = path.join(clipDir, "runs");
   const cands = [];
   for (const id of fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : []) {
@@ -76,17 +141,29 @@ export async function exactReference(clipDir, { root } = {}) {
   }
   cands.sort((x, y) => y.rank - x.rank || y.at.localeCompare(x.at));
   const tried = [];
+  const usable = [];
   for (const c of cands) {
     const tapeText = readTapeText(c.f.tape);
     const rows = readTraceRows(c.f.trace);
     const parity = await checkParity({ tapeText, rows, root });
-    fs.writeFileSync(path.join(c.f.runDir, "parity.json"), JSON.stringify({ ...parity, run: c.id, checkedAt: new Date().toISOString() }, null, 2) + "\n");
-    if (parity.status === "exact" && parity.rowsWithoutEngine === 0) {
-      return { runId: c.id, run: c.f.run, tapeText, rows, parity, tried };
+    // A sim-live run also has to match the live session it stands in for (an as-recorded run is live).
+    const livePath = path.join(clipDir, "live_trace.jsonl");
+    const live = c.f.run.kind === "sim-live" && fs.existsSync(livePath) ? liveFidelity(readTraceRows(livePath), rows) : null;
+    fs.writeFileSync(path.join(c.f.runDir, "parity.json"), JSON.stringify({ ...parity, run: c.id, checkedAt: new Date().toISOString(), live: live && { ok: live.ok, coverage: live.coverage, faithful: live.faithful, problems: live.problems } }, null, 2) + "\n");
+    // Usable if exact and, for sim-live, like live over at least `minCoverage` of the session; experiments then
+    // judge only the gold inside the stretches that are like live (ref.faithful).
+    if (parity.status === "exact" && parity.rowsWithoutEngine === 0 && (!live || live.coverage >= minCoverage)) {
+      usable.push({ runId: c.id, run: c.f.run, tapeText, rows, parity, live, faithful: live ? live.faithful : null, coverage: live ? live.coverage : 1 });
+      continue;
     }
-    tried.push(`${c.id}: ${parity.status}${parity.rowsWithoutEngine ? `, ${parity.rowsWithoutEngine} rows not from the browser engine` : ""}`);
+    tried.push(
+      `${c.id}: ${parity.status}${parity.rowsWithoutEngine ? `, ${parity.rowsWithoutEngine} rows not from the browser engine` : ""}${live && live.coverage < minCoverage ? `, like live in only ${Math.round(live.coverage * 100)}% of the session (${live.problems.join("; ")})` : ""}`,
+    );
   }
-  return { runId: null, tried, reason: cands.length ? `no run's tape is exact (${tried.join("; ")})` : "no run with an engine tape (sim-live the clip once to make one)" };
+  // The live recording's own tape first, then the sim-live run that's like live over the most of the session.
+  usable.sort((a, b) => (b.run.kind === "as-recorded") - (a.run.kind === "as-recorded") || b.coverage - a.coverage);
+  if (usable.length) return { ...usable[0], tried };
+  return { runId: null, tried, reason: cands.length ? `no run is an exact, live-like reference (${tried.join("; ")})` : "no run with an engine tape (sim-live the clip once to make one)" };
 }
 
 /** Split gold windows into two halves at a window boundary: half the grabs (else half the windows) on each side. */

@@ -89,6 +89,15 @@ A settings replay is also refused when any trace row wasn't made by the browser'
 stream (`backend-stream`), the hub can compute gestures itself; those rows would keep their recorded controls
 under any setting. Recordings and sim-live always run the browser engine.
 
+## Exact isn't the same as live-like
+
+A tape proves a replay reproduces **its own run**. For an old clip that run is a sim-live, and a sim-live can
+differ from the live session: the browser drops frames when it's busy. So a sim-live reference is also compared
+with the live trace, in 10 s blocks, from the two traces alone (no gold): a block is **like live** when the run
+grabs when live grabbed at least 88% of the time and sees a hand about as often (within 0.2). Experiments judge
+only the gold inside the like-live stretches and log which. A reference like live over less than 60% of the
+session isn't used. Recordings made since tapes exist carry the live session's own tape and need none of this.
+
 ## Experiments use it
 
 `study-experiment.mjs` judges settings and gesture remaps only with exact tape replays (QA_STUDIES.md §4): each
@@ -188,4 +197,26 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
   body pose, so they replay exactly there (2,362 and 2,288 of 2,663 outputs changed).
 - With the hub's camera stream, frames can carry the hub's own gesture controls and skip the browser engine.
   None of the proven recordings had such rows (0 of 2,663 / 3,526 / 1,128).
+
+### 2026-12-03: the first real experiment, and a reference that wasn't live
+
+- **The first exact experiment on the drag clip was void.** Its reference (`sim-live-ref`) was EXACT, 2,795/2,795
+  rows, but the sim-live run itself starved after 100 s: 3.5, 1.8 and 0.8 rows/s, against ~28 before and ~50
+  live. Seven left-hand pinches were missed only in sim-live; live took them. Exactness can't see this, so
+  references are now compared with the live trace (above). The void result is noted in the study log.
+- **A second sim-live, with nothing touching the page, also dropped frames** (8 and 6 rows/s for the first 20 s,
+  9–18 for 70–120 s). Frame rate alone misjudges: slow blocks still agreed with live 89–98% of the time, and
+  only 100–120 s fell below (75–83%). Grab agreement with live is the test; the rate is reported.
+  Next: a frame-by-frame sim-live that never drops a frame.
+- **Driving Chrome from a script can freeze the page.** A `Runtime.evaluate` that looped for 100 s timed out
+  ("renderer may be frozen"), and the run starved around then. Wait with plain waits; never loop in the page.
+- **Where the drag misses come from** (exact probe of the engine on the tape, every output hash matched):
+  - Right hand near the face, 80–92 s, 10 pinches missed live and in sim-live alike: the engine updated on every
+    frame, but its pinch ratio never went below 0.33 (taken pinches bottom out at 0.06–0.22; the entry threshold
+    is 0.23 and can't exceed 0.30 whatever `pinchThreshold` is). Not a settings problem: perception or the ratio
+    math for that hand pose. Next: draw the taped landmarks on those frames to tell which.
+  - The left-hand misses after 100 s are mostly the starved sim-live (above).
+- **Time halves confound conditions.** Picking on the first half and proving on the second assumes the halves
+  are alike; in this clip the person switched hands and moved toward the face late, so almost every miss is in
+  the second half. A clip whose misses have all been looked at is a development clip; proof needs new footage.
 

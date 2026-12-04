@@ -36,7 +36,7 @@ import {
   gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
-import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves } from "./lib/exact-experiment.mjs";
+import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside } from "./lib/exact-experiment.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
 import { postTapeRun } from "./lib/tape-replay.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
@@ -411,10 +411,13 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     if (!ref.runId) {
       throw new Error(`${clip.id}: ${ref.reason}. Settings experiments replay an exact engine tape; sim-live the clip once (Studio › Gym) to make one.`);
     }
-    const events = readJson(path.join(clip.dir, "events.json")) || { windows: [] };
+    const allEvents = readJson(path.join(clip.dir, "events.json")) || { windows: [] };
+    // Judge only the gold inside the stretches where the reference behaved like live (sim-live references).
+    const events = { ...allEvents, windows: windowsInside(allEvents.windows, ref.faithful) };
+    const judged = { windows: events.windows.length, of: allEvents.windows.length, faithful: ref.faithful };
     const halves = splitHalves(events.windows, clip.durationSec);
     if (!halves) throw new Error(`${clip.id}: too few gold windows to split into two halves.`);
-    prepared.push({ clip, ref, events, halves, goldBy: clip.status.goldBy || null });
+    prepared.push({ clip, ref, events, judged, halves, goldBy: clip.status.goldBy || null });
   }
   const goldBy = prepared.some((p) => p.goldBy === "agent") ? "agent" : "person";
   const logUrl = `${o.trackerUrl}/api/studies/${o.study}/log`;
@@ -425,7 +428,11 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     by: "study-experiment",
     text:
       `Plan for experiment ${spec.id}, written before any result: ${configs.length - 1} config(s) against the current defaults, each an exact replay of the clip's engine tape. ` +
-      prepared.map((p) => `${p.clip.id}: reference run ${p.ref.runId} (tape EXACT, ${p.ref.parity.rowsIdentical}/${p.ref.parity.rowsFromEngine} rows), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`).join("; ") +
+      prepared.map((p) =>
+        `${p.clip.id}: reference run ${p.ref.runId} (tape EXACT, ${p.ref.parity.rowsIdentical}/${p.ref.parity.rowsFromEngine} rows` +
+        (p.judged.faithful ? `; like live over ${p.judged.faithful.map(([a, b]) => `${a}–${b} s`).join(", ")}, so ${p.judged.windows} of ${p.judged.of} gold windows are judged` : "") +
+        `), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`,
+      ).join("; ") +
       `. Better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin. A config is proven only if it is better on the first half and again on the second.` +
       (goldBy === "agent" ? " Gold was checked by an AI at the owner's request." : ""),
   });
@@ -571,7 +578,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     fidelity: "exact",
     goldBy,
     reproducibility,
-    clips: prepared.map((p) => ({ id: p.clip.id, reference: p.ref.runId, halves: p.halves })),
+    clips: prepared.map((p) => ({ id: p.clip.id, reference: p.ref.runId, judged: p.judged, halves: p.halves })),
     pick: pick ? { config: pick.config.id, runId: pick.runId, promotable: pick.promotable } : null,
     leaderboard: ranked.map((r) => ({
       config: r.config.id,
