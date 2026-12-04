@@ -94,6 +94,7 @@ export {
   type SpatialProjectManifestDefaultsSnapshot,
 } from "./core/projects-store";
 export {
+  computeProjectDefaultsHash,
   manifestFromDefaults,
   type ProjectDefaultsFile,
   type ProjectManifestMeta,

@@ -68,29 +68,7 @@ describe("Spatial Tracker portability & isolation guardrail", () => {
     }
   });
 
-  it("ensures lightweight provider, overlay & phone entrypoints never statically import Three.js, VRM, or Lab abc-benchmark", () => {
-    const providerEntry = fs.readFileSync(path.join(PKG_SRC, "provider.ts"), "utf8");
-    const overlayEntry = fs.readFileSync(path.join(PKG_SRC, "overlay.ts"), "utf8");
-    const phoneEntry = fs.readFileSync(path.join(PKG_SRC, "phone.ts"), "utf8");
-    const forbiddenHeavy = [
-      /from\s+["']three["']/,
-      /from\s+["']@pixiv\/three-vrm["']/,
-      /from\s+["'][^"']*AvatarMirror3DStage["']/,
-      /from\s+["'][^"']*SpatialTrackerStudio["']/,
-    ];
-    for (const [label, src] of [
-      ["provider.ts", providerEntry],
-      ["overlay.ts", overlayEntry],
-      ["phone.ts", phoneEntry],
-    ] as const) {
-      for (const re of forbiddenHeavy) {
-        expect(re.test(src), `${label} must not statically import heavy Studio/3D deps (${re})`).toBe(false);
-      }
-    }
-
-    // Consumer provider, overlay, phone & core runtime must keep LabBenchmarkController / abc-benchmark
-    // behind dynamic import() — checking BOTH static `import` AND `export ... from` value edges
-    // across the entire transitive static dependency graph of lightweight entrypoints!
+  it("enforces transitive AST bundle isolation across consumer entrypoints, avatar, and pure core modules", () => {
     const resolveLocalTs = (fromFile: string, spec: string): string | null => {
       if (!spec.startsWith(".")) return null;
       const base = path.resolve(path.dirname(fromFile), spec);
@@ -176,16 +154,57 @@ export type { AbcSuiteId } from "./processors/abc-benchmark";`,
       "./runtime/controllers/lab-benchmark-controller",
     ]);
 
-    const forbiddenTransitiveTargets = new Set([
-      path.join(PKG_SRC, "processors", "abc-benchmark.ts"),
-      path.join(PKG_SRC, "runtime", "controllers", "lab-benchmark-controller.ts"),
+    const toPosixRel = (absPath: string): string =>
+      path.relative(PKG_SRC, absPath).split(path.sep).join("/");
+
+    const STUDIO_AND_LAB_PATHS = new Set<string>([
+      "processors/abc-benchmark.ts",
+      "runtime/controllers/lab-benchmark-controller.ts",
+      "react/SpatialTrackerStudio.tsx",
+      "react/GymView.tsx",
+      "react/SandboxView.tsx",
+      "react/CompareView.tsx",
+      "react/DefaultsHubView.tsx",
+      "react/PoweringView.tsx",
+      "react/ValidationHeroStage.tsx",
+      "react/GymWorkbenchDock.tsx",
+      "react/GymDiscoverGallery.tsx",
+      "react/GymInspectorPanel.tsx",
+      "react/GymStudiesZone.tsx",
+      "react/StudiesSection.tsx",
+      "react/ModelSignalsXRay.tsx",
+      "react/ServingTuneDrawer.tsx",
+      "react/StudioTopBar.tsx",
     ]);
 
-    for (const entryRel of ["provider.ts", "overlay.ts", "phone.ts", "vite.ts"]) {
-      const entryAbs = path.join(PKG_SRC, entryRel);
+    const AVATAR_STAGE_PATHS = new Set<string>([
+      "react/AvatarMirror3DStage.tsx",
+      "react/BodySwapMirrorStage.tsx",
+    ]);
+
+    const isGymPath = (rel: string): boolean => rel === "gym/index.ts" || rel.startsWith("gym/");
+    const isGpuPath = (rel: string): boolean => rel === "gpu.ts" || rel.startsWith("gpu/");
+    const isReactPath = (rel: string): boolean => rel.startsWith("react/");
+    const isThreePackage = (spec: string): boolean =>
+      spec === "three" ||
+      spec.startsWith("three/") ||
+      spec === "@pixiv/three-vrm" ||
+      spec.startsWith("@pixiv/three-vrm/");
+    const isReactPackage = (spec: string): boolean =>
+      spec === "react" ||
+      spec.startsWith("react/") ||
+      spec === "react-dom" ||
+      spec.startsWith("react-dom/");
+
+    const assertTransitiveGraph = (
+      entryAbs: string,
+      entryLabel: string,
+      checkLocal: (rel: string, chain: string[]) => void,
+      checkExternal: (spec: string, chain: string[]) => void,
+    ): void => {
       const visited = new Set<string>();
       const queue: Array<{ file: string; chain: string[] }> = [
-        { file: entryAbs, chain: [entryRel] },
+        { file: entryAbs, chain: [entryLabel] },
       ];
       while (queue.length > 0) {
         const cur = queue.shift()!;
@@ -193,17 +212,94 @@ export type { AbcSuiteId } from "./processors/abc-benchmark";`,
         visited.add(cur.file);
         for (const spec of collectStaticValueEdges(cur.file)) {
           const target = resolveLocalTs(cur.file, spec);
-          if (!target) continue;
-          const nextChain = [...cur.chain, path.relative(PKG_SRC, target)];
-          expect(
-            forbiddenTransitiveTargets.has(target),
-            `Static value dependency leak from ${entryRel} -> ${nextChain.join(" -> ")}`,
-          ).toBe(false);
+          if (!target) {
+            checkExternal(spec, [...cur.chain, spec]);
+            continue;
+          }
+          const rel = toPosixRel(target);
+          const nextChain = [...cur.chain, rel];
+          checkLocal(rel, nextChain);
           if (!visited.has(target)) {
             queue.push({ file: target, chain: nextChain });
           }
         }
       }
+    };
+
+    // 1. Lean consumer entrypoints: zero Studio, Gym, Lab, Three.js/VRM, Avatar stages, or /gpu leaks
+    for (const entryRel of ["provider.ts", "overlay.ts", "phone.ts", "capture.ts", "vite.ts"]) {
+      assertTransitiveGraph(
+        path.join(PKG_SRC, entryRel),
+        entryRel,
+        (rel, chain) => {
+          expect(
+            STUDIO_AND_LAB_PATHS.has(rel),
+            `Studio/Lab leak from ${entryRel}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+          expect(
+            AVATAR_STAGE_PATHS.has(rel),
+            `3D avatar stage leak from ${entryRel}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+          expect(isGymPath(rel), `Gym leak from ${entryRel}: ${chain.join(" -> ")}`).toBe(false);
+          expect(isGpuPath(rel), `GPU layer leak from ${entryRel}: ${chain.join(" -> ")}`).toBe(
+            false,
+          );
+        },
+        (spec, chain) => {
+          expect(
+            isThreePackage(spec),
+            `Heavy 3D package leak (${spec}) from ${entryRel}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+        },
+      );
+    }
+
+    // 2. Dedicated 3D avatar entrypoint: may use Three.js/VRM, but NEVER Studio, Gym, or Lab
+    assertTransitiveGraph(
+      path.join(PKG_SRC, "avatar.ts"),
+      "avatar.ts",
+      (rel, chain) => {
+        expect(
+          STUDIO_AND_LAB_PATHS.has(rel),
+          `Studio/Lab leak from avatar.ts: ${chain.join(" -> ")}`,
+        ).toBe(false);
+        expect(isGymPath(rel), `Gym leak from avatar.ts: ${chain.join(" -> ")}`).toBe(false);
+      },
+      () => {},
+    );
+
+    // 3. Pure core modules (`src/core/*`): zero React, Three.js, Studio, Gym, Lab, or GPU imports
+    const coreFiles = walkFiles(path.join(PKG_SRC, "core"), [".ts", ".tsx"]).filter(
+      (f) => !f.endsWith(".test.ts") && !f.endsWith(".test.tsx"),
+    );
+    expect(coreFiles.length).toBeGreaterThan(5);
+    for (const coreFile of coreFiles) {
+      const label = toPosixRel(coreFile);
+      assertTransitiveGraph(
+        coreFile,
+        label,
+        (rel, chain) => {
+          expect(
+            STUDIO_AND_LAB_PATHS.has(rel) || AVATAR_STAGE_PATHS.has(rel),
+            `Studio/Lab/Stage leak from ${label}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+          expect(isGymPath(rel), `Gym leak from ${label}: ${chain.join(" -> ")}`).toBe(false);
+          expect(isGpuPath(rel), `GPU leak from ${label}: ${chain.join(" -> ")}`).toBe(false);
+          expect(isReactPath(rel), `React UI leak from ${label}: ${chain.join(" -> ")}`).toBe(
+            false,
+          );
+        },
+        (spec, chain) => {
+          expect(
+            isReactPackage(spec),
+            `React package leak (${spec}) from ${label}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+          expect(
+            isThreePackage(spec),
+            `3D package leak (${spec}) from ${label}: ${chain.join(" -> ")}`,
+          ).toBe(false);
+        },
+      );
     }
   });
 

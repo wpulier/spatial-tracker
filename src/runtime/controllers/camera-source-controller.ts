@@ -340,6 +340,17 @@ export class CameraSourceController {
       void this.host.serviceClient.setBlackmagicActive(false).catch(() => {});
     }
 
+    if (
+      this.host.connection.standalone &&
+      (targetSource === "native-ane" || targetSource === "blackmagic" || targetSource === "backend-stream")
+    ) {
+      this.running = false;
+      this.sourceLabel = null;
+      this.error = `Source "${targetSource}" requires the local Spatial Tracker Hub and is unavailable in standalone browser mode.`;
+      this.host.notify();
+      return;
+    }
+
     if (targetSource === "native-ane") {
       stopMediaStream(this.videoStream);
       this.attachHeadlessStream(null);
@@ -647,6 +658,14 @@ export class CameraSourceController {
     if (this.running || this.disposed) return;
     const preSeq = this.startSeq;
     const preferred = this.host.projectsDefaults.config.sourceKind;
+    if (this.host.connection.standalone) {
+      if (preferred === "recorded-video" || preferred === "synthetic" || preferred === "phone-qr") {
+        await this.start(preferred);
+        return;
+      }
+      await this.start("webcam");
+      return;
+    }
     if (
       preferred === "blackmagic" ||
       preferred === "phone-qr" ||

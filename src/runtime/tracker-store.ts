@@ -69,6 +69,7 @@ const INITIAL_LAB_SNAPSHOT: LabStateSnapshot = Object.freeze({
  */
 export class TrackerStore {
   public readonly channel: MutableSpatialStreamChannel;
+  public readonly isStandalone: boolean;
   public readonly serviceUrl: string;
   public readonly serviceClient: SpatialTrackerServiceClient;
   public readonly serviceBridge: SpatialServiceBridge;
@@ -101,7 +102,10 @@ export class TrackerStore {
   private stateSnapshot: TrackerStoreState;
 
   constructor(options: TrackerStoreOptions = {}) {
-    this.serviceUrl = options.serviceUrl ?? DEFAULT_TRACKER_SERVICE_URL;
+    this.isStandalone = options.serviceUrl === null;
+    this.serviceUrl = this.isStandalone
+      ? ""
+      : (options.serviceUrl ?? DEFAULT_TRACKER_SERVICE_URL);
     const signalingUrl = options.signalingUrl ?? "/api/tracker/camera-room";
     const phoneJoinPath = options.phoneJoinPath ?? "/tracker/phone";
     const bridgeLifecycleUrl = options.bridgeLifecycleUrl ?? "/api/tracker/camera-bridge";
@@ -115,6 +119,7 @@ export class TrackerStore {
 
     this.projectsDefaults = new ProjectsDefaultsController(
       {
+        isStandalone: this.isStandalone,
         serviceUrl: this.serviceUrl,
         serviceClient: this.serviceClient,
         serviceBridge: this.serviceBridge,
@@ -134,6 +139,7 @@ export class TrackerStore {
     );
 
     this.connection = new ConnectionController({
+      isStandalone: this.isStandalone,
       serviceClient: this.serviceClient,
       serviceBridge: this.serviceBridge,
       getPipeline: () => this.getPipeline(),
@@ -176,6 +182,7 @@ export class TrackerStore {
   private buildServerSnapshot(project?: SpatialProjectManifest): TrackerStoreState {
     const serverPd = new ProjectsDefaultsController(
       {
+        isStandalone: this.isStandalone,
         serviceUrl: this.serviceUrl,
         serviceClient: this.serviceClient,
         serviceBridge: this.serviceBridge,
@@ -207,7 +214,7 @@ export class TrackerStore {
       serviceHealth: null,
       serviceConnected: false,
       qaRevision: 0,
-      serviceState: "checking",
+      serviceState: this.isStandalone ? "offline" : "checking",
       sseConnected: false,
       controlTransport: "none",
       bridgeStarting: false,
@@ -217,7 +224,7 @@ export class TrackerStore {
       blackmagicBusy: false,
       blackmagicNote: null,
       blackmagicError: null,
-      blackmagicSettingsQrUrl: this.serviceClient.settingsQrUrl(0),
+      blackmagicSettingsQrUrl: this.isStandalone ? "" : this.serviceClient.settingsQrUrl(0),
       engines: serverEngines,
       summary: EMPTY_TELEMETRY_SUMMARY,
       recordingClip: false,
@@ -225,11 +232,13 @@ export class TrackerStore {
       replayingClip: false,
       projects: serverPd.projects,
       activeProject: serverPd.activeProject,
-      studioUrl: this.serviceClient.studioUrl(
-        serverPd.activeProject
-          ? { tab: "powering", project: serverPd.activeProject.id }
-          : { tab: "powering" },
-      ),
+      studioUrl: this.isStandalone
+        ? ""
+        : this.serviceClient.studioUrl(
+            serverPd.activeProject
+              ? { tab: "powering", project: serverPd.activeProject.id }
+              : { tab: "powering" },
+          ),
       defaults: serverPd.defaults,
       activeConsumerStack: serverPd.activeConsumerStack,
       session: serverPd.session,
@@ -282,6 +291,7 @@ export class TrackerStore {
       neutralCalibrated: false,
       neutralCalibrationProgress: 0,
       misfireSnapshots: [],
+      isStandalone: this.isStandalone,
       serviceUrl: this.serviceUrl,
     };
     return Object.freeze(snap);
@@ -438,7 +448,7 @@ export class TrackerStore {
       blackmagicBusy: conn.blackmagicBusy,
       blackmagicNote: conn.blackmagicNote,
       blackmagicError: conn.blackmagicError,
-      blackmagicSettingsQrUrl: this.serviceClient.settingsQrUrl(conn.mjpegNonce),
+      blackmagicSettingsQrUrl: this.isStandalone ? "" : this.serviceClient.settingsQrUrl(conn.mjpegNonce),
       engines: this.getEngines(),
       summary: cam.summary,
       recordingClip: cam.recordingClip,
@@ -446,11 +456,13 @@ export class TrackerStore {
       replayingClip: cam.replayingClip,
       projects: pd.projects,
       activeProject: pd.activeProject,
-      studioUrl: this.serviceClient.studioUrl(
-        pd.activeProject
-          ? { tab: "powering", project: pd.activeProject.id }
-          : { tab: "powering" },
-      ),
+      studioUrl: this.isStandalone
+        ? ""
+        : this.serviceClient.studioUrl(
+            pd.activeProject
+              ? { tab: "powering", project: pd.activeProject.id }
+              : { tab: "powering" },
+          ),
       defaults: pd.defaults,
       activeConsumerStack: pd.activeConsumerStack,
       session: pd.session,
@@ -505,6 +517,7 @@ export class TrackerStore {
       misfireSnapshots: this.labController
         ? lab.misfireSnapshots
         : this.preLabMisfireSnapshots,
+      isStandalone: this.isStandalone,
       serviceUrl: this.serviceUrl,
     };
   }

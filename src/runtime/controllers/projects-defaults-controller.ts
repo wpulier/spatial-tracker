@@ -38,7 +38,7 @@ import {
   type SpatialProjectConfigRecord,
   type SpatialProjectManifest,
 } from "../../core/projects-store";
-import { getRegistryVersion, subscribeRegistry } from "../../core/registry";
+import { getRegistryVersion, mergeModelCatalog, subscribeRegistry } from "../../core/registry";
 import {
   clearSandboxCategories as clearSandboxCategoriesPure,
   computeSessionDirtyDiff,
@@ -150,6 +150,7 @@ export function computeEffectiveRuntime(
 }
 
 export interface ProjectsDefaultsHost {
+  readonly isStandalone?: boolean;
   readonly serviceUrl: string;
   readonly serviceClient: SpatialTrackerServiceClient;
   readonly serviceBridge: SpatialServiceBridge;
@@ -185,8 +186,10 @@ export interface DerivedProjectsDefaults {
  * and ephemeral non-destructive Lab sessions (zero React dependencies, zero duplicate refs).
  */
 export class ProjectsDefaultsController {
+  private readonly standalone: boolean;
   private projectManifest: SpatialProjectManifest | null;
   private fallbackProjectRecord: SpatialProjectConfigRecord | null;
+  private standaloneProjectRecord: SpatialProjectConfigRecord | null;
 
   public defaults: SpatialDefaultsState;
   public storedProjects: SpatialProjectConfigRecord[];
@@ -214,14 +217,22 @@ export class ProjectsDefaultsController {
     initialProject?: SpatialProjectManifest,
     useServerSeeds = false,
   ) {
+    this.standalone = Boolean(host.isStandalone);
     this.projectManifest = initialProject ?? null;
     this.fallbackProjectRecord = initialProject
       ? manifestToProjectRecord(initialProject, null, 0)
       : null;
+    this.standaloneProjectRecord = this.standalone ? this.fallbackProjectRecord : null;
 
-    this.defaults = useServerSeeds ? getServerDefaults() : getClientDefaults();
-    this.storedProjects = useServerSeeds ? getServerProjects() : getClientProjects();
-    this.storedConfig = useServerSeeds ? getServerConfig() : getClientConfig();
+    if (this.standalone) {
+      this.defaults = createFactoryDefaultsState();
+      this.storedProjects = [];
+      this.storedConfig = getServerConfig();
+    } else {
+      this.defaults = useServerSeeds ? getServerDefaults() : getClientDefaults();
+      this.storedProjects = useServerSeeds ? getServerProjects() : getClientProjects();
+      this.storedConfig = useServerSeeds ? getServerConfig() : getClientConfig();
+    }
     this.registryVersion = useServerSeeds ? 0 : getRegistryVersion();
     this.session = createInitialLabSession(this.defaults, [], "consumer");
 
@@ -244,6 +255,7 @@ export class ProjectsDefaultsController {
   }
 
   seedLocalProjectRecord(): void {
+    if (this.standalone) return;
     const project = this.projectManifest;
     if (!project) return;
     const pid = project.id.trim().toLowerCase();
@@ -255,6 +267,25 @@ export class ProjectsDefaultsController {
   subscribeExternalStores(): void {
     this.disposed = false;
     if (this.unsubscribers.length > 0) return;
+
+    if (this.standalone) {
+      this.unsubscribers.push(
+        subscribeRegistry(() => {
+          const next = getRegistryVersion();
+          if (next !== this.registryVersion) {
+            this.registryVersion = next;
+            this.host.notify();
+          }
+        }),
+      );
+      const clientReg = getRegistryVersion();
+      if (clientReg !== this.registryVersion) {
+        this.registryVersion = clientReg;
+        this.recomputeDerived();
+        this.host.notify();
+      }
+      return;
+    }
 
     this.unsubscribers.push(
       subscribeStoredDefaults(() => {
@@ -322,8 +353,11 @@ export class ProjectsDefaultsController {
 
     this.projectManifest = next;
     this.fallbackProjectRecord = next ? manifestToProjectRecord(next, null, 0) : null;
+    if (this.standalone) {
+      this.standaloneProjectRecord = this.fallbackProjectRecord;
+    }
     this.recomputeDerived();
-    if (next && typeof window !== "undefined") {
+    if (!this.standalone && next && typeof window !== "undefined") {
       this.seedLocalProjectRecord();
     }
     this.host.notify();
@@ -340,6 +374,9 @@ export class ProjectsDefaultsController {
     if (!this.projectManifest) {
       this.activeProject = null;
       this.projects = this.storedProjects;
+    } else if (this.standalone) {
+      this.activeProject = this.standaloneProjectRecord ?? this.fallbackProjectRecord;
+      this.projects = this.activeProject ? [this.activeProject] : [];
     } else {
       const pid = this.projectManifest.id.trim().toLowerCase();
       const saved = this.storedProjects.find((p) => p.id === pid);
@@ -375,11 +412,13 @@ export class ProjectsDefaultsController {
     }
 
     this.sessionDirtyDiff = computeSessionDirtyDiff(this.session, this.defaults);
+    const catalog = this.standalone ? mergeModelCatalog([], {}) : [];
     const eff = computeEffectiveRuntime(
       this.session,
       this.defaults,
       this.storedConfig,
       this.activeProject,
+      catalog,
     );
     this.config = eff.config;
     this.activeUxProfile = eff.uxProfile;
@@ -392,23 +431,29 @@ export class ProjectsDefaultsController {
   }
 
   persistStoredConfig(updater: (prev: SpatialTrackerConfig) => SpatialTrackerConfig): SpatialTrackerConfig {
-    const next = updater(getClientConfig());
+    const base = this.standalone ? this.storedConfig : getClientConfig();
+    const next = updater(base);
     this.storedConfig = next;
     this.recomputeDerived();
-    writeStoredConfig(next);
+    if (!this.standalone) {
+      writeStoredConfig(next);
+    }
     this.host.notify();
     return next;
   }
 
   persistDefaults(updater: (prev: SpatialDefaultsState) => SpatialDefaultsState): SpatialDefaultsState {
-    const next = updater(getClientDefaults());
+    const base = this.standalone ? this.defaults : getClientDefaults();
+    const next = updater(base);
     this.defaults = next;
     this.recomputeDerived();
-    writeStoredDefaults(next);
-    if (this.host.isServiceOnline()) {
-      void this.host.serviceClient
-        .saveDefaults(next as unknown as Record<string, unknown>)
-        .catch(() => {});
+    if (!this.standalone) {
+      writeStoredDefaults(next);
+      if (this.host.isServiceOnline()) {
+        void this.host.serviceClient
+          .saveDefaults(next as unknown as Record<string, unknown>)
+          .catch(() => {});
+      }
     }
     this.host.notify();
     return next;
@@ -467,8 +512,12 @@ export class ProjectsDefaultsController {
     const current = this.projects.find((p) => p.id === pid);
     if (!current) return;
     const nextRec = updater(current);
-    const nextList = upsertStoredProject(nextRec);
-    this.storedProjects = nextList;
+    if (this.standalone) {
+      this.standaloneProjectRecord = nextRec;
+    } else {
+      const nextList = upsertStoredProject(nextRec);
+      this.storedProjects = nextList;
+    }
     this.recomputeDerived();
 
     if (this.activeProject?.id === pid && this.session.mode === "consumer") {

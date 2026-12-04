@@ -25,6 +25,8 @@ export interface ProjectDefaultsFile {
   id: string;
   label?: string;
   projectId: string;
+  /** Optional explicit content fingerprint (computed deterministically if omitted) */
+  bundledHash?: string;
   categories?: CategoryId[];
   modelOverrides?: Partial<Record<CategoryId, string>>;
   modelParamOverrides?: ModelParamsMap;
@@ -37,6 +39,34 @@ export interface ProjectDefaultsFile {
   actionShapers?: Omit<Partial<ActionShapersConfig>, "zoom"> & {
     zoom?: Partial<ActionShapersConfig["zoom"]>;
   };
+}
+
+function canonicalStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalStringify(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalStringify(v)}`).join(",")}}`;
+}
+
+/**
+ * Computes a deterministic content fingerprint for a bundled `ProjectDefaultsFile`
+ * so redeployed apps cleanly supersede stale browser `localStorage` project caches.
+ */
+export function computeProjectDefaultsHash(defaults: ProjectDefaultsFile): string {
+  const { bundledHash: _ignored, ...rest } = defaults;
+  const serialized = canonicalStringify(rest);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < serialized.length; i++) {
+    hash ^= serialized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `fnv1a-${hash.toString(16).padStart(8, "0")}`;
 }
 
 export interface ProjectManifestMeta {
@@ -108,16 +138,22 @@ export function manifestFromDefaults(
     };
   }
 
+  const defaultModelParams: ModelParamsMap | undefined =
+    defaults.modelParamOverrides && Object.keys(defaults.modelParamOverrides).length > 0
+      ? Object.fromEntries(
+          Object.entries(defaults.modelParamOverrides).map(([k, v]) => [k, { ...v }]),
+        )
+      : undefined;
+
   const defaultCalibration: Partial<SpatialCalibrationConfig> | undefined =
-    defaults.calibrationOverrides ||
-    (defaults.modelParamOverrides && Object.keys(defaults.modelParamOverrides).length > 0)
+    defaults.calibrationOverrides || defaultModelParams
       ? {
           ...(defaults.calibrationOverrides ?? {}),
-          ...(defaults.modelParamOverrides && Object.keys(defaults.modelParamOverrides).length > 0
-            ? { modelParams: { ...defaults.modelParamOverrides } }
-            : {}),
+          ...(defaultModelParams ? { modelParams: { ...defaultModelParams } } : {}),
         }
       : undefined;
+
+  const bundledHash = defaults.bundledHash?.trim() || computeProjectDefaultsHash(defaults);
 
   return {
     id,
@@ -127,6 +163,7 @@ export function manifestFromDefaults(
     ...(meta.launchPath ? { launchPath: meta.launchPath } : {}),
     categories,
     ...(Object.keys(recommendedModels).length > 0 ? { recommendedModels } : {}),
+    ...(defaultModelParams ? { defaultModelParams } : {}),
     actions,
     ...(defaults.actionBindings && Object.keys(defaults.actionBindings).length > 0
       ? { defaultActionBindings: { ...defaults.actionBindings } }
@@ -135,6 +172,7 @@ export function manifestFromDefaults(
     ...(defaults.interactionConfig ? { defaultInteractionConfig: { ...defaults.interactionConfig } } : {}),
     ...(defaultCalibration ? { defaultCalibration } : {}),
     ...(defaultActionShapers ? { defaultActionShapers } : {}),
+    bundledHash,
     ...(meta.repoPath ? { repoPath: meta.repoPath } : {}),
     ...(meta.defaultsPath ? { defaultsPath: meta.defaultsPath } : {}),
     ...(meta.qaDir ? { qaDir: meta.qaDir } : {}),

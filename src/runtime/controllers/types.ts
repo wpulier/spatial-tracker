@@ -55,7 +55,8 @@ export interface TrackerStoreOptions {
   project?: SpatialProjectManifest;
   signalingUrl?: string;
   phoneJoinPath?: string;
-  serviceUrl?: string;
+  /** Hub base URL (default `http://127.0.0.1:8770`). Pass `null` for standalone browser-only mode with zero localhost probing. */
+  serviceUrl?: string | null;
   bridgeLifecycleUrl?: string;
   assets?: BrowserRouterAssetOptions;
 }
@@ -267,6 +268,8 @@ export interface TrackerStoreState {
   neutralCalibrated: boolean;
   neutralCalibrationProgress: number;
   misfireSnapshots: MisfireFlightSnapshot[];
+  /** True when explicitly configured in standalone browser-only mode (`serviceUrl: null`), skipping all `:8770` Hub network traffic */
+  isStandalone: boolean;
   serviceUrl: string;
 }
 
