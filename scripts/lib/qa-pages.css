@@ -80,6 +80,90 @@ code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 .switch a[aria-current] { background: var(--paper); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.06); }
 .bar-link { font-size: 13px; flex: none; }
 
+/* The QA loop: Goal, Win, Footage, Labels, Results, Ship on one track under the crumbs of every study page.
+   Green is done, blue is the person's turn (filled where they are), a dashed ring is the agent's turn, faint is
+   waiting on an earlier step. Each step links to its section; the button on the right is the next thing to do. */
+.loopbar .loop-in { width: min(var(--col), calc(100% - 48px)); margin: 0 auto; padding: 0 0 12px; overflow-x: auto; scrollbar-width: none; }
+.loopbar .loop-in::-webkit-scrollbar { display: none; }
+.loop { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
+.loop li { display: flex; align-items: center; flex: 1 1 0; min-width: max-content; }
+.loop li:first-child { flex: 0 0 auto; }
+.loop li + li::before { content: ""; flex: 1 1 auto; min-width: 14px; height: 2px; margin: 0 6px; border-radius: 1px; background: var(--hair); }
+.loop li.done + li::before { background: var(--ok); }
+.loop a { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 3px; border-radius: 999px; color: var(--graphite); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.loop a:hover { text-decoration: none; color: var(--ink); background: var(--mist); }
+.loop .node { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--hair); background: var(--paper); color: var(--graphite); font-size: 12px; font-weight: 600; }
+.loop .done a { color: var(--ink); }
+.loop .done .node { border-color: var(--ok); background: var(--ok); color: #fff; }
+.loop .you a { color: var(--blue); }
+.loop .you .node { border-color: var(--blue); color: var(--blue); }
+.loop .agent .node { border-style: dashed; border-color: var(--graphite); }
+.loop .waiting a { opacity: 0.5; }
+.loop .here a { color: var(--ink); font-weight: 600; }
+.loop .here .node { border-color: var(--blue); background: var(--blue); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 20%, transparent); }
+.loop .on a { background: var(--mist); }
+.btn.turn { flex: none; padding: 6px 14px; font-size: 13px; }
+.turn-wait { flex: none; font-size: 13px; color: var(--graphite); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.loop a:focus-visible, .btn:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 760px) { .loop .name { display: none; } .loop .here .name { display: inline; } }
+
+/* The study page: your turn first, then one numbered section per step of the loop. */
+.study-hero { padding: 52px 0 24px; }
+.study-hero h1 { font-size: 40px; }
+.turn { margin: 0 0 12px; padding: 26px 30px; border-radius: 18px; background: var(--mist); }
+.turn h2 { margin: 0 0 6px; font-size: 21px; font-weight: 600; letter-spacing: -0.018em; }
+.turn > .muted { margin: 12px 0 0; }
+.todo { margin: 0; padding: 0; list-style: none; }
+.todo li { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--hair); }
+.turn .todo li:first-child { border-top: 0; }
+.todo li > div { min-width: 0; }
+.todo .btn { flex: none; }
+.turn .btn:not(.primary) { background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); }
+.turn .todo .muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 52em; }
+.step-head { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; }
+.step-head h2 { margin: 0; font-size: 26px; line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; }
+.step-n { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--hair); color: var(--graphite); font-size: 14px; font-weight: 600; }
+.step-n.done { border-color: var(--ok); background: var(--ok); color: #fff; }
+.step-n.you { border-color: var(--blue); color: var(--blue); }
+.step-n.agent { border-style: dashed; border-color: var(--graphite); }
+.step-whose { margin-left: auto; font-size: 13px; color: var(--graphite); }
+.step-whose.you { color: var(--blue); font-weight: 600; }
+.step-whose.done { color: var(--ok); }
+.step-note { margin: 0 0 18px; color: var(--graphite); font-size: 14px; }
+.section.step > :not(.step-head) { margin-left: 42px; }
+.goal-q, .win-sentence { max-width: 44em; margin-top: 10px; margin-bottom: 10px; font-size: 19px; line-height: 1.45; letter-spacing: -0.012em; }
+.confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; margin-bottom: 6px; }
+.confirm-row input { max-width: 14rem; }
+details.fold { margin-top: 18px; }
+details.fold > summary { cursor: pointer; color: var(--blue); font-size: 14px; }
+details.fold > summary:hover { text-decoration: underline; }
+details.fold[open] > summary { margin-bottom: 12px; }
+.ask { display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--hair); }
+.ask-id { font-weight: 600; color: var(--blue); }
+.ask-text { max-width: 46em; margin: 0 0 6px; font-size: 16px; line-height: 1.5; }
+.recs li { padding: 6px 0; }
+.verdicts { margin: 8px 0 0; padding: 0; list-style: none; }
+.verdicts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 10px 0; border-top: 1px solid var(--hair); }
+.verdicts .v { flex: none; width: 17em; font-weight: 600; }
+.verdicts .proven_better .v { color: var(--ok); }
+.verdicts .worse .v { color: var(--bad); }
+.verdicts .baseline .v { color: var(--graphite); font-weight: 500; }
+.verdicts .what { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.agents { opacity: 0.92; }
+.studies .study-row { align-items: flex-start; padding: 22px 0; }
+.studies .study-main { flex: 1 1 auto; min-width: 0; }
+.studies .title { font-size: 19px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
+.studies .loop { margin: 12px 0 10px; }
+.studies .loop .name { display: none; }
+.studies .loop .here .name, .studies .loop .you .name { display: inline; }
+@media (max-width: 640px) {
+  .section.step > :not(.step-head) { margin-left: 0; }
+  .turn { padding: 20px; }
+  .todo li { flex-direction: column; align-items: flex-start; }
+  .verdicts .v { width: auto; }
+}
+
 /* One column of reading. */
 .page { width: min(var(--col), calc(100% - 48px)); margin: 0 auto; }
 .page:last-of-type { padding-bottom: 96px; }

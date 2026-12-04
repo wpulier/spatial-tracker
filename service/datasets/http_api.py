@@ -436,6 +436,16 @@ class DatasetHttpApi:
         handler.end_headers()
         handler.wfile.write(body)
 
+    def _study_loop(self, clip_dir: Path) -> list[dict[str, Any]] | None:
+        """The QA loop of the study a recording belongs to, for the bar on its pages."""
+        study_d = clip_dir.parent.parent
+        if not (study_d / "study.json").is_file():
+            return None
+        try:
+            return study_record(study_d)["loop"]
+        except Exception:
+            return None
+
     def _label_page(self, dataset_id: str, stage: str, d: Path) -> str:
         from .clip_status import clip_status
 
@@ -482,7 +492,7 @@ class DatasetHttpApi:
             attributes=labels.get("attributes") if isinstance(labels.get("attributes"), dict) else None,
             contiguous=bool(labels.get("contiguous")),
             # Served from <study>/footage/<clip>/label.html, so the bar's links are relative to that folder.
-            nav_html=clip_nav(study, d.name, "label", "label.html", str(manifest.get("title") or dataset_id)) if study else None,
+            nav_html=clip_nav(study, d.name, "label", "label.html", str(manifest.get("title") or dataset_id), loop=self._study_loop(d)) if study else None,
         )
 
     @staticmethod
@@ -505,7 +515,7 @@ class DatasetHttpApi:
                 handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             title = str(self.vault._summarize_dir(stage, d).get("title") or dataset_id)
-            self._send_html(handler, render_spotcheck_html(dataset_id, title, items, nav_html=clip_nav(study, d.name, "label", "label.html", title)))
+            self._send_html(handler, render_spotcheck_html(dataset_id, title, items, nav_html=clip_nav(study, d.name, "label", "label.html", title, loop=self._study_loop(d))))
             return
         self._send_html(handler, self._label_page(dataset_id, stage, d))
 

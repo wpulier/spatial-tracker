@@ -26,18 +26,24 @@ Where things are:
 
 ## 0. The whole loop
 
-The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. Each step has a check, and nothing downstream is worth running until it passes.
+The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. Each step has a check, and nothing downstream is worth running until it passes. **Every study page, recording page and labelling page shows them as a track at the top**, the same six names everywhere:
+- green is done;
+- blue is the person's turn, filled where they are;
+- a dashed ring is an agent's turn;
+- faint is waiting on an earlier step.
 
-| Step | What happens | Where | Done when |
-| --- | --- | --- | --- |
-| 1. Capture | Record real use. The original video, the overlay, the live trace (with the app's readouts) and the full live settings are filed into the study | Rec Test / Record control; lands in `projects/<p>/<surface>/<study>/footage/` | The clip shows in the study |
-| 2. Context | The person says what the study is for (question, what good looks like) and, per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for everywhere | Asked after Stop; labelling page; `POST .../context`, `POST .../definition` (§11) | Arena items "goal" and "subjective" pass |
-| 3. Benchmark | An agent drafts IN/OUT windows from the original video and checks its own boundaries; a person approves them while each suggested window flashes over the video | `scripts/draft-gold.mjs`, labelling page "Review drafts" (§2) | The clip is VALID |
-| 4. Arena check | Is this footage good enough to learn from: goal stated, gold, coverage of every label kind and of stretches where nothing should happen, a graded baseline | Study page "Is this a good arena for QA?", `record.json` `arena` (§3) | `arenaReady` |
-| 5. Iterate | Replay or drive the footage through the app as if live; try models, settings, gesture bindings, stacks and code; read the app's own readouts; diagnose which layer is wrong; ask for more footage | §3, §4, §10, §12 | A run beats the baseline under the gate |
-| 6. Promote | The winning run's settings go into the single home of that surface's defaults: the app's defaults file, or the Gym scenario's saved defaults on the hub | `study-experiment.mjs --promote-run` (§4, §13) | The app (or the Gym) now runs with it |
+The button at the right of the bar is the person's one next step, and each step links to its section. The study page starts with "Your turn", listing everything that needs the person, before the sections in loop order. Agent material (the arena checklist, every experiment, notes) is folded under "Details for agents" at the bottom. The studies index lists the studies that need the person first. The data is `loop` in `record.json` (`service/datasets/studies.py` `loop_steps`).
 
-Steps 1 and 2 cost the person a minute and can't be rebuilt later, so the recorder captures everything it can and asks for the rest straight away.
+| Step | What happens | Who | Where | Done when |
+| --- | --- | --- | --- | --- |
+| 1. Goal | The person says what the study is for (question, what good looks like) and, per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for everywhere | Person | After Stop; labelling page; `POST .../context`, `POST .../definition` (§11) | The question is stated |
+| 2. Win | What counts as better: targets and guards in the scorer's plain words | Agent drafts, person confirms | Study page, "What counts as a win" (§2½) | A person confirmed it |
+| 3. Footage | Record real use, answering a footage request. The original video, the overlay, the live trace with its engine tape, and the full live settings are filed into the study. The tape is replayed against the trace when it lands | Person records, agent checks | Rec Test (the **For** menu links the request) or the app's Record control | The requested takes are in, each replaying exactly like live |
+| 4. Labels | IN/OUT windows from the original video, trimmed to the usable footage | Agent drafts and checks, person confirms | `draft-gold.mjs`, `merge-reviews.py`, labelling page "Review drafts" (§2) | Every recording is gold |
+| 5. Results | Exact replays of each config, judged by the confirmed win on fresh footage; read the readouts, diagnose, ask for more footage | Agent | `study-experiment.mjs` (§4, §10, §12) | A result judged by the current win |
+| 6. Ship | The winning settings go into the single home of that surface's defaults: the app's defaults file, or the Gym scenario's saved defaults on the hub | Person decides, agent promotes | `study-experiment.mjs --promote-run` (§4, §13) | The app (or the Gym) runs with it |
+
+A recording and the person's words about it cost a minute and can't be rebuilt later, so the recorder captures everything it can and asks for the rest straight away.
 
 ### Rules that keep results true
 
