@@ -15,6 +15,13 @@ The aim is to know which approach is best rather than guess. That only holds if 
 > screen. See [REPLAY_FIDELITY.md](REPLAY_FIDELITY.md) for the fidelity of each run kind, how it's checked
 > (`scripts/tape-replay.mjs check`) and what we learned.
 
+Where things are:
+- **This page:** the process, with its rules (§0).
+- **[REPLAY_FIDELITY.md](REPLAY_FIDELITY.md):** how replays are made equal to live, and the dated record of what we learned.
+- **[templates/qa/](templates/qa/):** studies and goal files, and the label-check brief.
+- **[CAPTURE_PROTOCOL.md](CAPTURE_PROTOCOL.md):** clip status rules, plus the older goal-file runbook.
+- **[FOOTAGE_EVAL_AND_INSIGHTS.md](FOOTAGE_EVAL_AND_INSIGHTS.md):** the older offline-replay playbook. Where they disagree with this page, this page wins.
+
 ---
 
 ## 0. The whole loop
@@ -31,6 +38,46 @@ The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. 
 | 6. Promote | The winning run's settings go into the single home of that surface's defaults: the app's defaults file, or the Gym scenario's saved defaults on the hub | `study-experiment.mjs --promote-run` (§4, §13) | The app (or the Gym) now runs with it |
 
 Steps 1 and 2 cost the person a minute and can't be rebuilt later, so the recorder captures everything it can and asks for the rest straight away.
+
+### Rules that keep results true
+
+Every rule here was learned by getting it wrong once (dated in [REPLAY_FIDELITY.md](REPLAY_FIDELITY.md) › What we learned). Where code enforces a rule, it says so; the rest are on whoever runs the study.
+
+**Before recording**
+
+0. **Link each take to its footage request** (the **For** menu next to Rec Test). A pre-registered experiment finds its footage through that link.
+1. **The recording must replay exactly.** When a recording or sim-live run lands, the hub replays its engine tape and compares every trace row with the one recorded. The clip page, the study page and the README show the verdict: EXACT, DIVERGED or couldn't replay. Never experiment on a recording that isn't EXACT. *Enforced: hub check, and experiments re-prove their reference.*
+2. **Use `expectedCounts` only when each recording follows an exact script.** Once a request carries counts, every label kind on each recording linked to it must be counted exactly, so a free-form take can never pass. Free-form takes leave counts out; the gold check scans every aim and rest stretch for missed events instead.
+3. **Ask for the negatives the change could break**, not only the positives. A pinch change needs pointing at the lens, near-touches and fists near the face.
+
+**Before an experiment**
+
+4. **Write it all down before any result:**
+   - the thesis: what should change, where, and why;
+   - the configs;
+   - the footage (`footage` in the spec);
+   - the gate: targets and guards.
+
+   The runner logs the plan before it scores anything. After a result, don't change the spec, the gate or the scorer. If the scorer is wrong, fix it in its own commit with a test, apply it to every config including the baseline, and log that it changed after a result.
+5. **Every knob must move the engine, and only inside it.** A setting that changes no output is NO_EFFECT. One read before the engine is NEEDS_SIM_LIVE. Give a new engine setting a test that it's tape-replayable. *Enforced.*
+6. **A sim-live reference must behave like live, window by window.** *Enforced: block agreement plus no long engine pause in a judged window.*
+
+**Before reading a result or naming a cause**
+
+7. **Check the run had frames there.** An empty stretch in a sim-live trace means the run starved, not that the hand was lost. `tape-replay.mjs probe` prints the pause before every engine update.
+8. **Measure which branch ran before naming a cause:** `node scripts/tape-replay.mjs probe --clip <id> --from-sec A --to-sec B [--changes ...]`. Twice in the drag study, a cause read from the code was wrong.
+9. **Test fixtures must carry what the real rig emits.** For example, browser MediaPipe reports visibility 0 on every joint. A fixture without that tests a path production never takes.
+10. **Footage you've looked at is development footage.** A clip any earlier experiment in the study used (one you studied, or built a fix on) can suggest but not prove: better on both halves of it is **BETTER_ON_SEEN_FOOTAGE** and never promotes. Proof is a pre-registered experiment on footage no earlier experiment used. *Enforced.*
+11. **A result that turns out wrong gets withdrawn, never edited away.** Log a `withdrawal` event: the result stays in the log, the study page strikes it through with the reason, and promotion refuses it. *Enforced.*
+
+**Before promoting**
+
+12. **Show the person the result first.** A change backed by new code needs their explicit yes.
+13. **Only PROVEN_BETTER counts:** fresh gold footage, a clean commit, and defaults unchanged since the experiment. *Enforced.*
+14. **New code needs a rebuild before it does anything live.**
+    - A setting that needs code the running app doesn't have does nothing until the app is rebuilt: Studio with `make studio-build`, an app by bumping its SDK.
+    - The first recording after promoting proves it. Its tape replays EXACT only if the live build actually read the setting.
+    - The study log keeps every promoted change with its old value, for rollback.
 
 ## 1. Layout
 
@@ -87,6 +134,33 @@ Steps:
 5. **Promote.** The labelling page offers **Promote to gold** once that is all that's left (or `POST /api/datasets/<clip>/promote`). It runs the label rubric, says what failed if anything did, and marks the clip verified. Study clips never move; only their recorded stage changes. Status: VALID.
 
 What breaks trust: editing `events.json` (or `timeline.json`) behind the hub's back turns the clip INVALID until a person confirms again. Saving edits to locked labels through the hub drops the lock (the labelling page asks twice), and the clip goes back to INCOMPLETE. Re-confirming identical labels keeps the same bytes and fingerprint, so earlier results stay current.
+
+### Checking labels when the owner asks (agents)
+
+**Delegation.** Delegation is per clip: the owner names the clips they want an agent to check. Asking for one recording doesn't cover the next.
+
+**The check.** Use independent reviewers, each on an adjacent time range:
+- Split the clip into 2–4 parts.
+- Give each part to a separate reviewer with [templates/qa/label-check-brief.md](templates/qa/label-check-brief.md). Fill in the paths, the range and the study's own label definitions.
+- Reviewers see only the original video and the draft.
+- Each checks every grab and hold edge frame by frame, using real frame times. Recordings are variable frame rate, so a sheet sampled at a fixed fps can land between frames.
+- Each samples every window's kind and scans every aim and rest stretch for missed events.
+
+```bash
+.venv-tracker/bin/python3 scripts/gold/frame-sheet.py <clip>/playback.mp4 10.7 11.0 sheet.jpg --crop 440,140,400,340 --tile 210
+python3 scripts/gold/merge-reviews.py <clip>/events.json merged.json --parts p1 p2 p3 --require grab:hand,hold:hand --source raw.webm \
+  --confirm --by agent:<name> --delegated-by "<the person who asked>"
+curl -s -X POST localhost:8770/api/datasets/<clip>/events -H 'content-type: application/json' -d @merged.json
+curl -s -X POST localhost:8770/api/datasets/<clip>/promote -H 'content-type: application/json' -d '{}'
+```
+
+`merge-reviews.py` refuses to write anything unless:
+- every part is contiguous over its range;
+- the parts meet exactly;
+- every kind is known;
+- every required attribute is present.
+
+Each window keeps its reviewer's verdict as `agentCheck`.
 
 ### Drafting a benchmark (agents)
 
@@ -204,10 +278,27 @@ An experiment tries several configs of the app on the study's **gold** footage a
   1. Each gold clip needs an exact reference: a run with an engine tape that reproduces its trace byte for byte (the recording's own, else a sim-live run; old clips need one sim-live). It's checked every time, and the experiment stops if it isn't exact. A sim-live reference must also behave like live: only gold in its like-live stretches counts, and only windows it ran the engine through without a long pause (REPLAY_FIDELITY.md › Exact isn't the same as live-like).
   2. The study's plan is logged before any result: the configs, the two halves, the gate.
   3. Every config is the reference tape replayed with that config's settings, posted as run `exp-<experiment>-<config>` (fidelity `exact`). A config that changes no engine output is **NO_EFFECT** and isn't ranked. One that changes something a tape can't replay (models, mirror, preprocessing, which subject's hands reach the engine) is **NEEDS_SIM_LIVE**.
-  4. The gold windows are split at the boundary that puts half the grabs on each side. Configs are picked on the first half and must pass the same gate on the second, which they weren't picked on: **PROVEN_BETTER** only then (**BETTER_FIRST_HALF_ONLY** otherwise).
+  4. The gold windows are split at the boundary that puts half the grabs on each side. Configs are picked on the first half and must pass the same gate on the second, which they weren't picked on: **PROVEN_BETTER** only then, and only on fresh footage (**BETTER_FIRST_HALF_ONLY** if only the first half; **BETTER_ON_SEEN_FOOTAGE** on footage an earlier experiment used).
   5. The best single change per setting is also tried combined, since new defaults usually need more than one.
 
   The gate is the goal file's, or for a study without one (Gym studies) its scorer's `defaultGate`. The drag scorer's: better is fewer missed grabs (at least one) or less hold jitter (at least 15%), and none of missed grabs, drops, false grabs, unintended closes, hold jitter, hold spread or time to take hold gets worse beyond its margin. A grab that starts in the last 0.3 s before a labelled grab and is held into it counts as that grab taken early (`earlyTakes`), not a false grab: fingers often touch a frame or two before the labelled IN (drag scorer `+drag.2`, 2026-12-04).
+
+  **Which footage.** `"footage": {"requests": ["r2"]}` (the recordings made for those footage requests) or `{"clips": [...]}`. Without it, every gold clip in the study. A named clip that isn't gold yet stops the experiment. The plan note lists each clip as fresh or as already used by an earlier experiment. Footage any earlier experiment used is development footage, so a config better on both halves of it is **BETTER_ON_SEEN_FOOTAGE** and isn't promotable (Rules 10). A re-run of the same spec (same fingerprint, `specSha`) doesn't count as an earlier use; a changed spec does.
+
+  **A pre-registered test** names one comparison and the fresh footage made for it, written before that footage is recorded:
+
+  ```json
+  {"id": "drag-pinch-confirm", "hypothesis": "<the thesis>", "mode": "grid", "maxConfigs": 1,
+   "footage": {"requests": ["r3"]},
+   "axes": {"settings": {"calibrationOverrides.ignoreAllZeroVisibility": [true], "calibrationOverrides.pointingNeedsStraightFinger": [true]}}}
+  ```
+
+  **Withdrawing a result.** If a logged result turns out wrong (its reference starved, its labels were wrong), withdraw it. Never edit `log.jsonl`. The result stays, marked; the study page strikes it through with the reason; promotion refuses it:
+
+  ```bash
+  curl -s -X POST localhost:8770/api/studies/<p>/<s>/<study>/log -H 'content-type: application/json' \
+    -d '{"event": "withdrawal", "experimentId": "<id>", "from": "<ISO>", "to": "<ISO>", "reason": "...", "by": "<name>"}'
+  ```
 
   `"engine": "replay"` still runs the offline replay (a model swap needs the hub once per model). It's approximate: its results are labelled so and never promotable. Each config is logged to the study with its runs, verdict, fidelity, who checked the gold, and per-clip numbers, and the study page shows them.
 - **Verdicts.** Configs that run on the same clips go through the goal gate (`compareCandidateAgainstBaseline`), with the experiment's `hypothesis` as the metric to improve. A change is only promotable if the goal declares it in `tunables` (models and bindings included, e.g. `"modelOverrides.hands"`, `"actionBindings.select.primitiveId"`).
@@ -226,6 +317,14 @@ Older tools still log runs as experiments too: `eval-footage --goal <goal> --stu
 ## 5. Footage requests and insights
 
 - **Ask for footage** when the study can't answer its question with what it has (no real dismisses, no two-hand moments, only one lighting setup...): `POST /api/studies/<p>/<s>/<study>/requests {"ask": "30 s: both hands up, right hand aims, left idle; swap halfway", "why": "...", "expectedCounts": {"aim_right": 1, "aim_left": 1}, "by": "<name>"}`. The request shows on the study page and next to Record in the app. A recording made for it is linked to it, and the request reads `open`, then `recorded`, then `gold`. `.../requests/<id>/close` retires it.
+  **Linking a take to its request.**
+  - **Studio Gym:** pick the request in the **For** menu next to Rec Test. It's preset to the study's only request that isn't closed, and it stays on that request for the next take.
+  - **Apps:** pass `studyRequest: "<id>"` in the recorder's meta.
+  - **A take recorded without it:** `POST .../requests/<id>/attach {"clipId": "<clip>"}`.
+
+  An experiment that names `footage.requests` runs only on linked takes. After recording, check the study page's request row lists them. A request stays recordable (`activeRequests`) until it's closed, because one request can ask for several takes.
+
+  `expectedCounts` applies to each recording linked to the request, and the label rubric then needs an exact count of every label kind on it. Use it only when each recording follows an exact script. For free-form takes ("about 20 pinches, mixed"), leave it out and put the rough numbers in `ask` (Rules 2).
 - **Write insights** once experiments on gold footage say something: `POST .../log {"event": "insight", "text": "...", "approach": "<id>", "evidence": ["<experiment at>"], "by": "<name>"}`. Insights head the study page and the screen's index.
 - **Notes** (`{"event": "note", "text": ...}`) record anything else worth keeping in the log.
 
@@ -234,7 +333,8 @@ Older tools still log runs as experiments too: `eval-footage --goal <goal> --stu
 1. Read the study's `README.md`. It is rebuilt on every change and lists each clip's blockers with the next step for each.
 2. Check the live status: `node scripts/eval-footage.mjs --clip-status --study <p>/<s>/<study>` or `GET /api/studies/<p>/<s>/<study>/record.json`.
 3. No gold footage yet? Get it there: draft windows from the original video, and ask the person to confirm them on the labelling page. If the footage can't answer the question, add a footage request and tell the person what to record.
-4. With gold footage, run each approach as an experiment and write the insight. Report results on INCOMPLETE clips as exploratory, every time.
+4. Check that each clip replays exactly like live (the clip page says so; otherwise run `tape-replay.mjs check --clip <id> --write`).
+5. With gold footage, run each approach as an experiment, written down before any result (§0 › Rules 4), and write the insight. Report results on INCOMPLETE clips as exploratory every time, and results on development footage as suggestive.
 
 ## 7. Recording into a study from an app
 
@@ -411,7 +511,11 @@ node scripts/study-experiment.mjs --study tracker/gym/solo-hands --experiment ex
 node scripts/study-experiment.mjs --study tracker/gym/solo-hands --promote-run <runId>
 ```
 
-**Replay vs. as if live.** The hub runs backend models only, so offline replay of a browser model (the Gym's default `browser:mediapipe-hands`) uses its backend build as a stand-in, and the run says so (`config.replayStandIn`). Once the clip is gold, compare `replay-defaults` with `as-recorded` and `sim-live-defaults` on the study page. If they agree, replay experiments (many configs in minutes) predict the Gym. If not, test candidates with `gym-sim-live.mjs`, one config at a time. For a code candidate, run `npm run studio` in its worktree and pass `--studio http://localhost:5173/ --run-id sim-try-<topic>`.
+**Replay vs. as if live.**
+- **Settings and gesture remaps** are judged by exact tape replays of the recording's own engine tape (§4), so they equal the Gym by construction.
+- **Offline replay** (`eval-footage`) runs the hub's backend build as a stand-in for a browser model (`config.replayStandIn`). On the drag clip it saw pinches twice as often as live, so it is a screen only (REPLAY_FIDELITY.md).
+- **Model swaps** need `gym-sim-live.mjs`, one config at a time, compared with sim-live of the current model on the same clip.
+- **A code candidate:** run `npm run studio` in its worktree and pass `--studio http://localhost:5173/ --run-id sim-try-<topic>`.
 
 Promotion goes through the hub (`POST /api/studies/tracker/gym/<study>/promote`), which reads and writes the defaults under one lock and broadcasts `defaults_updated`, so Studio applies it at once and its next save keeps it. It refuses when:
 
@@ -420,7 +524,9 @@ Promotion goes through the hub (`POST /api/studies/tracker/gym/<study>/promote`)
 - the scenario's defaults changed since the experiment ran (the experiment logs a `baselineSha`);
 - a change has no saved home in that scenario (e.g. a solo scenario's `interactionConfig`).
 
-`force: true` overrides the first three and records that it did. `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults (the newest recording's `savedRecipe` with anything promoted since laid over it), their fingerprint, and `liveUnsaved`: what that session ran that isn't saved. A whole-document save from a client that predates `gymScenarioOverrides` keeps them.
+`force: true` overrides the first three and records that it did. It also refuses a withdrawn result.
+
+**A promoted setting that needs new engine code** (like the two pinch settings of 2026-12-04) does nothing in a Studio built before that code. Rebuild Studio (`make studio-build`) and reload. Then make one Rec Test: the hub's tape check on it is EXACT only if the live build applied the setting (Rules 14). `GET /api/studies/tracker/gym/<study>/defaults` shows the current defaults (the newest recording's `savedRecipe` with anything promoted since laid over it), their fingerprint, and `liveUnsaved`: what that session ran that isn't saved. A whole-document save from a client that predates `gymScenarioOverrides` keeps them.
 
 ## 14. How it's organized: two zones, and where results flow
 

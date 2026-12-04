@@ -5,6 +5,7 @@
         trace.jsonl  the run's trace (as-recorded points at the recording's live_trace.jsonl instead)
         overlay.*    optional overlay / sim recording
         score.json   the study scorer's result against gold, with the labels fingerprint it used
+        parity.json  does the run's engine tape replay to its trace byte for byte (docs/REPLAY_FIDELITY.md)
 
 Runs are the single home for results. They never feed gold: labels come from the original video,
 and runs are only scored once a person has locked the labels. A run scored against labels that
@@ -27,6 +28,7 @@ RUN_KINDS = ("as-recorded", "replay", "sim-live", "tape-replay")
 VIDEO_EXTS = (".webm", ".mp4", ".mov", ".mkv")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCORE_SCRIPT = REPO_ROOT / "scripts" / "lib" / "score-trace.mjs"
+TAPE_SCRIPT = REPO_ROOT / "scripts" / "tape-replay.mjs"
 
 
 def runs_dir(clip_dir: Path) -> Path:
@@ -240,8 +242,11 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
             "createdAt": doc.get("createdAt"),
             "trace": doc.get("trace"),
             "overlay": doc.get("overlay"),
+            "tape": doc.get("tape"),
             "dir": str(run_d),
         }
+        # Replay = live: says nothing about gold, so it shows before the labels lock too.
+        item["parity"] = parity_summary(run_d)
         if include_score:
             score = read_json(run_d / "score.json")
             if isinstance(score, dict):
@@ -262,6 +267,45 @@ def list_runs(clip_dir: Path, stage: str | None = None, *, include_score: bool =
     order = {"as-recorded": 0, "replay": 1, "sim-live": 2}
     runs.sort(key=lambda r: (order.get(str(r["kind"]), 9), str(r["id"])))
     return runs
+
+
+def parity_summary(run_d: Path) -> dict[str, Any] | None:
+    """The run's last tape check (tape-replay.mjs check --write), or None if it has never been checked."""
+    doc = read_json(run_d / "parity.json")
+    if not isinstance(doc, dict):
+        return None
+    return {
+        "status": doc.get("status"),
+        "rowsIdentical": doc.get("rowsIdentical"),
+        "rowsFromEngine": doc.get("rowsFromEngine"),
+        "outputMismatches": doc.get("outputMismatches"),
+        "firstDiff": doc.get("firstDiff"),
+        "checkedAt": doc.get("checkedAt"),
+        "error": doc.get("error"),
+    }
+
+
+def check_tape_parity(clip_dir: Path, run_id: str = "as-recorded", timeout: int = 600) -> dict[str, Any]:
+    """Replay the run's engine tape with this checkout's engine and compare every trace row with the recorded
+    one (scripts/tape-replay.mjs check --write). Writes runs/<run>/parity.json; a failure to run is written
+    there too, so the page never shows an unchecked recording as fine."""
+    rid = valid_run_id(run_id)
+    run_d = runs_dir(clip_dir) / rid
+    doc = read_json(run_d / "run.json")
+    if not isinstance(doc, dict) or not _run_file(run_d, doc.get("tape")):
+        return {"ok": False, "status": "no-tape", "runId": rid}
+    args = ["node", str(TAPE_SCRIPT), "check", "--clip-dir", str(clip_dir), "--run", rid, "--write"]
+    (run_d / "parity.json").unlink(missing_ok=True)
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=str(REPO_ROOT), check=False)
+        out = (res.stdout or "") + (res.stderr or "")
+    except (subprocess.SubprocessError, OSError) as exc:
+        out = f"The tape check failed to run: {exc}"
+    summary = parity_summary(run_d)
+    if summary is None or not summary.get("checkedAt"):
+        (run_d / "parity.json").write_text(json.dumps({"status": "error", "run": rid, "error": out[-800:], "checkedAt": utc_now()}, indent=2), encoding="utf-8")
+        summary = parity_summary(run_d)
+    return {"ok": summary.get("status") == "exact", "runId": rid, **(summary or {})}
 
 
 def run_workstation(clip_dir: Path, run_id: str) -> dict[str, Any] | None:

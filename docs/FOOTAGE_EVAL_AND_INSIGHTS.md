@@ -1,5 +1,15 @@
 # Footage-to-Insights Evaluation & Model-Selection QA Playbook
 
+> **Older playbook (November 2026).** The commands, file formats and the root-cause taxonomy still hold.
+> **Superseded:** offline replay (`eval-footage`) and the multi-model suites below no longer rank settings or
+> pick models on their own. Offline replay of a browser model measured pinches twice as often as live on the
+> drag clip, so it is a screen.
+> - Settings and gesture remaps are judged by exact tape replay (QA_STUDIES.md §4).
+> - Model swaps are judged by sim-live.
+> - Promotion follows QA_STUDIES.md › Rules that keep results true.
+>
+> New work starts at [QA_STUDIES.md](QA_STUDIES.md).
+
 Spatial Tracker treats **pixel-verified real footage** as the source of truth for model selection, geometry math, and gesture FSM tuning. No default model swap or threshold change should ever ship on intuition alone—every change must be measured end-to-end across real human clips and locked with regression fixtures.
 
 ---

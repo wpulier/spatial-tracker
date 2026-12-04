@@ -304,6 +304,36 @@ def close_request(d: Path, request_id: str, *, by: str = "", reason: str = "") -
     raise KeyError(f"No request {request_id}")
 
 
+def attach_to_request(d: Path, request_id: str, clip_id: str, *, by: str = "") -> dict[str, Any]:
+    """Link a recording already in this study to the footage request it answers (e.g. a take recorded
+    without picking the request). The clip's manifest gets the request too, as if it had been picked."""
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    req = next((r for r in doc.get("requests") or [] if r.get("id") == request_id), None)
+    if req is None:
+        raise KeyError(f"No request {request_id}")
+    if req.get("closed"):
+        raise ValueError(f"Request {request_id} is closed")
+    clip_d = d / "footage" / clip_id
+    if not clip_d.is_dir() or clip_d.is_symlink():
+        raise KeyError(f"No recording {clip_id} in this study")
+    manifest_f = clip_d / "manifest.json"
+    manifest = read_json(manifest_f) or {}
+    current = str(manifest.get("studyRequest") or "").split(":", 1)[0].strip()
+    if current and current != request_id:
+        raise ValueError(f"{clip_id} already answers request {current}")
+    if clip_id not in req.setdefault("clips", []):
+        req["clips"].append(clip_id)
+        _write_study_doc(d, doc)
+    manifest["studyRequest"] = f"{request_id}: {req.get('ask')}"
+    if req.get("expectedCounts"):
+        manifest["studyRequestCounts"] = req["expectedCounts"]
+    manifest_f.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    append_log(d, "footage_added", clip=clip_id, request=request_id, by=by or None, attached=True)
+    return req
+
+
 def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str = "") -> None:
     """Record that a clip joined the study (and which footage request it answers, if any)."""
     doc = load_study(d)
@@ -345,7 +375,44 @@ EXPERIMENT_FIELDS = (
     "goldBy",
     # Exact experiments: picked on the first half of the gold, confirmed on the second (verdict per half).
     "halves",
+    # Fingerprint of the spec it ran (a re-run of the same frozen spec doesn't make its own footage "seen").
+    "specSha",
+    # Per clip: fresh (no earlier experiment used it) or seen (development footage, can't prove).
+    "footage",
 )
+
+
+def log_withdrawal(d: Path, body: dict[str, Any]) -> dict[str, Any]:
+    """Withdraw an experiment's logged results (they stay in the log, marked): e.g. its reference turned out not
+    to be like live. Covers that experiment's entries logged between `from` and `to` (ISO UTC, inclusive), or
+    all of its entries before now. The study page shows them withdrawn and promotion refuses them."""
+    exp_id = str(body.get("experimentId") or "").strip()
+    reason = str(body.get("reason") or "").strip()
+    if not exp_id or not reason:
+        raise ValueError("A withdrawal needs experimentId and reason")
+    log = read_log(d / "log.jsonl")
+    lo = str(body.get("from") or "")
+    hi = str(body.get("to") or "")
+    covered = [e for e in log if e.get("event") == "experiment" and e.get("experimentId") == exp_id and (not lo or str(e.get("at")) >= lo) and (not hi or str(e.get("at")) <= hi)]
+    if not covered:
+        raise ValueError(f"No logged results of experiment {exp_id} in that time range")
+    return append_log(d, "withdrawal", experimentId=exp_id, **{"from": lo or None, "to": hi or None}, reason=reason, entries=len(covered), by=str(body.get("by") or "") or None)
+
+
+def withdrawal_of(entry: dict[str, Any], log: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The withdrawal that covers this experiment entry, if any (only withdrawals logged after it count)."""
+    if entry.get("event") != "experiment":
+        return None
+    at = str(entry.get("at") or "")
+    for w in log:
+        if w.get("event") != "withdrawal" or w.get("experimentId") != entry.get("experimentId"):
+            continue
+        if str(w.get("at") or "") < at:
+            continue
+        if (w.get("from") and at < str(w["from"])) or (w.get("to") and at > str(w["to"])):
+            continue
+        return w
+    return None
 
 
 def log_experiment(d: Path, run: dict[str, Any]) -> dict[str, Any]:
@@ -659,7 +726,11 @@ def study_record(d: Path) -> dict[str, Any]:
             else "open"
         )
         requests.append({**r, "state": state})
-    experiments = [e for e in log if e.get("event") == "experiment"]
+    experiments = []
+    for e in log:
+        if e.get("event") == "experiment":
+            w = withdrawal_of(e, log)
+            experiments.append({**e, "withdrawn": {"reason": w.get("reason"), "at": w.get("at"), "by": w.get("by")}} if w else e)
     insights = [e for e in log if e.get("event") == "insight"]
     board = leaderboard(clips)
     arena_items = arena(doc, clips, board)
@@ -673,6 +744,8 @@ def study_record(d: Path) -> dict[str, Any]:
         "counts": counts,
         "requests": requests,
         "openRequests": [r for r in requests if r["state"] == "open"],
+        # Requests a new recording can still answer (a request may ask for several takes): not closed.
+        "activeRequests": [r for r in requests if r["state"] != "closed"],
         "experiments": experiments,
         "insights": insights,
         "log": log,
@@ -722,6 +795,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "counts": rec["counts"],
                 "clipCount": len(rec["clips"]),
                 "openRequests": rec["openRequests"],
+                "activeRequests": rec["activeRequests"],
                 "experimentCount": len(rec["experiments"]),
                 "latestInsight": latest,
                 "labelKinds": (doc.get("labels") or {}).get("kinds") or [],

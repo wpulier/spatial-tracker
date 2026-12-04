@@ -53,6 +53,20 @@ from the replayed outputs:
 
 With `--write`, the verdict is stored as `runs/<run>/parity.json`.
 
+**It runs by itself.** When a recording lands with its tape, and when a sim-live run is posted with one, the hub runs this check in the background. It writes `parity.json`, logs `tape_checked` to the clip's history, and shows the verdict on the clip page, the study page and the README:
+- "Replays exactly like live: n of n trace rows byte-identical";
+- "Replay doesn't match live", naming the first difference;
+- "Couldn't replay this recording's engine tape".
+
+The verdict says nothing about gold, so it shows before the labels lock. `POST /api/datasets/<id>/runs/<run>/parity[?wait=1]` re-checks, for example after an engine change.
+
+**Measuring what the engine did.** `tape-replay.mjs probe` replays a stretch exactly (or with `--changes`) and prints one line per engine update: video time, pause since the previous update, hands, gesture, FSM state, raw pose, block reason, pinch ratio and palm facing. Use it before naming any cause (QA_STUDIES.md › Rules 7–8):
+
+```sh
+node scripts/tape-replay.mjs probe --clip <id> [--run sim-live-ref] --from-sec 80.6 --to-sec 80.8 \
+  [--changes '[{"path":"calibrationOverrides.ignoreAllZeroVisibility","value":true}]'] [--json]
+```
+
 ## Replaying a settings change
 
 ```sh
@@ -304,3 +318,25 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
     at a window's start.
   - The change was made after seeing a result, so it's its own commit with a test, applies to every config
     including the baseline, and the experiment log says so.
+
+### 2026-12-04: rehearsing the path fresh footage will take
+
+The drag clip predates tapes, so the path a new recording takes had never run end to end. It was rehearsed on a scratch vault and hub with a real 36 s Gym recording, ingested twice as two takes for one footage request:
+1. The tape check on landing: EXACT, 1,128 of 1,128 rows.
+2. Stand-in gold.
+3. A pre-registered experiment on those takes only.
+4. A re-run, then a second experiment.
+5. Promote into the scratch Gym defaults.
+
+- **A Studio build from before the pinch settings replays exactly under the code that has them.** Both settings are off by default, so a recording made with today's Studio is a valid reference for replaying them on. The check on each take proves it again.
+- **A footage request's counts would have kept both takes from ever becoming gold.** The request asked for 40 grabs across two takes. Each take inherits the counts, and the rubric then wants an exact count of every label kind (aim, rest, hold too), which no free-form take can meet. The drag clip had no counts, so it never hit this. Rule: counts only for exact per-recording scripts (QA_STUDIES.md › Rules 2).
+- **Studio never linked a Gym recording to its footage request.** The rehearsal hid this, because the takes were ingested with the link set by hand. A real Rec Test would have filed the takes unlinked, and the pre-registered experiment would have found no footage. Fixed:
+  - Rec Test now has a **For** menu, preset to the study's only active request.
+  - A take recorded without it can be attached afterwards.
+  - Rule: rehearse through the same entry point the person will use, or check that one separately.
+- **Footage selection and fresh footage work as designed:**
+  - The experiment judged only the request's takes, and its plan note listed them as fresh.
+  - A re-run of the same spec kept them fresh.
+  - A different experiment on them logged them as development footage.
+- **Promoting writes code-backed settings into the stack, and the app passes them to the engine.** `resolveStackRuntime` spreads `calibrationOverrides` into the engine's calibration. A Studio built before the code still ignores them, though. Only a rebuild makes the promoted setting real, and the first recording's tape check proves it: it replays EXACT under the new code only if the live build read the setting.
+

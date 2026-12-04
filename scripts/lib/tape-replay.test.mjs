@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTapeSdk } from "./load-sdk.mjs";
-import { checkParity, replayTapeTrace } from "./tape-replay.mjs";
+import { checkParity, probeTape, replayTapeTrace } from "./tape-replay.mjs";
 
 /** A right hand in display space (as in src/runtime/engine-tape.test.ts): pinchDist 0.02 pinches. */
 function makeHand(sdk, cx, cy, pinchDist) {
@@ -82,4 +82,17 @@ test("a settings replay refuses a recording with rows the browser engine didn't 
   // The same-settings check still runs, and keeps that row as recorded.
   const p = await checkParity({ tapeText, rows });
   assert.equal(p.rowsWithoutEngine, 1);
+});
+
+test("a probe lists what the engine decided on each update in a stretch, with the pause before it", async () => {
+  const { tapeText, rows } = await recordSession();
+  const timed = rows.map((r, n) => ({ ...r, videoTimeSec: n * 0.02 }));
+  const p = await probeTape({ tapeText, rows: timed, fromSec: 0.5, toSec: 1.0 });
+  assert.equal(p.mismatches, 0);
+  assert.equal(p.records.length, timed.filter((r) => r.engineTick != null && r.videoTimeSec >= 0.5 && r.videoTimeSec <= 1.0).length);
+  assert.ok(p.records.every((x) => x.same && x.gapMs === 20 && typeof x.fsm === "string"));
+  assert.ok(p.records.some((x) => typeof x.pinchRatio === "number"));
+  // With a change, the same stretch replays under it (and says which outputs no longer match the recording).
+  const changed = await probeTape({ tapeText, rows: timed, fromSec: 0.5, toSec: 1.0, changes: [{ path: "calibrationOverrides.pinchThreshold", value: 0.2 }] });
+  assert.equal(changed.records.length, p.records.length);
 });

@@ -309,6 +309,30 @@ class TestArena(unittest.TestCase):
         fresh = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
         self.assertNotIn("changed since", fresh["error"], "same defaults as the experiment saw: only the arena blocks it")
 
+    def test_a_withdrawn_result_is_marked_on_the_page_and_never_promotes(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        cur = self._call(port, "GET", f"{GYM}/defaults")
+        run = copy.deepcopy(cur["recipe"])
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        self._call(port, "POST", f"/api/datasets/{cid}/runs", {"runId": "exp-a", "kind": "replay", "config": {"recipe": run}, "trace": [json.loads(x) for x in trace_rows().decode().splitlines()]})
+        entry = append_log(sd, "experiment", experimentId="vis", candidate={"runId": "exp-a"}, verdict="PROVEN_BETTER", promotable=True, baselineSha=cur["sha"])
+        nothing = self._call(port, "POST", f"{GYM}/log", {"event": "withdrawal", "experimentId": "other", "reason": "x"})
+        self.assertEqual(nothing["_status"], 400, nothing)
+        res = self._call(port, "POST", f"{GYM}/log", {"event": "withdrawal", "experimentId": "vis", "from": entry["at"], "to": entry["at"], "reason": "its reference starved inside the pinches", "by": "agent:test"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["entry"]["entries"], 1)
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual(rec["experiments"][-1]["withdrawn"]["reason"], "its reference starved inside the pinches")
+        refused = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
+        self.assertEqual(refused["_status"], 409)
+        self.assertIn("withdrawn (its reference starved inside the pinches)", refused["error"])
+        page = (sd / "index.html").read_text()
+        self.assertIn("Withdrawn", page)
+        self.assertIn("<s class=\"muted\">PROVEN_BETTER</s>", page)
+        self.assertIn('"event": "experiment"', (sd / "log.jsonl").read_text(), "the result stays in the log")
+
     def test_a_study_started_from_a_goal_learns_its_defaults_home_from_its_first_gym_recording(self) -> None:
         port = self._serve()
         made = self._call(port, "POST", "/api/studies", {"projectId": "tracker", "surface": "gym", "id": "solo-hands", "question": "Does a resting hand click?"})

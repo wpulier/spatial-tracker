@@ -229,6 +229,55 @@ class TestRuns(unittest.TestCase):
         self.assertIsNone(res["run"]["fidelity"])
         self.assertEqual(res["run"]["from"], "sim-live-tape")
 
+        # Replay = live is checked in the background for every tape that lands (the recording's and the
+        # sim-live run's), before any labels exist. This tape holds no engine state, so neither can replay.
+        for run_id in ("as-recorded", "sim-live-tape"):
+            parity_file = d / "runs" / run_id / "parity.json"
+            for _ in range(240):
+                if parity_file.is_file():
+                    break
+                time.sleep(0.25)
+            self.assertTrue(parity_file.is_file(), f"{run_id} was never checked")
+            doc = json.loads(parity_file.read_text())
+            self.assertEqual(doc["status"], "error")
+            self.assertIn("different engine code", doc["error"])
+        listing = self._call(port, "GET", f"/api/datasets/{cid}/runs")
+        self.assertFalse(listing["labelsLocked"])
+        listed = {r["id"]: r for r in listing["runs"]}
+        self.assertEqual(listed["as-recorded"]["parity"]["status"], "error", "shown before gold: it says nothing about the labels")
+        self.assertIsNone(listed["tape-x"].get("parity"), "a run without a tape isn't checked")
+        for _ in range(40):
+            page = (d / "clip.html").read_text()
+            if "replay = live is unproven" in page:
+                break
+            time.sleep(0.25)
+        self.assertIn("Couldn&#x27;t replay this recording&#x27;s engine tape", page)
+        # A re-check on demand.
+        again = self._call(port, "POST", f"/api/datasets/{cid}/runs/as-recorded/parity?wait=1", {})
+        self.assertEqual(again["parity"]["status"], "error")
+
+    def test_a_take_recorded_without_its_request_can_be_attached_and_requests_stay_recordable(self) -> None:
+        port = self._serve()
+        self._study(port)
+        base = "/api/studies/telescope/motor/select-dismiss"
+        rid = self._call(port, "POST", f"{base}/requests", {"ask": "Two takes, about 2 min each", "by": "test"})["request"]["id"]
+        cid = self._record(port)
+        listed = self._call(port, "GET", "/api/studies?projectId=telescope")["studies"][0]
+        self.assertEqual([r["id"] for r in listed["openRequests"]], [rid])
+        res = self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": cid, "by": "test"})
+        self.assertTrue(res["ok"], res)
+        d = self.vault.find_dataset(cid)[1]
+        self.assertTrue(json.loads((d / "manifest.json").read_text())["studyRequest"].startswith(f"{rid}: "))
+        listed = self._call(port, "GET", "/api/studies?projectId=telescope")["studies"][0]
+        self.assertEqual(listed["openRequests"], [], "recorded once, so no longer open")
+        self.assertEqual([(r["id"], r["state"], r["clips"]) for r in listed["activeRequests"]], [(rid, "recorded", [cid])], "but a second take can still answer it")
+        # Idempotent, and refuses what it can't do.
+        self.assertTrue(self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": cid})["ok"])
+        self.assertEqual(self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": "nope"})["_status"], 400)
+        self.assertEqual(self._call(port, "POST", f"{base}/requests/r9/attach", {"clipId": cid})["_status"], 400)
+        log = (self.vault_dir / "projects" / "telescope" / "motor" / "select-dismiss" / "log.jsonl").read_text()
+        self.assertIn('"attached": true', log)
+
     def test_readiness_moves_from_empty_to_ready(self) -> None:
         port = self._serve()
         self._study(port)
