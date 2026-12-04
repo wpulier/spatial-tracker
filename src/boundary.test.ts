@@ -301,6 +301,29 @@ export type { AbcSuiteId } from "./processors/abc-benchmark";`,
         },
       );
     }
+    // 4. Opt-in headless GPU entrypoint (`src/gpu.ts`): zero React, Three.js/VRM, Studio, Gym, or Lab
+    assertTransitiveGraph(
+      path.join(PKG_SRC, "gpu.ts"),
+      "gpu.ts",
+      (rel, chain) => {
+        expect(
+          STUDIO_AND_LAB_PATHS.has(rel) || AVATAR_STAGE_PATHS.has(rel),
+          `Studio/Lab/Stage leak from gpu.ts: ${chain.join(" -> ")}`,
+        ).toBe(false);
+        expect(isGymPath(rel), `Gym leak from gpu.ts: ${chain.join(" -> ")}`).toBe(false);
+        expect(isReactPath(rel), `React UI leak from gpu.ts: ${chain.join(" -> ")}`).toBe(false);
+      },
+      (spec, chain) => {
+        expect(
+          isReactPackage(spec),
+          `React package leak (${spec}) from gpu.ts: ${chain.join(" -> ")}`,
+        ).toBe(false);
+        expect(
+          isThreePackage(spec),
+          `3D package leak (${spec}) from gpu.ts: ${chain.join(" -> ")}`,
+        ).toBe(false);
+      },
+    );
   });
 
   it("ensures services/spatial-tracker never collides with core eyepiece ports or scripts", () => {

@@ -19,6 +19,7 @@
     "./avatar": "./src/avatar.ts",
     "./phone": "./src/phone.ts",
     "./capture": "./src/capture.ts",
+    "./gpu": "./src/gpu.ts",
     "./vite": "./src/vite.ts"
   },
   "scripts": {
