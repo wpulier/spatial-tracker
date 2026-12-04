@@ -1910,6 +1910,13 @@ export interface SpatialCalibrationConfig {
    * distances the hand builder bakes upstream are unchanged. See docs/REPLAY_FIDELITY.md.
    */
   ignoreAllZeroVisibility?: boolean;
+  /**
+   * Pinch math: the "finger pointing at the camera" rule, which refuses a pinch on a large
+   * thumb–index depth gap alone, also needs a straight finger (as its other branch does). Off
+   * (default): a curled pinch whose monocular depth jumps on a single frame reads as pointing, and
+   * the grab drops mid-pinch. Gesture engine only (tape-replayable). See docs/REPLAY_FIDELITY.md.
+   */
+  pointingNeedsStraightFinger?: boolean;
 }
 
 export interface SpatialTrackerConfig {

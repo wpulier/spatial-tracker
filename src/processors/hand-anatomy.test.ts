@@ -419,11 +419,23 @@ describe("pinch ratio when the hand model doesn't report visibility (calibration
     );
   });
 
+  it("pointingNeedsStraightFinger: a curled pinch whose depth gap jumps on one frame stays a pinch", () => {
+    // The single-frame spikes that dropped rescued pinches (82.25 s, 84.04 s): depth gap over 0.82 hand widths, finger curled.
+    const spike = backFacingCurledPinch();
+    spike.worldLandmarks![4] = { ...spike.worldLandmarks![4], z: spike.worldLandmarks![8].z + 0.08 };
+    const vis = { ...opts, ignoreAllZeroVisibility: true };
+    expect(extractHandAnatomy(spike, vis).pinchRatio).toBeGreaterThan(0.3);
+    expect(extractHandAnatomy(spike, { ...vis, pointingNeedsStraightFinger: true }).pinchRatio).toBeLessThan(0.2);
+  });
+
   it("on: still refuses a finger pointing straight at the camera, and an open soft palm", () => {
     const point = buildArticulatedHand({ engineId: "browser:mediapipe-hands", indexStraight: true, pinchFactor: 0.05, foreshortenTowardCamera: true });
     point.worldLandmarks![4] = { x: point.worldLandmarks![8].x + 0.005, y: point.worldLandmarks![8].y + 0.005, z: 0 };
     point.worldLandmarks![3] = { x: point.worldLandmarks![8].x + 0.01, y: point.worldLandmarks![8].y + 0.02, z: 0 };
     expect(extractHandAnatomy(asBrowserMediaPipe(point), { ...opts, ignoreAllZeroVisibility: true }).pinchRatio).toBeGreaterThan(0.42);
+    expect(
+      extractHandAnatomy(asBrowserMediaPipe(point), { ...opts, ignoreAllZeroVisibility: true, pointingNeedsStraightFinger: true }).pinchRatio,
+    ).toBeGreaterThan(0.42);
 
     const soft = buildArticulatedHand({ engineId: "browser:mediapipe-hands", indexStraight: true, middleStraight: true, ringStraight: true, pinkyStraight: true, pinchFactor: 0.44 });
     soft.worldLandmarks![4] = { x: soft.worldLandmarks![8].x + 0.02, y: soft.worldLandmarks![8].y + 0.01, z: soft.worldLandmarks![8].z };

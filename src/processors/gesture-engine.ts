@@ -876,6 +876,7 @@ export class SpatialGestureEngine {
         dtSec,
         wasInRestZone: wasRest,
         ignoreAllZeroVisibility: cal.ignoreAllZeroVisibility === true,
+        pointingNeedsStraightFinger: cal.pointingNeedsStraightFinger === true,
       });
       // Fast adaptive One-Euro smoothing on pinchRatio kills single-frame landmark chatter
       // around the enter/exit threshold while keeping <4ms lag on brisk deliberate pinches!

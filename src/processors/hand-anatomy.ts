@@ -157,6 +157,8 @@ function computeFingerPinchRatio(params: {
   screen2D?: { pts2D: Vec3[]; scale2D: number };
   /** The rig doesn't report joint visibility (see `handVisibilityAllZero`): treat its joints as seen. */
   visibilityUnreported?: boolean;
+  /** The depth-gap-only "pointing at the camera" rule also needs a straight finger (calibration `pointingNeedsStraightFinger`). */
+  pointingNeedsStraightFinger?: boolean;
 }): number {
   const { hand, pts, is3D, handScale, palmFacing, aspectRatio, fingerDipIdx, fingerTipIdx } = params;
   const invScale = 1 / Math.max(0.03, handScale);
@@ -187,8 +189,10 @@ function computeFingerPinchRatio(params: {
   const fingerProjectZ = (pts[fingerMcpIdx].z - pts[fingerTipIdx].z) * invScale;
   const fingerStraightness =
     dist3(pts[0], pts[fingerTipIdx]) / Math.max(0.02, dist3(pts[0], pts[fingerMcpIdx]));
+  const straightFinger = fingerStraightness > 1.55;
   const isForeshortenedPoint =
-    dzNorm > 0.82 || (fingerStraightness > 1.55 && fingerProjectZ > 0.45 && dzNorm > 0.52);
+    (dzNorm > 0.82 && (params.pointingNeedsStraightFinger !== true || straightFinger)) ||
+    (straightFinger && fingerProjectZ > 0.45 && dzNorm > 0.52);
 
   // Palm or back squarely facing camera with no straight-at-camera foreshortening -> 2D is coplanar truth!
   if (
@@ -431,6 +435,13 @@ export interface ExtractHandAnatomyOptions {
    * palm-facing 2D contact check and the fingertip pads, and falls back to monocular depth.
    */
   ignoreAllZeroVisibility?: boolean;
+  /**
+   * The "finger pointing at the camera" rule fires on a large thumb–index depth gap alone. With this
+   * on (calibration `pointingNeedsStraightFinger`), that branch also needs a straight finger, like
+   * its other branch: a curled pinch arch can't point at the lens, and MediaPipe's depth on one
+   * jumps past the gap on single frames, which drops the grab mid-pinch.
+   */
+  pointingNeedsStraightFinger?: boolean;
 }
 
 /**
@@ -478,6 +489,7 @@ export function extractHandAnatomy(
         fingerDipIdx: 7,
         fingerTipIdx: 8,
         visibilityUnreported: opts.ignoreAllZeroVisibility === true && handVisibilityAllZero(hand),
+        pointingNeedsStraightFinger: opts.pointingNeedsStraightFinger === true,
       }).toFixed(3),
     );
   }
