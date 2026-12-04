@@ -30,6 +30,7 @@ from .runs import add_run, check_tape_parity, list_runs, score_all_runs, score_r
 from .scenario_defaults import current_defaults, describe, promote_into, valid_target
 from .studies import (
     add_request,
+    edit_request,
     save_feel,
     win_feedback,
     confirm_win,
@@ -717,6 +718,8 @@ class DatasetHttpApi:
                 result = {"win": confirm_win(d, by=str(body.get("by") or ""), sha=str(body.get("sha") or ""))}
             elif action == "requests" and len(parts) == 4:
                 result = {"request": add_request(d, body, by=by)}
+            elif action == "requests" and len(parts) == 6 and parts[5] == "edit":
+                result = {"request": edit_request(d, parts[4], body, by=by)}
             elif action == "requests" and len(parts) == 6 and parts[5] == "attach":
                 result = {"request": attach_to_request(d, parts[4], str(body.get("clipId") or "").strip(), by=by)}
             elif action == "requests" and len(parts) == 6 and parts[5] == "close":

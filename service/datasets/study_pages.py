@@ -247,42 +247,17 @@ def win_section(doc: dict[str, Any], w: dict[str, Any] | None, step: dict[str, A
     return out + "</section>"
 
 
-def goal_section(doc: dict[str, Any], feel: dict[str, Any] | None, step: dict[str, Any] | None) -> str:
-    """The goal in the person's words: what they're trying to find out, what the ideal interaction feels like, and
-    what's wrong now (each with how much it bothers them). Written here by the person, never for them."""
-    feel = feel or {}
-    ref = doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"]
-    out = '<section class="section step" id="goal">' + step_head(step, "Goal")
-    out += '<p class="goal-q">' + esc(doc["question"]) + "</p>"
-    ideal = feel.get("ideal") or ""
-    src = (' <span class="muted small">(quoted from ' + esc(feel["idealSource"]) + ")</span>") if feel.get("idealSource") else ""
-    out += '<h3>When it works, it should feel like</h3>'
-    out += '<textarea id="ideal" rows="3" placeholder="Describe the interaction when it\'s perfect: what you do, and what happens">' + esc(ideal) + "</textarea>" + src
-    out += "<h3>What's wrong with it now</h3>"
-    pains = feel.get("pains") or []
-    if pains:
-        out += '<ul class="pains">' + "".join(
-            '<li data-pain="' + esc(p.get("id")) + '" data-source="' + esc(p.get("source") or "") + '"><p class="said">“<span class="ptext">' + esc(p.get("text")) + "</span>”"
-            + ('<span class="muted small"> from ' + esc(p["source"]) + "</span>" if p.get("source") else "") + "</p>"
-            + '<label class="muted small">Bothers you <select data-bothers><option value="">how much?</option>'
-            + "".join('<option' + (" selected" if p.get("bothers") == b else "") + ">" + b + "</option>" for b in ("a lot", "some", "a little"))
-            + '</select></label> <label class="muted small"><input type="checkbox" data-drop> no longer a problem</label></li>'
-            for p in pains
-        ) + "</ul>"
-    out += '<textarea id="morePains" rows="2" placeholder="' + ("Anything else that\'s wrong? One per line." if pains else "What\'s wrong with it now? One thing per line.") + '"></textarea>'
-    out += '<div class="confirm-row"><input data-who id="feelWho" placeholder="Your name" aria-label="Your name"><button class="primary" id="feel">Save</button><span class="muted small" id="feelMsg">Your words, as you\'d say them. The agent turns them into measurements.</span></div>'
-    if doc.get("success"):
-        out += '<p class="muted small" style="margin-top:14px">The study\'s question and its "good looks like" line: ' + esc(doc["success"]) + "</p>"
-    out += _post_script(
-        "feel",
-        HUB + "/api/studies/" + ref + "/feel",
-        "var who=document.getElementById('feelWho').value.trim();if(!who){document.getElementById('feelMsg').textContent='Type your name first.';return null;}"
-        "var pains=[];document.querySelectorAll('.pains li').forEach(function(li){if(li.querySelector('[data-drop]').checked)return;"
-        "pains.push({id:li.dataset.pain,text:li.querySelector('.ptext').textContent,bothers:li.querySelector('[data-bothers]').value||null,source:li.dataset.source||null});});"
-        "document.getElementById('morePains').value.split('\\n').map(function(x){return x.trim();}).filter(Boolean).forEach(function(t){pains.push({text:t});});"
-        "return {ideal:document.getElementById('ideal').value.trim(),pains:pains,by:who};",
-        "location.reload();",
-    )
+def goal_section(rec: dict[str, Any], step: dict[str, Any] | None) -> str:
+    """The question, and what's wrong now in the person's words (quoted from what they said; never asked up front)."""
+    from .studies import pain_notes
+
+    doc = rec["study"]
+    out = '<section class="section step" id="goal">' + step_head(step, "Goal") + '<p class="goal-q">' + esc(doc["question"]) + "</p>"
+    notes = pain_notes(rec)
+    if notes:
+        out += "<h3>What's wrong now, in your words</h3>" + '<ul class="plain">' + "".join("<li>“" + esc(n) + "”</li>" for n in notes) + "</ul>"
+    else:
+        out += '<p class="muted">What felt wrong is asked after you record.</p>'
     return out + "</section>"
 
 
@@ -335,7 +310,7 @@ WHOSE = {"you": "Your turn", "agent": "The agent's turn", "done": "Done", "waiti
 
 def _step_url(href: str, base: str) -> str:
     """A step's link, from a page `base` away from the study page ("" on the study page, "../../" on a recording's pages)."""
-    if not base:
+    if not base or href.startswith(("/", "http:", "https:")):
         return href
     return base + ("index.html" + href if href.startswith("#") else href)
 
@@ -834,7 +809,7 @@ def _result_section(rec: dict[str, Any], step: dict[str, Any] | None, clips_by_i
     )
     if insights:
         out += '<h3 style="margin-top:28px">What we\'ve learned</h3><ul class="plain">' + insights + "</ul>"
-    out += '<p class="muted small" style="margin-top:22px">Every run, graded against the gold labels, with the videos side by side:</p>'
+    out += '<p class="muted small" style="margin-top:22px">Every run with its video, graded against the labels: on each recording\'s page.</p>'
     return out + "</section>"
 
 
@@ -900,87 +875,85 @@ def _agent_details(rec: dict[str, Any], clips_by_id: dict[str, dict[str, Any]]) 
     return out + "</section>"
 
 
+def _result_line(rec: dict[str, Any], clips_by_id: dict[str, dict[str, Any]]) -> str:
+    """The latest result in one line per change (hidden while any recording in it is still being labelled)."""
+    from .studies import latest_result
+
+    res = latest_result(rec)
+    if not res:
+        return ""
+    last = next((e for e in reversed(rec["experiments"]) if not e.get("withdrawn")), {})
+    if not run_is_open(last, clips_by_id):
+        return '<p class="result muted">Latest result: hidden until its labels are locked.</p>'
+    rows = [c for c in res["configs"] if c["verdict"] not in ("BASELINE", "NO_EFFECT")]
+    if not rows:
+        return ""
+    if not res["judgedByWin"] or res["fresh"] is False:
+        # Exploratory results (no locked measurements, or footage already used) don't count: one line, details folded.
+        return '<p class="result muted">No result that counts yet. Earlier runs were exploratory (in Details).</p>'
+    return '<div class="result"><h2>Latest result</h2><ul class="verdicts">' + "".join(
+        '<li class="verdict ' + esc(str(c["verdict"]).lower()) + '"><span class="v">' + esc(c["words"]) + '</span><span class="what">' + esc(c["label"]) + "</span></li>"
+        for c in rows[:4]
+    ) + "</ul></div>"
+
+
 def render_study_page(rec: dict[str, Any]) -> str:
+    """For the person: what's next for them, the latest result, their recordings. Everything else is folded."""
     doc = rec["study"]
     clips_by_id = {c["id"]: c for c in rec["clips"]}
     loop = rec.get("loop") or []
     step = {s["id"]: s for s in loop}
 
-    # Top: where you are in the loop and the one thing to do next, then one section per step.
     top = loop_bar([(doc["projectId"] + " / " + doc["surface"], "../index.html"), (doc.get("title") or doc["id"], None)], loop)
-    hero = '<header class="hero study-hero"><h1>' + esc(doc["title"]) + "</h1></header>"
     mine = [s for s in loop if s["state"] == "you"]
     agent = [s for s in loop if s["state"] == "agent"]
-    turn = '<section class="turn" aria-labelledby="turnH"><h2 id="turnH">' + ("Your turn" if mine else "Nothing needs you right now") + "</h2>"
+    nxt = '<section class="turn" aria-labelledby="turnH"><h2 id="turnH">' + ("Next" if mine else "Nothing needs you") + "</h2>"
     if mine:
-        turn += '<ol class="todo">' + "".join(
-            '<li><div><b>' + esc(s["todo"]) + "</b>" + ('<div class="muted small">' + esc(s["detail"]) + "</div>" if s.get("detail") else "")
-            + '</div><a class="btn' + (" primary" if i == 0 else "") + '" href="' + esc(s["href"]) + '">' + esc(s.get("short") or "Open") + "</a></li>"
+        nxt += '<ol class="todo">' + "".join(
+            "<li><div><b>" + esc(s["todo"]) + "</b>" + ('<div class="small">' + esc(s["detail"]) + "</div>" if s.get("detail") else "") + "</div>"
+            + '<a class="btn' + (" primary" if i == 0 else "") + '" href="' + esc(s["href"]) + '">' + esc(s.get("short") or "Open") + "</a></li>"
             for i, s in enumerate(mine)
         ) + "</ol>"
     if agent:
-        turn += '<p class="muted small">The agent is on: ' + esc("; ".join(str(s["todo"]).lower() for s in agent)) + ".</p>"
-    turn += "</section>"
+        nxt += '<p class="muted small">Agent: ' + esc("; ".join(str(s["todo"]).lower() for s in agent)) + ".</p>"
+    nxt += "</section>"
 
-    goal = goal_section(doc, rec.get("feel"), step.get("goal"))
-
-    # Footage: what to record, and what's been recorded (and whether it replays exactly like live).
-    open_reqs = [r for r in rec["requests"] if r["state"] != "closed"]
-    reqs = "".join(
-        '<div class="ask"><div class="ask-id">' + esc(r["id"]) + '</div><div><p class="ask-text">' + esc(r["ask"]) + "</p>"
-        + ('<p class="muted small">' + esc(r["why"]) + "</p>" if r.get("why") else "")
-        + '<p class="small">' + ("Not recorded yet." if not r.get("clips") else esc(f"{len(r['clips'])} recording(s) so far: " + ", ".join(clips_by_id[c]["title"] if c in clips_by_id else c for c in r["clips"]))) + "</p></div></div>"
-        for r in open_reqs
-    )
-    rec_rows = "".join(
-        '<li><a href="footage/' + c["id"] + '/clip.html"><b>' + esc(c["title"]) + "</b></a>"
-        + (lambda rc: ' <span class="' + rc[0] + ' small">' + esc(rc[1]) + "</span>" if rc else "")(replay_check(c))
-        + "</li>"
+    recs = "".join(
+        '<li><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a> " + badge(c["status"]["status"], c["status"].get("goldBy")) + "</li>"
         for c in rec["clips"]
     )
-    footage = '<section class="section step" id="footage">' + step_head(step.get("footage"), "Footage")
-    footage += (('<h3>To record</h3>' + reqs) if reqs else "") + "<h3>Recorded</h3>" + ('<ul class="plain recs">' + rec_rows + "</ul>" if rec_rows else '<p class="muted">Nothing yet. Record into this study from the app.</p>') + "</section>"
+    body = '<div class="page minimal"><header class="hero study-hero"><h1>' + esc(doc["title"]) + "</h1></header>" + nxt
+    body += _result_line(rec, clips_by_id)
+    body += '<section class="recs-min"><h2>Recordings</h2><ul class="plain">' + (recs or '<li class="muted">None yet.</li>') + "</ul></section>"
 
-    # Labels: each recording's path to gold, with the button that moves it.
-    lab_rows = []
-    for c in rec["clips"]:
-        stt = c["status"]
-        reasons = stt["reasons"]
-        why = esc(sentence(reasons[0])) + "." if reasons else "Nothing missing."
-        btn = "Open the labels" if stt.get("labelsLocked") else "Label this recording"
-        lab_rows.append(
-            '<li><div><b>' + esc(c["title"]) + "</b><div>" + badge(stt["status"], stt.get("goldBy")) + ' <span class="muted small">' + why + "</span></div></div>"
-            + '<a class="btn' + ("" if stt.get("labelsLocked") else " primary") + '" href="' + esc(label_url(doc, c["id"])) + '">' + btn + "</a></li>"
-        )
-    labels = '<section class="section step" id="labels">' + step_head(step.get("labels"), "Labels", "From the original video only. The AI checks every edge; you confirm.")
-    labels += ('<ul class="todo plainlist">' + "".join(lab_rows) + "</ul>" if lab_rows else '<p class="muted">Nothing to label yet.</p>') + "</section>"
-
-    results = _result_section(rec, step.get("results"), clips_by_id)
-    top += '<div class="page">' + hero + turn + goal + win_section(doc, rec.get("win"), step.get("win")) + footage + labels + results + "</div>"
-
+    # Everything the agents work from, folded: the person never needs to open it.
+    folded = goal_section(rec, step.get("goal")) + win_section(doc, rec.get("win"), step.get("win"))
+    open_reqs = [r for r in rec["requests"] if r["state"] != "closed"]
+    folded += '<section class="section step" id="footage">' + step_head(step.get("footage"), "Footage") + "".join(
+        '<div class="ask"><div class="ask-id">' + esc(r["id"]) + '</div><div><p class="ask-text">' + esc(r["ask"]) + "</p>"
+        + ('<p class="muted small">' + esc(r["why"]) + "</p>" if r.get("why") else "")
+        + '<p class="small">' + ("Not recorded yet." if not r.get("clips") else esc(f"{len(r['clips'])} recording(s): " + ", ".join(clips_by_id[c]["title"] if c in clips_by_id else c for c in r["clips"]))) + "</p></div></div>"
+        for r in open_reqs
+    ) + "".join(
+        '<p class="small"><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a>" + (lambda rc: ' <span class="' + rc[0] + '">' + esc(rc[1]) + "</span>" if rc else "")(replay_check(c)) + "</p>"
+        for c in rec["clips"]
+    ) + "</section>"
+    folded += '<section class="section step" id="labels">' + step_head(step.get("labels"), "Labels") + "".join(
+        '<p class="small"><a href="' + esc(label_url(doc, c["id"])) + '">' + esc(c["title"]) + "</a> " + badge(c["status"]["status"], c["status"].get("goldBy"))
+        + ' <span class="muted">' + esc(sentence(c["status"]["reasons"][0]) + "." if c["status"]["reasons"] else "Nothing missing.") + "</span></p>"
+        for c in rec["clips"]
+    ) + "</section>"
+    folded += _result_section(rec, step.get("results"), clips_by_id)
     sh = step.get("ship") or {}
-    ship = '<section class="section step" id="ship">' + step_head(sh or None, "Ship")
-    ship += "<p>" + esc(sh.get("todo") or sh.get("detail") or "Once a change is proven better, you decide whether it becomes the default.") + "</p>"
-    if sh.get("state") == "you":
-        ship += '<p class="muted small">Promoting changes the defaults this study runs with. Nothing is promoted without your yes.</p>'
-    ship += "</section>"
+    folded += '<section class="section step" id="ship">' + step_head(sh or None, "Ship") + "<p>" + esc(sh.get("todo") or sh.get("detail") or "Once a change is proven better, you decide whether it becomes the default.") + "</p></section>"
+    folded += _agent_details(rec, clips_by_id)
     live = HUB + "/api/studies/" + doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"] + "/index.html"
-    foot = ship + _agent_details(rec, clips_by_id)
-    foot += '<p class="foot">Built ' + esc(when(rec["generatedAt"])) + " from the study's files. " + link(live, "Live page") + "</p>"
-    foot += _record_script(_redact_study(rec))
-    from .studies import plain_change
-
-    board = [{**b, "label": plain_change(b.get("label"))} for b in rec.get("leaderboard") or []]
-    gone = set(rec.get("withdrawnRuns") or [])
-    shown = [{**c, "runs": [{**r, "label": plain_change(r.get("label"))} for r in c.get("runs") or [] if r.get("id") not in gone]} for c in rec["clips"]]
-    data = workstation_data(
-        doc.get("title") or doc["id"],
-        doc["question"],
-        shown,
-        lambda c: "footage/" + c["id"] + "/",
-        board,
-    )
-    return render_workstation(data, top, '<div class="page">' + foot + "</div>")
+    folded += '<p class="foot">Built ' + esc(when(rec["generatedAt"])) + " from the study's files. " + link(live, "Live page") + "</p>"
+    body += '<details class="fold all" id="details"><summary>Details</summary>' + folded + "</details>"
+    # A step link (#win, #labels...) opens the details first so it has somewhere to land.
+    body += "<script>(function(){function go(){var h=location.hash.slice(1);if(!h||h==='details')return;var t=document.getElementById(h);var d=document.getElementById('details');if(t&&d&&d.contains(t)){d.open=true;t.scrollIntoView();}}window.addEventListener('hashchange',go);go();})();</script>"
+    body += "</div>"
+    return page(doc.get("title") or doc["id"], top + body, _redact_study(rec))
 
 
 def _redact_study(rec: dict[str, Any]) -> dict[str, Any]:

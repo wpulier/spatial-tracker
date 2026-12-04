@@ -258,6 +258,25 @@ def update_study_definition(d: Path, spec: dict[str, Any], *, by: str = "") -> d
     return {"changed": changed, "notesAdded": len(added)}
 
 
+def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Tighten an open request's wording (`ask`, `why`). What it asks for shouldn't change; the log keeps both."""
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    for r in doc.get("requests") or []:
+        if r.get("id") == request_id:
+            if r.get("closed"):
+                raise ValueError(f"Request {request_id} is closed")
+            before = {k: r.get(k) for k in ("ask", "why")}
+            for k in ("ask", "why"):
+                if k in body and str(body.get(k) or "").strip():
+                    r[k] = str(body[k]).strip()
+            _write_study_doc(d, doc)
+            append_log(d, "request_edited", request=request_id, before=before, after={k: r.get(k) for k in ("ask", "why")}, by=by or None)
+            return r
+    raise KeyError(f"No request {request_id}")
+
+
 def add_request(d: Path, req: dict[str, Any], *, by: str = "") -> dict[str, Any]:
     """Ask for footage: what to record, why, and roughly how long. Shown next to Record in the app."""
     doc = load_study(d)
@@ -730,7 +749,7 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
     sc = study_context(doc)
     win_state = win_status(doc.get("win"))
     feel = doc.get("feel") if isinstance(doc.get("feel"), dict) else {}
-    feel_ok = bool(feel.get("ideal")) and bool(feel.get("pains"))
+    feel_ok = bool(feel.get("pains")) or any((c.get("context") or {}).get("feelsWrong") for c in clips)
     valid = [c for c in clips if c["status"]["status"] == "VALID"]
     drafts = [c for c in clips if c["status"]["status"] != "VALID" and c["status"]["labelMode"] != "unlabeled"]
     unlabeled = [c for c in clips if c["status"]["labelMode"] == "unlabeled"]
@@ -808,8 +827,8 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
             "id": "feel",
             "required": True,
             "ok": feel_ok,
-            "label": "The person said what it should feel like and what's wrong now",
-            "next": None if feel_ok else "Ask the person on the study page: what should the ideal interaction feel like, and what's wrong with it now?",
+            "label": "The person said what's wrong now (their note after recording counts)",
+            "next": None if feel_ok else "It's asked after each recording (what felt wrong). Quote it into the study's pain points (POST .../feel) when it comes.",
         },
         {
             "id": "win",
@@ -951,6 +970,14 @@ def _minus_seconds(iso: str, sec: int) -> str:
     return (t - timedelta(seconds=sec)).astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def pain_notes(rec: dict[str, Any]) -> list[str]:
+    """What the person said is wrong: the study's pain points, else their notes after recording ("what felt wrong")."""
+    pains = [str(p.get("text")) for p in (rec.get("feel") or {}).get("pains") or [] if p.get("text")]
+    if pains:
+        return pains
+    return [str((c.get("context") or {}).get("feelsWrong")) for c in rec.get("clips") or [] if (c.get("context") or {}).get("feelsWrong")]
+
+
 def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     """Where the study stands in the QA loop, step by step: done, the person's turn ("you"), an agent's turn
     ("agent"), or waiting on an earlier step. Each open step says the one thing to do next, in plain words."""
@@ -964,18 +991,14 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     def put(key: str, state: str, todo: str | None = None, href: str | None = None, detail: str | None = None, short: str | None = None) -> None:
         st[key] = {"state": state, "todo": todo, "href": href or f"#{key}", "detail": detail, "short": short}
 
-    # 1. Goal: the question, and in the person's own words the ideal interaction and what's wrong now.
-    feel = rec.get("feel") or {}
+    # 1. Goal: the question, and what's wrong now in the person's words. Nothing is asked up front: what felt
+    # wrong is asked after each recording (and an agent may quote it into the study's pain points).
     if "goal" in sc["missing"]:
         put("goal", "you", "Say what this study should find out", short="Write the goal")
-    elif not feel.get("ideal") and not feel.get("pains"):
-        put("goal", "you", "Tell us what it should feel like, and what's wrong now", short="Describe it")
-    elif not feel.get("ideal"):
-        put("goal", "you", "Describe the ideal interaction", detail="What's wrong now is already in your words.", short="Describe the ideal")
-    elif not feel.get("pains"):
-        put("goal", "you", "Tell us what's wrong with it now", short="Describe what's wrong")
+    elif not pain_notes(rec):
+        put("goal", "waiting", detail="Asked after you record: what felt wrong")
     else:
-        put("goal", "done", detail=feel.get("ideal"))
+        put("goal", "done", detail=doc.get("question"))
     # 2. Win: the agent turns those words into measurements and locks them before any result.
     w = rec.get("win") or {}
     ws = w.get("status", "none")
@@ -998,7 +1021,8 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     ]
     if open_reqs:
         r = open_reqs[0]
-        put("footage", "you", f"Record the footage request {r['id']} asks for", detail=r.get("ask"), short=f"Record {r['id']}")
+        gym = bool(doc.get("defaultsTarget"))
+        put("footage", "you", f"Record {r['id']}", "/studio/?tab=gym" if gym else "#footage", detail=r.get("ask"), short="Open Studio" if gym else "What to record")
     elif not clips:
         put("footage", "you", "Record into this study", short="Record")
     elif bad_replay:
