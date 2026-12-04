@@ -277,3 +277,30 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
   and missed grabs in the second. The gate allows that: no guard got worse in either half, and some target
   improved in each. It isn't the same claim replicated, though, and the experiment summary now has to be read for
   which target won where. Don't change a gate after seeing its result; decide it before the next experiment.
+
+### 2026-12-04: the second pinch bug, and what a false grab is
+
+- **The visibility setting alone came out WORSE on the reference that can judge the most windows**
+  (`sim-live-ref`, 81 of 119 windows):
+  - second half: 6 fewer missed pinches;
+  - drops went 2 → 4, on near-face pinches at 82.00 and 83.74 that it newly took;
+  - false grabs went 1 → 3.
+- **The drops** come from the ratio flipping between about 0.15 and about 0.54 from one frame to the next mid-pinch.
+  On every high frame the "pointing at the camera" rule fired on its depth-gap branch alone (`dz > 0.82`), with
+  the finger curled (straightness 1.10–1.25). Its other branch already requires a straight finger (> 1.55).
+  - With visibility ignored, that rule is the only thing left that can read a curled pinch as open, so it
+    shows up now.
+  - Second setting, off by default: `pointingNeedsStraightFinger`.
+  - On the like-live windows of this clip, the depth-gap branch fires on 3 of 1,099 aiming frames, and none of
+    them has the fingertips close. So **this clip says nothing about what the rule protects** (pointing at the
+    lens). The fresh-footage request asks for exactly that.
+- **The false grabs weren't false.**
+  - The two new ones started 30–50 ms before a labelled pinch (83.69 vs 83.74, 90.71 vs 90.74). On the
+    original video the thumb and index touch by 83.70 and 90.68.
+  - All four in the baseline were the same: 30–130 ms before a labelled pinch.
+  - Labels are frame-accurate at best, and a person touching a frame before the labelled IN is still pinching.
+  - The drag scorer (`+drag.2`) now counts a grab that starts in the last 0.3 s of an aim or rest window, and is
+    held into the labelled grab after it, as that grab taken early (`earlyTakes`). This mirrors the 0.3 s grace
+    at a window's start.
+  - The change was made after seeing a result, so it's its own commit with a test, applies to every config
+    including the baseline, and the experiment log says so.

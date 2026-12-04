@@ -77,6 +77,19 @@ describe("drag scorer", () => {
     assert.equal(settling.metrics.falseGrabs, 0);
   });
 
+  it("a grab taken a frame or two before the labelled touch and held into it is that grab, early; one that lets go isn't", () => {
+    // The drag clip at 83.69 / 90.71 s: the fingers touch one or two frames before the labelled IN (83.74 / 90.74 s).
+    const g = { windows: [{ kind: "aim", startSec: 2, endSec: 6 }, { kind: "grab", startSec: 6, endSec: 8, hand: "right" }] };
+    const early = score({ traceRows: trace((t) => t >= 5.94 && t <= 8), eventsJson: g });
+    assert.equal(early.metrics.falseGrabs, 0);
+    assert.equal(early.metrics.earlyTakes, 1);
+    assert.equal(early.metrics.grabsTaken, 1);
+    // Too early (0.5 s before), or let go before the grab: still a false grab.
+    assert.equal(score({ traceRows: trace((t) => t >= 5.5 && t <= 8), eventsJson: g }).metrics.falseGrabs, 1);
+    assert.equal(score({ traceRows: trace((t) => (t >= 5.8 && t <= 5.9) || (t >= 6.1 && t <= 8)), eventsJson: g }).metrics.falseGrabs, 1);
+    assert.match(early.scorerVersion, /\+drag\.2$/);
+  });
+
   it("aiming is its own kind: grabs and closes fired while aiming are the app misfiring", () => {
     const aimGold = { windows: [{ kind: "aim", startSec: 2, endSec: 6 }, { kind: "grab", startSec: 7, endSec: 9 }] };
     const rows = trace((t) => (t >= 4 && t <= 4.4) || (t >= 7.1 && t <= 9));

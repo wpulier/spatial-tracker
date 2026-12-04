@@ -23,14 +23,18 @@
  *                     median across holds (one odd hold can't swing it; holdJitterMaxMilli shows the worst)
  *   holdSpreadMilli   how far the pointer wanders from where it rests during a hold (×1000), median across holds
  *   falseGrabs        grabs that started while aiming or at rest (after a window's first 0.3 s, so a release
- *                     settling isn't one), split as falseGrabsAim / falseGrabsRest
+ *                     settling isn't one), split as falseGrabsAim / falseGrabsRest. A grab starting in the last
+ *                     0.3 s before a labelled grab and held into it is that grab taken early (the fingers often
+ *                     touch a frame or two before the labelled IN), not a false grab; earlyTakes counts them
  *   unintendedCloses  close / dismiss actions fired inside any labelled window (none of them asks for one; an
  *                     open palm held to aim can trip an open-palm-hold close)
  *   byCondition       missed / taken per hand, per nearFace, and per hand × nearFace cell ("hand:left & nearFace:yes")
  */
-import { SCORER_VERSION, extractTraceTimeSec, gradeOf } from "../in-out-matcher.mjs";
+import { SCORER_VERSION as MATCHER_VERSION, extractTraceTimeSec, gradeOf } from "../in-out-matcher.mjs";
 
 export const id = "drag";
+// drag.2: a grab taken just before a labelled grab and held into it is an early take, not a false grab.
+const SCORER_VERSION = `${MATCHER_VERSION}+drag.2`;
 
 const KIND = { grab: "grab", drag: "grab", hold: "hold", place: "hold", aim: "aim", open: "aim", rest: "rest" };
 const TAKE_HOLD_SEC = 0.6;
@@ -158,12 +162,30 @@ export function score({ traceRows, eventsJson = null }) {
   let falseGrabsRest = 0;
   let falseGrabsAim = 0;
   let restActiveFrames = 0;
+  let earlyTakes = 0;
   for (const w of [...rests, ...aims]) {
     // A grab still releasing as the window begins isn't a new grab: only onsets after a short grace count.
     const inside = within(fs, w.startSec, w.endSec);
-    restActiveFrames += inside.filter((f) => f.active && f.t >= w.startSec + REST_GRACE_SEC).length;
+    // The mirror at the window's end: a grab starting in its last REST_GRACE_SEC and held into the labelled
+    // grab that follows is that grab, taken a frame or two before the labelled touch.
+    const next = grabs.find((g) => Math.abs(g.startSec - w.endSec) < 1e-6);
+    const heldInto = (i) => {
+      if (!next || inside[i].t < w.endSec - REST_GRACE_SEC) return false;
+      for (let k = i; k < inside.length; k++) if (!inside[k].active) return false;
+      const after = fs.find((f) => f.t >= next.startSec);
+      return Boolean(after?.active);
+    };
+    let early = null;
     let n = 0;
-    for (let i = 1; i < inside.length; i++) if (inside[i].t >= w.startSec + REST_GRACE_SEC && inside[i].active && !inside[i - 1].active) n++;
+    for (let i = 1; i < inside.length; i++) {
+      if (inside[i].t >= w.startSec + REST_GRACE_SEC && inside[i].active && !inside[i - 1].active) {
+        if (heldInto(i)) {
+          early = inside[i].t;
+          earlyTakes++;
+        } else n++;
+      }
+    }
+    restActiveFrames += inside.filter((f) => f.active && f.t >= w.startSec + REST_GRACE_SEC && (early === null || f.t < early)).length;
     if (w.kind === "aim") falseGrabsAim += n;
     else falseGrabsRest += n;
   }
@@ -223,6 +245,7 @@ export function score({ traceRows, eventsJson = null }) {
       unintendedCloses,
       aims: aims.length,
       restActiveFrames,
+      earlyTakes,
       blockReasons,
       byCondition,
     },
