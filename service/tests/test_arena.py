@@ -346,7 +346,12 @@ class TestArena(unittest.TestCase):
         page = self._call(port, "GET", f"{GYM}/index.html")["text"]
         self.assertIn("You said:</span> “It clicks when my hand is just resting”", page)
         self.assertIn("selects you didn&#x27;t make, at least 1 fewer", page)
-        self.assertIn('<details class="fold all" id="details">', page, "the agents' material is folded away")
+        you, system = page.split('data-panel="you"', 1)[1].split('data-panel="system"', 1)
+        self.assertIn('data-panel="system" hidden', page, "the agents' material is a separate tab, hidden by default")
+        self.assertIn("It clicks when my hand is just resting", you, "the person's tab: goal, issues, footage")
+        self.assertNotIn("You said:", you)
+        self.assertNotIn('<ol class="loop"', you)
+        self.assertIn("You said:", system)
         # A drafted label asks the person to confirm it, on its labelling page.
         self._call(port, "POST", f"/api/datasets/{cid}/events", {"draftedFrom": ["raw.mp4"], "windows": [{"kind": "select", "startSec": 1.0, "endSec": 1.4, "confirmed": False, "draftedBy": "agent:test"}]})
         st = steps()

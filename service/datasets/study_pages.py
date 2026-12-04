@@ -898,62 +898,85 @@ def _result_line(rec: dict[str, Any], clips_by_id: dict[str, dict[str, Any]]) ->
 
 
 def render_study_page(rec: dict[str, Any]) -> str:
-    """For the person: what's next for them, the latest result, their recordings. Everything else is folded."""
+    """Two tabs. You: the goal, the issues in the person's words, and the footage. That's all. System: everything
+    the agents work from (the loop, measurements, requests, labels, results, experiments), out of the way."""
+    from .studies import pain_notes
+
     doc = rec["study"]
     clips_by_id = {c["id"]: c for c in rec["clips"]}
     loop = rec.get("loop") or []
     step = {s["id"]: s for s in loop}
-
-    top = loop_bar([(doc["projectId"] + " / " + doc["surface"], "../index.html"), (doc.get("title") or doc["id"], None)], loop)
-    mine = [s for s in loop if s["state"] == "you"]
-    agent = [s for s in loop if s["state"] == "agent"]
-    nxt = '<section class="turn" aria-labelledby="turnH"><h2 id="turnH">' + ("Next" if mine else "Nothing needs you") + "</h2>"
-    if mine:
-        nxt += '<ol class="todo">' + "".join(
-            "<li><div><b>" + esc(s["todo"]) + "</b>" + ('<div class="small">' + esc(s["detail"]) + "</div>" if s.get("detail") else "") + "</div>"
-            + '<a class="btn' + (" primary" if i == 0 else "") + '" href="' + esc(s["href"]) + '">' + esc(s.get("short") or "Open") + "</a></li>"
-            for i, s in enumerate(mine)
-        ) + "</ol>"
-    if agent:
-        nxt += '<p class="muted small">Agent: ' + esc("; ".join(str(s["todo"]).lower() for s in agent)) + ".</p>"
-    nxt += "</section>"
-
-    recs = "".join(
-        '<li><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a> " + badge(c["status"]["status"], c["status"].get("goldBy")) + "</li>"
-        for c in rec["clips"]
+    crumbs = '<a href="../index.html">' + esc(doc["projectId"] + " / " + doc["surface"]) + '</a><span class="sep">›</span><span class="here">' + esc(doc.get("title") or doc["id"]) + "</span>"
+    bar = (
+        '<nav class="bar" aria-label="Study"><div class="bar-in"><div class="crumbs">' + crumbs + "</div>"
+        + '<div class="switch" role="tablist"><a href="#you" role="tab" data-tab="you">You</a><a href="#system" role="tab" data-tab="system">System</a></div></div></nav>'
     )
-    body = '<div class="page minimal"><header class="hero study-hero"><h1>' + esc(doc["title"]) + "</h1></header>" + nxt
-    body += _result_line(rec, clips_by_id)
-    body += '<section class="recs-min"><h2>Recordings</h2><ul class="plain">' + (recs or '<li class="muted">None yet.</li>') + "</ul></section>"
 
-    # Everything the agents work from, folded: the person never needs to open it.
-    folded = goal_section(rec, step.get("goal")) + win_section(doc, rec.get("win"), step.get("win"))
-    open_reqs = [r for r in rec["requests"] if r["state"] != "closed"]
-    folded += '<section class="section step" id="footage">' + step_head(step.get("footage"), "Footage") + "".join(
+    # You: goal, issues, footage.
+    you = '<div class="page you" data-panel="you"><h1 class="you-title">' + esc(doc["title"]) + "</h1>"
+    you += '<section class="h-sec"><h2>Goal</h2><p class="goal-q">' + esc(doc["question"]) + "</p></section>"
+    notes = pain_notes(rec)
+    you += '<section class="h-sec"><h2>Issues</h2>' + (
+        '<ul class="issues">' + "".join("<li>" + esc(n) + "</li>" for n in notes) + "</ul>" if notes else '<p class="muted">You\'re asked after each recording.</p>'
+    ) + "</section>"
+    gym = bool(doc.get("defaultsTarget"))
+    needed = "".join(
+        '<div class="needed"><div><b>Record ' + esc(r["id"]) + "</b><p>" + esc(r["ask"]) + "</p></div>"
+        + ('<a class="btn primary" href="/studio/?tab=gym">Open Studio</a>' if gym else "") + "</div>"
+        for r in rec["requests"]
+        if r["state"] == "open"
+    )
+    clips = []
+    for c in rec["clips"]:
+        video = _clip_video(Path(c["dir"])) if c.get("dir") else None
+        st = c["status"]
+        lab = step.get("labels") or {}
+        act = (
+            '<a class="btn primary" href="' + esc(label_url(doc, c["id"])) + '">Check labels</a>'
+            if lab.get("state") == "you" and c["id"] in str(lab.get("href") or "")
+            else ""
+        )
+        clips.append(
+            '<figure class="clip">' + ('<video src="footage/' + c["id"] + "/" + esc(video) + '" controls preload="metadata" playsinline></video>' if video else "")
+            + '<figcaption><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a> " + badge(st["status"], st.get("goldBy")) + act + "</figcaption></figure>"
+        )
+    you += '<section class="h-sec"><h2>Footage</h2>' + needed + ('<div class="clips">' + "".join(clips) + "</div>" if clips else "") + "</section></div>"
+
+    # System: the agents' working material.
+    sysp = '<div class="page sys" data-panel="system" hidden><div class="sys-loop">' + loop_track(loop) + "</div>"
+    sysp += goal_section(rec, step.get("goal")) + win_section(doc, rec.get("win"), step.get("win"))
+    sysp += '<section class="section step" id="footage">' + step_head(step.get("footage"), "Footage") + "".join(
         '<div class="ask"><div class="ask-id">' + esc(r["id"]) + '</div><div><p class="ask-text">' + esc(r["ask"]) + "</p>"
         + ('<p class="muted small">' + esc(r["why"]) + "</p>" if r.get("why") else "")
-        + '<p class="small">' + ("Not recorded yet." if not r.get("clips") else esc(f"{len(r['clips'])} recording(s): " + ", ".join(clips_by_id[c]["title"] if c in clips_by_id else c for c in r["clips"]))) + "</p></div></div>"
-        for r in open_reqs
+        + '<p class="small">' + ("Not recorded yet." if not r.get("clips") else esc(f"{len(r['clips'])} recording(s): " + ", ".join(clips_by_id[x]["title"] if x in clips_by_id else x for x in r["clips"]))) + "</p></div></div>"
+        for r in rec["requests"]
+        if r["state"] != "closed"
     ) + "".join(
         '<p class="small"><a href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a>" + (lambda rc: ' <span class="' + rc[0] + '">' + esc(rc[1]) + "</span>" if rc else "")(replay_check(c)) + "</p>"
         for c in rec["clips"]
     ) + "</section>"
-    folded += '<section class="section step" id="labels">' + step_head(step.get("labels"), "Labels") + "".join(
+    sysp += '<section class="section step" id="labels">' + step_head(step.get("labels"), "Labels") + "".join(
         '<p class="small"><a href="' + esc(label_url(doc, c["id"])) + '">' + esc(c["title"]) + "</a> " + badge(c["status"]["status"], c["status"].get("goldBy"))
         + ' <span class="muted">' + esc(sentence(c["status"]["reasons"][0]) + "." if c["status"]["reasons"] else "Nothing missing.") + "</span></p>"
         for c in rec["clips"]
     ) + "</section>"
-    folded += _result_section(rec, step.get("results"), clips_by_id)
+    sysp += _result_section(rec, step.get("results"), clips_by_id)
     sh = step.get("ship") or {}
-    folded += '<section class="section step" id="ship">' + step_head(sh or None, "Ship") + "<p>" + esc(sh.get("todo") or sh.get("detail") or "Once a change is proven better, you decide whether it becomes the default.") + "</p></section>"
-    folded += _agent_details(rec, clips_by_id)
+    sysp += '<section class="section step" id="ship">' + step_head(sh or None, "Ship") + "<p>" + esc(sh.get("todo") or sh.get("detail") or "Once a change is proven better, the person decides whether it becomes the default.") + "</p></section>"
+    sysp += _agent_details(rec, clips_by_id)
     live = HUB + "/api/studies/" + doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"] + "/index.html"
-    folded += '<p class="foot">Built ' + esc(when(rec["generatedAt"])) + " from the study's files. " + link(live, "Live page") + "</p>"
-    body += '<details class="fold all" id="details"><summary>Details</summary>' + folded + "</details>"
-    # A step link (#win, #labels...) opens the details first so it has somewhere to land.
-    body += "<script>(function(){function go(){var h=location.hash.slice(1);if(!h||h==='details')return;var t=document.getElementById(h);var d=document.getElementById('details');if(t&&d&&d.contains(t)){d.open=true;t.scrollIntoView();}}window.addEventListener('hashchange',go);go();})();</script>"
-    body += "</div>"
-    return page(doc.get("title") or doc["id"], top + body, _redact_study(rec))
+    sysp += '<p class="foot">Built ' + esc(when(rec["generatedAt"])) + " from the study's files. " + link(live, "Live page") + "</p></div>"
+
+    # One tab at a time; any link into the system tab (#win, #labels, #details...) opens it.
+    script = (
+        "<script>(function(){var P={you:document.querySelector('[data-panel=you]'),system:document.querySelector('[data-panel=system]')};"
+        "function show(){var h=location.hash.slice(1)||'you';var t=P[h]?h:(document.getElementById(h)&&P.system.contains(document.getElementById(h))?'system':'you');"
+        "P.you.hidden=t!=='you';P.system.hidden=t!=='system';"
+        "document.querySelectorAll('[data-tab]').forEach(function(a){if(a.dataset.tab===t)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});"
+        "if(!P[h]&&document.getElementById(h))document.getElementById(h).scrollIntoView();else window.scrollTo(0,0);}"
+        "window.addEventListener('hashchange',show);show();})();</script>"
+    )
+    return page(doc.get("title") or doc["id"], bar + you + sysp + script, _redact_study(rec))
 
 
 def _redact_study(rec: dict[str, Any]) -> dict[str, Any]:

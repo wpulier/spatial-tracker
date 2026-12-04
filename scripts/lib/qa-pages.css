@@ -152,6 +152,21 @@ details.fold[open] > summary { margin-bottom: 12px; }
 .verdicts .baseline .v { color: var(--graphite); font-weight: 500; }
 .verdicts .what { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .agents { opacity: 0.92; }
+/* The study page's You tab: the goal, the issues in the person's words, the footage. Nothing else. */
+.you-title { margin: 44px 0 8px; font-size: 32px; line-height: 1.12; font-weight: 700; letter-spacing: -0.026em; }
+.h-sec { padding: 26px 0 0; }
+.h-sec h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--graphite); letter-spacing: 0; }
+.issues { margin: 0; padding: 0 0 0 20px; max-width: 46em; }
+.issues li { margin: 0 0 8px; font-size: 17px; line-height: 1.45; }
+.needed { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 0 0 18px; padding: 16px 20px; border-radius: 14px; background: var(--mist); }
+.needed p { margin: 4px 0 0; font-size: 14px; color: var(--graphite); max-width: 52em; }
+.needed .btn { flex: none; }
+.clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
+.clip { margin: 0; }
+.clip video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; }
+.clip figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 14px; }
+.clip figcaption .btn { margin-left: auto; }
+.sys-loop { padding: 22px 0 6px; }
 .minimal .study-hero { padding: 40px 0 20px; }
 .minimal .study-hero h1 { font-size: 32px; }
 .minimal .turn h2, .result h2, .recs-min h2 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }

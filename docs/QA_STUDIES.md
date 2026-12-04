@@ -32,14 +32,11 @@ The same six steps for any app (Telescope, hand-tremor) and for the Studio Gym. 
 - a dashed ring is an agent's turn;
 - faint is waiting on an earlier step.
 
-The button at the right of the bar is the person's one next step. **The study page is for the person and stays short:**
-- the bar;
-- **Next**, the few things only they can do, one line each with a button (record a footage request opens Studio; confirm labels opens the labelling page);
-- one line on what the agent is doing;
-- the latest result, only once it counts;
-- their recordings.
+**The study page has two tabs.**
+- **You**, the default: the goal, the issues in the person's words (their notes after recording), and the footage. Footage means what to record next, with Open Studio for a Gym request, and each recording's video, with Check labels when its labels wait on them. Nothing else.
+- **System**: everything the agents work from, out of the person's way. That covers this loop, the measurements, requests, labels, results, every experiment, notes and the arena checklist. A link to any of its sections opens it.
 
-Everything else is folded under **Details**: the goal and pain points, the measurements, requests, labels, every experiment, notes and the arena checklist. Step links open it. Videos and scoreboards live on each recording's page. **Nothing is asked of the person up front:** what felt wrong is asked after each recording, and that note is what the measurements are built from. The studies index lists the studies that need the person first. The data is `loop` in `record.json` (`service/datasets/studies.py` `loop_steps`).
+Nothing is asked of the person up front. What felt wrong is asked after each recording, and the measurements are built from it. Videos with every run and the scoreboards live on each recording's page. The studies index lists the studies that need the person first. The data is `loop` in `record.json` (`service/datasets/studies.py` `loop_steps`).
 
 | Step | What happens | Who | Where | Done when |
 | --- | --- | --- | --- | --- |
