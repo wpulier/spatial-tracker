@@ -36,7 +36,7 @@ import {
   gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
-import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside } from "./lib/exact-experiment.mjs";
+import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames } from "./lib/exact-experiment.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
 import { postTapeRun } from "./lib/tape-replay.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
@@ -412,9 +412,12 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       throw new Error(`${clip.id}: ${ref.reason}. Settings experiments replay an exact engine tape; sim-live the clip once (Studio › Gym) to make one.`);
     }
     const allEvents = readJson(path.join(clip.dir, "events.json")) || { windows: [] };
-    // Judge only the gold inside the stretches where the reference behaved like live (sim-live references).
-    const events = { ...allEvents, windows: windowsInside(allEvents.windows, ref.faithful) };
-    const judged = { windows: events.windows.length, of: allEvents.windows.length, faithful: ref.faithful };
+    // Judge only the gold inside the stretches where the reference behaved like live (sim-live references),
+    // and only windows the reference actually ran the engine through (no long pause where live had frames).
+    const inside = windowsInside(allEvents.windows, ref.faithful);
+    const { kept, dropped } = ref.liveRows ? windowsWithFrames(inside, ref.rows, ref.liveRows) : { kept: inside, dropped: [] };
+    const events = { ...allEvents, windows: kept };
+    const judged = { windows: kept.length, of: allEvents.windows.length, faithful: ref.faithful, dropped };
     const halves = splitHalves(events.windows, clip.durationSec);
     if (!halves) throw new Error(`${clip.id}: too few gold windows to split into two halves.`);
     prepared.push({ clip, ref, events, judged, halves, goldBy: clip.status.goldBy || null });
@@ -430,7 +433,15 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       `Plan for experiment ${spec.id}, written before any result: ${configs.length - 1} config(s) against the current defaults, each an exact replay of the clip's engine tape. ` +
       prepared.map((p) =>
         `${p.clip.id}: reference run ${p.ref.runId} (tape EXACT, ${p.ref.parity.rowsIdentical}/${p.ref.parity.rowsFromEngine} rows` +
-        (p.judged.faithful ? `; like live over ${p.judged.faithful.map(([a, b]) => `${a}–${b} s`).join(", ")}, so ${p.judged.windows} of ${p.judged.of} gold windows are judged` : "") +
+        (p.judged.faithful
+          ? `; like live over ${p.judged.faithful.map(([a, b]) => `${a}–${b} s`).join(", ")}` +
+            (p.judged.dropped.length
+              ? `, less ${p.judged.dropped.length} window(s) where the reference paused the engine far longer than live (${p.judged.dropped
+                  .map((d) => `${d.window.kind} ${d.window.startSec}–${d.window.endSec} s: ${d.pauseMs} ms vs ${d.livePauseMs} ms live`)
+                  .join("; ")})`
+              : "") +
+            `, so ${p.judged.windows} of ${p.judged.of} gold windows are judged`
+          : "") +
         `), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`,
       ).join("; ") +
       `. Better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin. A config is proven only if it is better on the first half and again on the second.` +

@@ -1902,6 +1902,21 @@ export interface SpatialCalibrationConfig {
   actionShapers?: Partial<ActionShapersConfig>;
   /** Optional calibrated projector wall, floor plane, and 3D stage box */
   stageCalibration?: ProjectorStageCalibration | null;
+  /**
+   * Pinch math: a hand whose 21 joints all say visibility 0 isn't reporting visibility (browser
+   * MediaPipe leaves it at 0), so treat its joints as seen. Off (default): the gesture engine reads
+   * them as hidden and judges the thumb–index pinch on monocular depth alone, which misses curled
+   * pinches with the back of the hand to the camera. Gesture engine only (tape-replayable); pinch
+   * distances the hand builder bakes upstream are unchanged. See docs/REPLAY_FIDELITY.md.
+   */
+  ignoreAllZeroVisibility?: boolean;
+  /**
+   * Pinch math: the "finger pointing at the camera" rule, which refuses a pinch on a large
+   * thumb–index depth gap alone, also needs a straight finger (as its other branch does). Off
+   * (default): a curled pinch whose monocular depth jumps on a single frame reads as pointing, and
+   * the grab drops mid-pinch. Gesture engine only (tape-replayable). See docs/REPLAY_FIDELITY.md.
+   */
+  pointingNeedsStraightFinger?: boolean;
 }
 
 export interface SpatialTrackerConfig {

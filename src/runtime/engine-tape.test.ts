@@ -224,6 +224,9 @@ describe("engine tape", () => {
     }
     expect(tapeReplayableChange("calibrationOverrides.pinchThreshold")).toBe(true);
     expect(tapeReplayableChange("calibrationOverrides.deadzone")).toBe(true);
+    // Read only inside engine.update() (the hand builder upstream ignores it), so a tape replays it.
+    expect(tapeReplayableChange("calibrationOverrides.ignoreAllZeroVisibility")).toBe(true);
+    expect(tapeReplayableChange("calibrationOverrides.pointingNeedsStraightFinger")).toBe(true);
   });
 
   it("replays pose-smoothing settings only on updates without a body pose", () => {

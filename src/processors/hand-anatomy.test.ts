@@ -3,6 +3,7 @@ import { type SpatialHand, type SpatialLandmark } from "../protocol";
 import {
   computePalmFacing,
   extractHandAnatomy,
+  handVisibilityAllZero,
   isIndexPointAnatomy,
   isOpenPalmAnatomy,
   isTrueFourFingerFist,
@@ -363,5 +364,81 @@ describe("hand-anatomy 3D/2D biomechanics & chirality contract", () => {
     };
     const softAnat = extractHandAnatomy(softPalm, { aspectRatio: 16 / 9, mirrored: true });
     expect(softAnat.pinchRatio).toBeGreaterThan(0.32);
+  });
+});
+
+/** Browser MediaPipe's hand model leaves visibility at 0 on every joint of every frame. */
+function asBrowserMediaPipe(hand: SpatialHand): SpatialHand {
+  return { ...hand, landmarks: hand.landmarks.map((lm) => ({ ...lm, visibility: 0 })) };
+}
+
+describe("pinch ratio when the hand model doesn't report visibility (calibration ignoreAllZeroVisibility)", () => {
+  const opts = { aspectRatio: 16 / 9, mirrored: true };
+  // Curled pinch, back of the hand to the camera, pads touching in the image, with the phantom depth gap
+  // MediaPipe puts between touching pads (the drag misses in tracker/gym/sky-navigation, 79–99 s).
+  function backFacingCurledPinch(): SpatialHand {
+    const hand = buildArticulatedHand({
+      engineId: "browser:mediapipe-hands",
+      handedness: "Left",
+      backOfHand: true,
+      indexStraight: false,
+      middleStraight: false,
+      ringStraight: false,
+      pinkyStraight: false,
+      pinchFactor: 0.04,
+    });
+    hand.worldLandmarks![4] = { ...hand.worldLandmarks![8], x: hand.worldLandmarks![8].x + 0.004, z: hand.worldLandmarks![8].z + 0.06 };
+    return asBrowserMediaPipe(hand);
+  }
+
+  it("spots a hand whose joints all say 0, and nothing else", () => {
+    const hand = backFacingCurledPinch();
+    expect(handVisibilityAllZero(hand)).toBe(true);
+    expect(handVisibilityAllZero({ ...hand, landmarks: hand.landmarks.map(({ visibility: _v, ...lm }) => lm) })).toBe(false);
+    const oneSeen = { ...hand, landmarks: hand.landmarks.map((lm, i) => (i === 9 ? { ...lm, visibility: 0.9 } : lm)) };
+    expect(handVisibilityAllZero(oneSeen)).toBe(false);
+  });
+
+  it("off (default): reads the joints as hidden and judges the pinch on depth alone, so it misses", () => {
+    const hand = backFacingCurledPinch();
+    const anat = extractHandAnatomy(hand, opts);
+    expect(Math.abs(anat.palmFacing)).toBeGreaterThanOrEqual(0.3);
+    expect(anat.pinchRatio).toBeGreaterThan(0.3);
+  });
+
+  it("on: the touching pads in the image decide, so it's a pinch", () => {
+    const anat = extractHandAnatomy(backFacingCurledPinch(), { ...opts, ignoreAllZeroVisibility: true });
+    expect(anat.pinchRatio).toBeLessThan(0.2);
+  });
+
+  it("on: a rig that reports real visibility is unchanged (a hidden fingertip stays hidden)", () => {
+    const hand = backFacingCurledPinch();
+    const reported = { ...hand, landmarks: hand.landmarks.map((lm, i) => ({ ...lm, visibility: i === 4 ? 0 : 0.9 })) };
+    expect(extractHandAnatomy(reported, { ...opts, ignoreAllZeroVisibility: true }).pinchRatio).toBe(
+      extractHandAnatomy(reported, opts).pinchRatio,
+    );
+  });
+
+  it("pointingNeedsStraightFinger: a curled pinch whose depth gap jumps on one frame stays a pinch", () => {
+    // The single-frame spikes that dropped rescued pinches (82.25 s, 84.04 s): depth gap over 0.82 hand widths, finger curled.
+    const spike = backFacingCurledPinch();
+    spike.worldLandmarks![4] = { ...spike.worldLandmarks![4], z: spike.worldLandmarks![8].z + 0.08 };
+    const vis = { ...opts, ignoreAllZeroVisibility: true };
+    expect(extractHandAnatomy(spike, vis).pinchRatio).toBeGreaterThan(0.3);
+    expect(extractHandAnatomy(spike, { ...vis, pointingNeedsStraightFinger: true }).pinchRatio).toBeLessThan(0.2);
+  });
+
+  it("on: still refuses a finger pointing straight at the camera, and an open soft palm", () => {
+    const point = buildArticulatedHand({ engineId: "browser:mediapipe-hands", indexStraight: true, pinchFactor: 0.05, foreshortenTowardCamera: true });
+    point.worldLandmarks![4] = { x: point.worldLandmarks![8].x + 0.005, y: point.worldLandmarks![8].y + 0.005, z: 0 };
+    point.worldLandmarks![3] = { x: point.worldLandmarks![8].x + 0.01, y: point.worldLandmarks![8].y + 0.02, z: 0 };
+    expect(extractHandAnatomy(asBrowserMediaPipe(point), { ...opts, ignoreAllZeroVisibility: true }).pinchRatio).toBeGreaterThan(0.42);
+    expect(
+      extractHandAnatomy(asBrowserMediaPipe(point), { ...opts, ignoreAllZeroVisibility: true, pointingNeedsStraightFinger: true }).pinchRatio,
+    ).toBeGreaterThan(0.42);
+
+    const soft = buildArticulatedHand({ engineId: "browser:mediapipe-hands", indexStraight: true, middleStraight: true, ringStraight: true, pinkyStraight: true, pinchFactor: 0.44 });
+    soft.worldLandmarks![4] = { x: soft.worldLandmarks![8].x + 0.02, y: soft.worldLandmarks![8].y + 0.01, z: soft.worldLandmarks![8].z };
+    expect(extractHandAnatomy(asBrowserMediaPipe(soft), { ...opts, ignoreAllZeroVisibility: true }).pinchRatio).toBeGreaterThan(0.32);
   });
 });

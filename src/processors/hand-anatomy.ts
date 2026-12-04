@@ -74,10 +74,25 @@ function segmentToSegmentDistWeighted(
   );
 }
 
-function isJointVisible(lm: SpatialLandmark | undefined): boolean {
+function isJointVisible(lm: SpatialLandmark | undefined, visibilityUnreported = false): boolean {
   if (!lm) return false;
   if (!Number.isFinite(lm.x) || !Number.isFinite(lm.y)) return false;
+  if (visibilityUnreported) return true;
   return lm.visibility === undefined || lm.visibility > 0.05;
+}
+
+/**
+ * True when every one of the hand's 21 joints says visibility 0. Browser MediaPipe's hand model
+ * doesn't fill visibility in at all (it's 0 on every joint of every frame), so 0 there means
+ * "not reported", not "hidden". A rig that reports real per-joint visibility never hits this.
+ */
+export function handVisibilityAllZero(hand: SpatialHand): boolean {
+  const lms = hand.landmarks;
+  if (lms.length < 21) return false;
+  for (let i = 0; i < 21; i++) {
+    if (lms[i]?.visibility !== 0) return false;
+  }
+  return true;
 }
 
 /**
@@ -140,13 +155,18 @@ function computeFingerPinchRatio(params: {
   fingerDipIdx: number;
   fingerTipIdx: number;
   screen2D?: { pts2D: Vec3[]; scale2D: number };
+  /** The rig doesn't report joint visibility (see `handVisibilityAllZero`): treat its joints as seen. */
+  visibilityUnreported?: boolean;
+  /** The depth-gap-only "pointing at the camera" rule also needs a straight finger (calibration `pointingNeedsStraightFinger`). */
+  pointingNeedsStraightFinger?: boolean;
 }): number {
   const { hand, pts, is3D, handScale, palmFacing, aspectRatio, fingerDipIdx, fingerTipIdx } = params;
   const invScale = 1 / Math.max(0.03, handScale);
 
   const lms = hand.landmarks;
-  const thumbDipOk = isJointVisible(lms[3]) && isJointVisible(lms[4]);
-  const fingerDipOk = isJointVisible(lms[fingerDipIdx]) && isJointVisible(lms[fingerTipIdx]);
+  const seen = (lm: SpatialLandmark | undefined) => isJointVisible(lm, params.visibilityUnreported === true);
+  const thumbDipOk = seen(lms[3]) && seen(lms[4]);
+  const fingerDipOk = seen(lms[fingerDipIdx]) && seen(lms[fingerTipIdx]);
 
   // Crisp aspect-corrected 2D distal-pad contact (distal 35% of terminal phalanx: 0.65..1.0)
   const s2d = params.screen2D ?? toScreen2DPoints(hand, aspectRatio);
@@ -169,15 +189,17 @@ function computeFingerPinchRatio(params: {
   const fingerProjectZ = (pts[fingerMcpIdx].z - pts[fingerTipIdx].z) * invScale;
   const fingerStraightness =
     dist3(pts[0], pts[fingerTipIdx]) / Math.max(0.02, dist3(pts[0], pts[fingerMcpIdx]));
+  const straightFinger = fingerStraightness > 1.55;
   const isForeshortenedPoint =
-    dzNorm > 0.82 || (fingerStraightness > 1.55 && fingerProjectZ > 0.45 && dzNorm > 0.52);
+    (dzNorm > 0.82 && (params.pointingNeedsStraightFinger !== true || straightFinger)) ||
+    (straightFinger && fingerProjectZ > 0.45 && dzNorm > 0.52);
 
   // Palm or back squarely facing camera with no straight-at-camera foreshortening -> 2D is coplanar truth!
   if (
     !isForeshortenedPoint &&
     Math.abs(palmFacing) >= 0.3 &&
-    isJointVisible(lms[4]) &&
-    isJointVisible(lms[fingerTipIdx])
+    seen(lms[4]) &&
+    seen(lms[fingerTipIdx])
   ) {
     return ratio2D;
   }
@@ -199,8 +221,8 @@ function computeFingerPinchRatio(params: {
     Math.abs(palmFacing) >= 0.12 &&
     dzNorm < 0.38 &&
     ratio2D < 0.3 &&
-    isJointVisible(lms[4]) &&
-    isJointVisible(lms[fingerTipIdx])
+    seen(lms[4]) &&
+    seen(lms[fingerTipIdx])
   ) {
     const fused2D = ratio2D * 1.08 + Math.max(0, dzNorm - 0.16) * 0.24;
     return Math.min(ratio3D, fused2D);
@@ -407,6 +429,19 @@ export interface ExtractHandAnatomyOptions {
   prevPinchRatio?: number | null;
   dtSec?: number;
   wasInRestZone?: boolean;
+  /**
+   * Treat a hand whose joints all say visibility 0 as not reporting visibility (calibration
+   * `ignoreAllZeroVisibility`). Off: those joints count as hidden, so the pinch ratio skips the
+   * palm-facing 2D contact check and the fingertip pads, and falls back to monocular depth.
+   */
+  ignoreAllZeroVisibility?: boolean;
+  /**
+   * The "finger pointing at the camera" rule fires on a large thumb–index depth gap alone. With this
+   * on (calibration `pointingNeedsStraightFinger`), that branch also needs a straight finger, like
+   * its other branch: a curled pinch arch can't point at the lens, and MediaPipe's depth on one
+   * jumps past the gap on single frames, which drops the grab mid-pinch.
+   */
+  pointingNeedsStraightFinger?: boolean;
 }
 
 /**
@@ -453,6 +488,8 @@ export function extractHandAnatomy(
         aspectRatio,
         fingerDipIdx: 7,
         fingerTipIdx: 8,
+        visibilityUnreported: opts.ignoreAllZeroVisibility === true && handVisibilityAllZero(hand),
+        pointingNeedsStraightFinger: opts.pointingNeedsStraightFinger === true,
       }).toFixed(3),
     );
   }

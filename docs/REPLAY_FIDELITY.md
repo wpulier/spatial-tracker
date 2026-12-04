@@ -98,6 +98,13 @@ grabs when live grabbed at least 88% of the time and sees a hand about as often 
 only the gold inside the like-live stretches and log which. A reference like live over less than 60% of the
 session isn't used. Recordings made since tapes exist carry the live session's own tape and need none of this.
 
+**Blocks aren't enough, so each gold window is checked too.** A block's agreement is measured over the frames
+the run has, so a run can skip a whole pinch (1 engine update in a 1 s pinch where live had 40) and still pass.
+A window is judged only if, from 0.5 s before it to its end, the reference never went more than 150 ms without
+an engine update (about four video frames at 30 fps), or no longer than live itself did there
+(`windowsWithFrames`). The plan logged before each experiment lists the windows left out and their longest
+pause. When a clip has several usable sim-live runs, the reference is the one that can judge the most windows.
+
 ## Experiments use it
 
 `study-experiment.mjs` judges settings and gesture remaps only with exact tape replays (QA_STUDIES.md §4): each
@@ -220,3 +227,80 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
   are alike; in this clip the person switched hands and moved toward the face late, so almost every miss is in
   the second half. A clip whose misses have all been looked at is a development clip; proof needs new footage.
 
+
+### 2026-12-04: the drag misses were a visibility bug, found by measuring and not by reading
+
+- **Landmarks drawn on the missed frames** (80–92 s): the thumb and index tips touch in the image, just as on
+  taken pinches. So perception is fine and the pinch math is at fault.
+- **The first cause given was wrong.** From reading `computeFingerPinchRatio` it looked like the "finger
+  pointing at the camera" rule (`isForeshortenedPoint`) misfired on curled back-of-hand pinches. Replaying the
+  tape exactly and recomputing every input of that function per frame showed the rule fires on **none** of the
+  misses.
+- **The real cause: browser MediaPipe hands report visibility 0 on all 21 joints, on every frame**
+  (`browser:mediapipe-hands`; its hand model doesn't fill visibility in). `isJointVisible()` reads 0 as
+  "hidden", so for every browser hand:
+  - the palm-facing 2D contact branch never runs;
+  - the fingertip pads collapse to the tip points;
+  - the ratio comes from monocular depth, which MediaPipe inflates by 0.5–0.76 hand widths when the back of a
+    curled hand faces the camera. Ratios were 0.45–0.66 while the 2D pads touched (0.06–0.13).
+- **The unit tests never saw it.** They build browser-MediaPipe hands without a `visibility` field, which counts
+  as visible, so they test a 2D path that production never takes. **Rule: test fixtures should carry what the
+  real rig emits.** The new tests use visibility 0 on every joint.
+- **The fix is an engine setting, off by default: `calibrationOverrides.ignoreAllZeroVisibility`.** It treats a
+  hand whose joints all say 0 as not reporting visibility. A rig that reports real per-joint visibility is
+  unchanged.
+  - **Where it's read:** only inside `engine.update()`. The hand builder upstream ignores it, and its baked chord
+    `pinchDistances` don't change.
+  - **What that buys:** it stays tape-replayable and can be promoted like any Gym default.
+  - **Flag off is still exact:** `sim-live-ref` 2,795/2,795 and `sim-live-ref2` 2,206/2,206.
+- **Rule: before naming a cause, measure which branch ran.** This is the second cause in this study stated from
+  reading code. The first was "hand scale collapse", built from minima taken from different frames. An exact
+  tape makes measuring cheap: replay it, recompute the function's inputs per frame, and print the branch.
+
+### 2026-12-04: a like-live check that averaged over the gaps
+
+- **The first experiment on the visibility setting said PROVEN_BETTER, but rested partly on windows the
+  reference never really replayed.** `sim-live-ref2` passed the 10 s block check over 0–100 s, yet inside 18 of
+  its 38 pinches there it paused the engine 257–991 ms. Example: one update in 80.64–81.48 s, where live had 42.
+  - Four pinches the setting "failed" to rescue (79.08, 80.64, 96.28, 99.12) had one or two updates each, so the
+    engine's pinch-confirm wait could never finish.
+  - Three it "rescued" (82.00, 87.30, 88.34) rested on 1–3 updates.
+  - Neither result is evidence. That run's verdict is superseded in the study log.
+- **"No hand tracked" was wrong too.** At 83.08, 89.14 and 89.82 the reference had **no engine updates at all**,
+  while live had 3–21 rows. An empty stretch in a sim-live trace means the sim-live starved, not that the camera
+  lost the hand. **Rule: check the reference's frame density at a window before reading anything into it.**
+- **Two sim-live runs of the same clip differ a lot in where they starve.** Over 0–100 s, `sim-live-ref` can judge
+  31 of 38 pinches and `sim-live-ref2` only 20, though both pass the block check at the same coverage. So
+  references are now chosen by the windows they can judge. The real fix is still a sim-live that never drops a
+  frame.
+- **PROVEN_BETTER can come from different targets in the two halves.** Here it was hold jitter in the first half
+  and missed grabs in the second. The gate allows that: no guard got worse in either half, and some target
+  improved in each. It isn't the same claim replicated, though, and the experiment summary now has to be read for
+  which target won where. Don't change a gate after seeing its result; decide it before the next experiment.
+
+### 2026-12-04: the second pinch bug, and what a false grab is
+
+- **The visibility setting alone came out WORSE on the reference that can judge the most windows**
+  (`sim-live-ref`, 81 of 119 windows):
+  - second half: 6 fewer missed pinches;
+  - drops went 2 → 4, on near-face pinches at 82.00 and 83.74 that it newly took;
+  - false grabs went 1 → 3.
+- **The drops** come from the ratio flipping between about 0.15 and about 0.54 from one frame to the next mid-pinch.
+  On every high frame the "pointing at the camera" rule fired on its depth-gap branch alone (`dz > 0.82`), with
+  the finger curled (straightness 1.10–1.25). Its other branch already requires a straight finger (> 1.55).
+  - With visibility ignored, that rule is the only thing left that can read a curled pinch as open, so it
+    shows up now.
+  - Second setting, off by default: `pointingNeedsStraightFinger`.
+  - On the like-live windows of this clip, the depth-gap branch fires on 3 of 1,099 aiming frames, and none of
+    them has the fingertips close. So **this clip says nothing about what the rule protects** (pointing at the
+    lens). The fresh-footage request asks for exactly that.
+- **The false grabs weren't false.**
+  - The two new ones started 30–50 ms before a labelled pinch (83.69 vs 83.74, 90.71 vs 90.74). On the
+    original video the thumb and index touch by 83.70 and 90.68.
+  - All four in the baseline were the same: 30–130 ms before a labelled pinch.
+  - Labels are frame-accurate at best, and a person touching a frame before the labelled IN is still pinching.
+  - The drag scorer (`+drag.2`) now counts a grab that starts in the last 0.3 s of an aim or rest window, and is
+    held into the labelled grab after it, as that grab taken early (`earlyTakes`). This mirrors the 0.3 s grace
+    at a window's start.
+  - The change was made after seeing a result, so it's its own commit with a test, applies to every config
+    including the baseline, and the experiment log says so.
