@@ -813,6 +813,25 @@ def _result_section(rec: dict[str, Any], step: dict[str, Any] | None, clips_by_i
     return out + "</section>"
 
 
+def journey_section(rec: dict[str, Any]) -> str:
+    """Where the study started, what changed since, where it is now: the before and after it exists for."""
+    j = rec.get("journey")
+    out = '<section class="section" id="journey"><h2>Where we started, where we are</h2>'
+    if not j:
+        return out + '<p class="muted">Starts with the first recording.</p></section>'
+    st = j["start"]
+    out += '<p class="small">Started ' + esc(when(st.get("at"))) + " from recording " + esc(st.get("fromRecording")) + " (" + esc("its saved defaults" if st.get("source") == "savedRecipe" else "its live settings") + "), fingerprint " + esc(st.get("sha")) + ".</p>"
+    if j.get("startGestures"):
+        out += '<p class="small muted">Gestures at the start: ' + esc(", ".join(f"{k} = {v}" for k, v in j["startGestures"].items())) + ".</p>"
+    if j["changes"]:
+        out += "<table><tr><th>When</th><th>Setting</th><th>Was</th><th>Now</th><th>From run</th></tr>" + "".join(
+            "<tr><td>" + esc(when(c["at"])) + "</td><td>" + esc(c["path"]) + "</td><td>" + esc(json.dumps(c["from"])) + "</td><td>" + esc(json.dumps(c["to"])) + '</td><td class="small">' + esc(c.get("runId")) + "</td></tr>"
+            for c in j["changes"]
+        ) + "</table>"
+    out += "<p>" + ("Nothing has changed since the start." if j["same"] else esc(f"{len(j['diff'])} setting(s) differ from the start.")) + "</p>"
+    return out + "</section>"
+
+
 def _agent_details(rec: dict[str, Any], clips_by_id: dict[str, dict[str, Any]]) -> str:
     """Everything an agent needs and a person rarely does: the arena checklist, every experiment, notes, approaches."""
     doc = rec["study"]
@@ -963,6 +982,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
     sysp += _result_section(rec, step.get("results"), clips_by_id)
     sh = step.get("ship") or {}
     sysp += '<section class="section step" id="ship">' + step_head(sh or None, "Ship") + "<p>" + esc(sh.get("todo") or sh.get("detail") or "Once a change is proven better, the person decides whether it becomes the default.") + "</p></section>"
+    sysp += journey_section(rec)
     sysp += _agent_details(rec, clips_by_id)
     live = HUB + "/api/studies/" + doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"] + "/index.html"
     sysp += '<p class="foot">Built ' + esc(when(rec["generatedAt"])) + " from the study's files. " + link(live, "Live page") + "</p></div>"

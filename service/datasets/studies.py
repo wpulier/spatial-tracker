@@ -15,6 +15,7 @@ See docs/QA_STUDIES.md.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -353,6 +354,78 @@ def attach_to_request(d: Path, request_id: str, clip_id: str, *, by: str = "") -
     return req
 
 
+# Where the study started and where it is now (docs/QA_STUDIES.md › Where we started, where we ended up).
+START_KEYS = ("actionBindings", "calibrationOverrides", "interactionConfig", "actionShapers", "modelOverrides", "modelParamOverrides")
+
+
+def _recipe_core(recipe: dict[str, Any] | None) -> dict[str, Any]:
+    return {k: (recipe or {}).get(k) for k in START_KEYS if (recipe or {}).get(k) not in (None, {}, [])}
+
+
+def _flat(obj: Any, prefix: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.update(_flat(v, f"{prefix}.{k}" if prefix else str(k)))
+    else:
+        out[prefix] = obj
+    return out
+
+
+def ensure_start(d: Path) -> dict[str, Any] | None:
+    """The settings the study started from: what its first recording ran with (the saved defaults it was
+    recorded on, else its live settings). Written once, kept for good; promotions are logged against it."""
+    doc = load_study(d)
+    if doc is None:
+        return None
+    if isinstance(doc.get("start"), dict):
+        return doc["start"]
+    first = None
+    for c in sorted((d / "footage").glob("*/session_meta.json")):
+        meta = read_json(c) or {}
+        recipe = meta.get("savedRecipe") if isinstance(meta.get("savedRecipe"), dict) else meta.get("recipe")
+        if isinstance(recipe, dict) and recipe:
+            at = str(meta.get("createdAt") or "")
+            if first is None or at < first[0]:
+                first = (at, c.parent.name, recipe, "savedRecipe" if isinstance(meta.get("savedRecipe"), dict) else "recipe")
+    if first is None:
+        return None
+    core = _recipe_core(first[2])
+    doc["start"] = {
+        "at": first[0] or utc_now(),
+        "fromRecording": first[1],
+        "source": first[3],
+        "recipe": core,
+        "sha": hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16],
+    }
+    _write_study_doc(d, doc)
+    append_log(d, "study_started", fromRecording=first[1], sha=doc["start"]["sha"], by="hub")
+    return doc["start"]
+
+
+def journey(doc: dict[str, Any], log: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Where the study started, every promoted change since (with its old and new value), and where it is now."""
+    start = doc.get("start") if isinstance(doc.get("start"), dict) else None
+    if not start:
+        return None
+    now = dict(_flat(start.get("recipe") or {}))
+    changes = []
+    for e in log:
+        if e.get("event") != "promoted":
+            continue
+        for c in e.get("changes") or []:
+            changes.append({"at": e.get("at"), "runId": e.get("runId"), "by": e.get("by"), "path": c.get("path"), "from": c.get("from"), "to": c.get("to")})
+            now[str(c.get("path"))] = c.get("to")
+    start_flat = _flat(start.get("recipe") or {})
+    diff = [{"path": k, "start": start_flat.get(k), "now": now.get(k)} for k in sorted(set(start_flat) | set(now)) if start_flat.get(k) != now.get(k)]
+    gestures = {
+        k: (v or {}).get("primitiveId")
+        for k, v in ((start.get("recipe") or {}).get("actionBindings") or {}).items()
+        if isinstance(v, dict) and v.get("enabled")
+    }
+    return {"start": start, "startGestures": gestures, "changes": changes, "diff": diff, "same": not diff}
+
+
 def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str = "") -> None:
     """Record that a clip joined the study (and which footage request it answers, if any)."""
     doc = load_study(d)
@@ -367,6 +440,7 @@ def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str
         else:
             request_id = None
     append_log(d, "footage_added", clip=clip_id, request=request_id, by=by or None)
+    ensure_start(d)
 
 
 EXPERIMENT_FIELDS = (
@@ -1079,7 +1153,9 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def study_record(d: Path) -> dict[str, Any]:
+    ensure_start(d)
     rec = _study_record(d)
+    rec["journey"] = journey(rec["study"], rec.get("log") or [])
     # The leaderboard leaves out runs whose latest logged result was withdrawn (they stay in the log, marked).
     latest_by_run: dict[str, dict[str, Any]] = {}
     for e in rec["experiments"]:
