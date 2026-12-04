@@ -116,6 +116,44 @@ export function liveFidelity(liveRows, runRows, { blockSec = 10, minAgreement = 
   return { ok: problems.length === 0, problems, faithful, coverage, blocks };
 }
 
+/**
+ * Longest pause (ms) between engine updates over [fromSec, toSec], counting the edges: how long the engine
+ * went without a frame there. Rows without an engine update (engineTick null) don't count.
+ */
+export function longestPauseMs(rows, fromSec, toSec) {
+  const ts = rows
+    .filter((r) => r.engineTick !== null && r.engineTick !== undefined)
+    .map((r) => extractTraceTimeSec(r))
+    .filter((x) => typeof x === "number" && x >= fromSec && x <= toSec)
+    .sort((a, b) => a - b);
+  let prev = fromSec;
+  let worst = 0;
+  for (const x of [...ts, toSec]) {
+    worst = Math.max(worst, x - prev);
+    prev = x;
+  }
+  return Math.round(worst * 1000);
+}
+
+/**
+ * Gold windows a sim-live reference can judge. Agreeing with live over a 10 s block isn't enough: a run that
+ * starved can skip a whole pinch (1 engine update in a 1 s pinch where live had 40) and still agree on the
+ * frames it has. A window counts only if, from `leadSec` before it to its end, the reference never went more
+ * than `maxPauseMs` without an engine update, or no longer than live itself did there.
+ */
+export function windowsWithFrames(windows, runRows, liveRows, { leadSec = 0.5, maxPauseMs = 150 } = {}) {
+  const kept = [];
+  const dropped = [];
+  for (const w of windows || []) {
+    const from = Math.max(0, w.startSec - leadSec);
+    const run = longestPauseMs(runRows, from, w.endSec);
+    const live = liveRows ? longestPauseMs(liveRows.map((r) => ({ ...r, engineTick: r.engineTick ?? 0 })), from, w.endSec) : 0;
+    if (run <= Math.max(maxPauseMs, live)) kept.push(w);
+    else dropped.push({ window: w, pauseMs: run, livePauseMs: live });
+  }
+  return { kept, dropped };
+}
+
 /** Gold windows that lie wholly inside the stretches where the reference behaved like live. */
 export function windowsInside(windows, ranges) {
   if (!ranges) return windows;
@@ -124,7 +162,8 @@ export function windowsInside(windows, ranges) {
 
 /**
  * The clip's exact reference: the run whose tape reproduces its trace byte for byte. Prefers the original
- * recording's own tape; else the newest sim-live run with one. Writes parity.json beside it.
+ * recording's own tape; else the sim-live run that can judge the most gold windows (like live over the
+ * stretch, and no long engine pause inside the window). Writes parity.json beside it.
  */
 export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) {
   const runsDir = path.join(clipDir, "runs");
@@ -142,6 +181,8 @@ export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) 
   cands.sort((x, y) => y.rank - x.rank || y.at.localeCompare(x.at));
   const tried = [];
   const usable = [];
+  const eventsPath = path.join(clipDir, "events.json");
+  const gold = fs.existsSync(eventsPath) ? JSON.parse(fs.readFileSync(eventsPath, "utf8")).windows || [] : [];
   for (const c of cands) {
     const tapeText = readTapeText(c.f.tape);
     const rows = readTraceRows(c.f.trace);
@@ -153,15 +194,28 @@ export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) 
     // Usable if exact and, for sim-live, like live over at least `minCoverage` of the session; experiments then
     // judge only the gold inside the stretches that are like live (ref.faithful).
     if (parity.status === "exact" && parity.rowsWithoutEngine === 0 && (!live || live.coverage >= minCoverage)) {
-      usable.push({ runId: c.id, run: c.f.run, tapeText, rows, parity, live, faithful: live ? live.faithful : null, coverage: live ? live.coverage : 1 });
+      usable.push({
+        runId: c.id,
+        run: c.f.run,
+        tapeText,
+        rows,
+        parity,
+        live,
+        faithful: live ? live.faithful : null,
+        coverage: live ? live.coverage : 1,
+        // A sim-live reference is also checked window by window against the live trace (windowsWithFrames).
+        liveRows: live ? readTraceRows(livePath) : null,
+      });
+      const u = usable[usable.length - 1];
+      u.judgeable = u.liveRows ? windowsWithFrames(windowsInside(gold, u.faithful), rows, u.liveRows).kept.length : gold.length;
       continue;
     }
     tried.push(
       `${c.id}: ${parity.status}${parity.rowsWithoutEngine ? `, ${parity.rowsWithoutEngine} rows not from the browser engine` : ""}${live && live.coverage < minCoverage ? `, like live in only ${Math.round(live.coverage * 100)}% of the session (${live.problems.join("; ")})` : ""}`,
     );
   }
-  // The live recording's own tape first, then the sim-live run that's like live over the most of the session.
-  usable.sort((a, b) => (b.run.kind === "as-recorded") - (a.run.kind === "as-recorded") || b.coverage - a.coverage);
+  // The live recording's own tape first, then the sim-live run that can judge the most gold windows.
+  usable.sort((a, b) => (b.run.kind === "as-recorded") - (a.run.kind === "as-recorded") || b.judgeable - a.judgeable || b.coverage - a.coverage);
   if (usable.length) return { ...usable[0], tried };
   return { runId: null, tried, reason: cands.length ? `no run is an exact, live-like reference (${tried.join("; ")})` : "no run with an engine tape (sim-live the clip once to make one)" };
 }

@@ -201,7 +201,7 @@ An experiment tries several configs of the app on the study's **gold** footage a
   ```
 
   **Settings and gesture remaps are judged exactly** (the default, `"engine": "tape"`; [REPLAY_FIDELITY.md](REPLAY_FIDELITY.md)):
-  1. Each gold clip needs an exact reference: a run with an engine tape that reproduces its trace byte for byte (the recording's own, else a sim-live run; old clips need one sim-live). It's checked every time, and the experiment stops if it isn't exact.
+  1. Each gold clip needs an exact reference: a run with an engine tape that reproduces its trace byte for byte (the recording's own, else a sim-live run; old clips need one sim-live). It's checked every time, and the experiment stops if it isn't exact. A sim-live reference must also behave like live: only gold in its like-live stretches counts, and only windows it ran the engine through without a long pause (REPLAY_FIDELITY.md › Exact isn't the same as live-like).
   2. The study's plan is logged before any result: the configs, the two halves, the gate.
   3. Every config is the reference tape replayed with that config's settings, posted as run `exp-<experiment>-<config>` (fidelity `exact`). A config that changes no engine output is **NO_EFFECT** and isn't ranked. One that changes something a tape can't replay (models, mirror, preprocessing, which subject's hands reach the engine) is **NEEDS_SIM_LIVE**.
   4. The gold windows are split at the boundary that puts half the grabs on each side. Configs are picked on the first half and must pass the same gate on the second, which they weren't picked on: **PROVEN_BETTER** only then (**BETTER_FIRST_HALF_ONLY** otherwise).

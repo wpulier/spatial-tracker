@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import zlib from "node:zlib";
-import { applyToRecipe, exactReference, judge, liveFidelity, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside } from "./exact-experiment.mjs";
+import { applyToRecipe, exactReference, judge, liveFidelity, longestPauseMs, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames } from "./exact-experiment.mjs";
 import { loadTapeSdk } from "./load-sdk.mjs";
 import * as drag from "./scorers/drag.mjs";
 
@@ -155,4 +155,21 @@ test("an exact sim-live reference is refused when it doesn't behave like the liv
   const ok = await exactReference(clipDir);
   assert.equal(ok.runId, "sim-live-1");
   assert.deepEqual(ok.faithful, [[0, 10]]);
+});
+
+test("a window counts only if the reference ran the engine through it about as often as live did", () => {
+  const at = (from, to, hz) => Array.from({ length: Math.round((to - from) * hz) }, (_, i) => ({ videoTimeSec: from + i / hz, engineTick: i }));
+  const live = at(0, 20, 50);
+  const pinch = { kind: "grab", startSec: 10, endSec: 11 };
+  // The drag clip's sim-live: 30 updates a second, then a single update across a 1 s pinch.
+  const starved = [...at(0, 9.5, 30), { videoTimeSec: 10.4, engineTick: 999 }, ...at(11.2, 20, 30)];
+  assert.equal(longestPauseMs(starved, 9.5, 11), 900);
+  const { kept, dropped } = windowsWithFrames([pinch], starved, live);
+  assert.equal(kept.length, 0);
+  assert.equal(dropped[0].pauseMs, 900);
+  // Every video frame (30 a second) is enough, even though live updated 50 times a second.
+  assert.equal(windowsWithFrames([pinch], at(0, 20, 30), live).kept.length, 1);
+  // Where live itself paused as long (no camera frames), the reference isn't blamed for it.
+  const liveGap = [...at(0, 9.5, 50), ...at(11.2, 20, 50)];
+  assert.equal(windowsWithFrames([pinch], starved, liveGap).kept.length, 1);
 });

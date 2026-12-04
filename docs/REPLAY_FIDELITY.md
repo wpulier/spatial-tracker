@@ -98,6 +98,13 @@ grabs when live grabbed at least 88% of the time and sees a hand about as often 
 only the gold inside the like-live stretches and log which. A reference like live over less than 60% of the
 session isn't used. Recordings made since tapes exist carry the live session's own tape and need none of this.
 
+**Blocks aren't enough, so each gold window is checked too.** A block's agreement is measured over the frames
+the run has, so a run can skip a whole pinch (1 engine update in a 1 s pinch where live had 40) and still pass.
+A window is judged only if, from 0.5 s before it to its end, the reference never went more than 150 ms without
+an engine update (about four video frames at 30 fps), or no longer than live itself did there
+(`windowsWithFrames`). The plan logged before each experiment lists the windows left out and their longest
+pause. When a clip has several usable sim-live runs, the reference is the one that can judge the most windows.
+
 ## Experiments use it
 
 `study-experiment.mjs` judges settings and gesture remaps only with exact tape replays (QA_STUDIES.md §4): each
@@ -249,3 +256,24 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
 - **Rule: before naming a cause, measure which branch ran.** This is the second cause in this study stated from
   reading code. The first was "hand scale collapse", built from minima taken from different frames. An exact
   tape makes measuring cheap: replay it, recompute the function's inputs per frame, and print the branch.
+
+### 2026-12-04: a like-live check that averaged over the gaps
+
+- **The first experiment on the visibility setting said PROVEN_BETTER, but rested partly on windows the
+  reference never really replayed.** `sim-live-ref2` passed the 10 s block check over 0–100 s, yet inside 18 of
+  its 38 pinches there it paused the engine 257–991 ms. Example: one update in 80.64–81.48 s, where live had 42.
+  - Four pinches the setting "failed" to rescue (79.08, 80.64, 96.28, 99.12) had one or two updates each, so the
+    engine's pinch-confirm wait could never finish.
+  - Three it "rescued" (82.00, 87.30, 88.34) rested on 1–3 updates.
+  - Neither result is evidence. That run's verdict is superseded in the study log.
+- **"No hand tracked" was wrong too.** At 83.08, 89.14 and 89.82 the reference had **no engine updates at all**,
+  while live had 3–21 rows. An empty stretch in a sim-live trace means the sim-live starved, not that the camera
+  lost the hand. **Rule: check the reference's frame density at a window before reading anything into it.**
+- **Two sim-live runs of the same clip differ a lot in where they starve.** Over 0–100 s, `sim-live-ref` can judge
+  31 of 38 pinches and `sim-live-ref2` only 20, though both pass the block check at the same coverage. So
+  references are now chosen by the windows they can judge. The real fix is still a sim-live that never drops a
+  frame.
+- **PROVEN_BETTER can come from different targets in the two halves.** Here it was hold jitter in the first half
+  and missed grabs in the second. The gate allows that: no guard got worse in either half, and some target
+  improved in each. It isn't the same claim replicated, though, and the experiment summary now has to be read for
+  which target won where. Don't change a gate after seeing its result; decide it before the next experiment.
