@@ -7,7 +7,7 @@ import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder, requestScreenCapture } from "./dual-session-recorder";
-import { saveClipContext, studyPageUrl } from "./studies-api";
+import { defaultRequestChoice, fetchProjectStudies, saveClipContext, studyPageUrl, type FootageRequest } from "./studies-api";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
 export interface SessionRecordControlProps {
@@ -65,6 +65,35 @@ export function SessionRecordControl({
   // After a Gym recording: ask what the person was trying to do and what felt wrong (skippable;
   // skipped answers stay explicitly "not given" and the study keeps asking).
   const [ask, setAsk] = useState<{ id: string; goal: string; feelsWrong: string; state: "open" | "saving" | "saved" | "skipped" } | null>(null);
+  // Gym: the study's footage requests a new recording can answer, and which one the next take is for.
+  // Linking the take to its request is what lets a pre-registered experiment find it (docs/QA_STUDIES.md §4).
+  const [requests, setRequests] = useState<FootageRequest[]>([]);
+  const [requestChoice, setRequestChoice] = useState("");
+
+  useEffect(() => {
+    if (origin !== "gym-capture" || !scenarioId || recording) return;
+    const stamp = gymStudyStamp(tracker.session, {
+      scenarioId,
+      scenarioTitle,
+      studyId: getGymRecordTarget(gymContextKey(tracker.session, scenarioId)),
+    });
+    if (!stamp) {
+      setRequests([]);
+      return;
+    }
+    let live = true;
+    void fetchProjectStudies(tracker.serviceUrl, stamp.projectId).then((studies) => {
+      if (!live) return;
+      const study = studies?.find((x) => x.surface === stamp.surface && x.id === stamp.study);
+      const active = study?.activeRequests ?? study?.openRequests ?? [];
+      setRequests(active);
+      setRequestChoice((cur) => defaultRequestChoice(active, cur));
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the study depends only on these session fields
+  }, [origin, scenarioId, scenarioTitle, recording, savedToast, tracker.serviceUrl, tracker.session.mode, tracker.session.activeStackId, tracker.session.soloCategoryId]);
 
   useEffect(() => {
     mirrorRef.current = tracker.config.calibration.mirrorX;
@@ -158,6 +187,7 @@ export function SessionRecordControl({
               study: stamp.study,
               studyTitle: stamp.studyTitle,
               studyLabels: stamp.studyLabels,
+              ...(requestChoice ? { studyRequest: requestChoice } : {}),
               defaultsTarget: stamp.defaultsTarget,
               recipe: stamp.recipe as unknown as Record<string, unknown>,
               // What the scenario runs with on a fresh entry: the baseline, apart from anything tuned live.
@@ -273,6 +303,23 @@ export function SessionRecordControl({
         />
         Screen
       </label>
+      {origin === "gym-capture" && requests.length > 0 && (
+        <label className="inline-flex items-center gap-1 text-[10.5px] text-white/55" title="The footage request this take answers (shown on the study page)">
+          For
+          <select
+            value={requestChoice}
+            onChange={(e) => setRequestChoice(e.target.value)}
+            className="max-w-[14rem] truncate rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] text-white/80"
+          >
+            <option value="">No request</option>
+            {requests.map((r) => (
+              <option key={r.id} value={r.id} title={r.ask}>
+                {r.id}: {r.ask.length > 48 ? `${r.ask.slice(0, 47)}…` : r.ask}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button
         type="button"
         disabled={!tracker.running}

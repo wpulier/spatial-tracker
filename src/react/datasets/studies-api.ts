@@ -63,6 +63,8 @@ export interface StudySummary {
   counts: { VALID: number; INCOMPLETE: number; INVALID: number };
   clipCount: number;
   openRequests: FootageRequest[];
+  /** Requests a new recording can still answer (not closed; a request may ask for several takes). */
+  activeRequests?: FootageRequest[];
   experimentCount: number;
   latestInsight?: string | null;
   labelKinds: string[];
@@ -93,6 +95,16 @@ export interface NewStudy {
 }
 
 const base = (serviceUrl: string) => serviceUrl.replace(/\/+$/, "");
+
+/**
+ * Which footage request a new recording answers, before Record is pressed: the person's earlier choice
+ * while it is still open, else the study's only open request, else none. A recording linked to its request
+ * is what a pre-registered experiment (spec `footage.requests`) runs on, so the link must be made here.
+ */
+export function defaultRequestChoice(open: readonly Pick<FootageRequest, "id">[], current: string): string {
+  if (current && open.some((r) => r.id === current)) return current;
+  return open.length === 1 ? open[0].id : "";
+}
 
 /** Lowercase letters, digits and dashes: the form study ids take on disk. */
 export function toStudyId(text: string): string {

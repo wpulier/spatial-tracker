@@ -304,6 +304,36 @@ def close_request(d: Path, request_id: str, *, by: str = "", reason: str = "") -
     raise KeyError(f"No request {request_id}")
 
 
+def attach_to_request(d: Path, request_id: str, clip_id: str, *, by: str = "") -> dict[str, Any]:
+    """Link a recording already in this study to the footage request it answers (e.g. a take recorded
+    without picking the request). The clip's manifest gets the request too, as if it had been picked."""
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    req = next((r for r in doc.get("requests") or [] if r.get("id") == request_id), None)
+    if req is None:
+        raise KeyError(f"No request {request_id}")
+    if req.get("closed"):
+        raise ValueError(f"Request {request_id} is closed")
+    clip_d = d / "footage" / clip_id
+    if not clip_d.is_dir() or clip_d.is_symlink():
+        raise KeyError(f"No recording {clip_id} in this study")
+    manifest_f = clip_d / "manifest.json"
+    manifest = read_json(manifest_f) or {}
+    current = str(manifest.get("studyRequest") or "").split(":", 1)[0].strip()
+    if current and current != request_id:
+        raise ValueError(f"{clip_id} already answers request {current}")
+    if clip_id not in req.setdefault("clips", []):
+        req["clips"].append(clip_id)
+        _write_study_doc(d, doc)
+    manifest["studyRequest"] = f"{request_id}: {req.get('ask')}"
+    if req.get("expectedCounts"):
+        manifest["studyRequestCounts"] = req["expectedCounts"]
+    manifest_f.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    append_log(d, "footage_added", clip=clip_id, request=request_id, by=by or None, attached=True)
+    return req
+
+
 def attach_clip(d: Path, clip_id: str, *, request_id: str | None = None, by: str = "") -> None:
     """Record that a clip joined the study (and which footage request it answers, if any)."""
     doc = load_study(d)
@@ -714,6 +744,8 @@ def study_record(d: Path) -> dict[str, Any]:
         "counts": counts,
         "requests": requests,
         "openRequests": [r for r in requests if r["state"] == "open"],
+        # Requests a new recording can still answer (a request may ask for several takes): not closed.
+        "activeRequests": [r for r in requests if r["state"] != "closed"],
         "experiments": experiments,
         "insights": insights,
         "log": log,
@@ -763,6 +795,7 @@ def list_studies(vault_root: Path) -> list[dict[str, Any]]:
                 "counts": rec["counts"],
                 "clipCount": len(rec["clips"]),
                 "openRequests": rec["openRequests"],
+                "activeRequests": rec["activeRequests"],
                 "experimentCount": len(rec["experiments"]),
                 "latestInsight": latest,
                 "labelKinds": (doc.get("labels") or {}).get("kinds") or [],

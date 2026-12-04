@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clipPageUrl, createStudy, fetchStudies, studyPageUrl, toStudyId } from "./studies-api";
+import { clipPageUrl, createStudy, fetchStudies, studyPageUrl, toStudyId, defaultRequestChoice } from "./studies-api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -59,5 +59,15 @@ describe("studies-api: projects and footage", () => {
     expect((form.get("raw") as File).name).toBe("raw.mov");
     const meta = JSON.parse(await (form.get("meta") as Blob).text());
     expect(meta).toMatchObject({ origin: "external-import", projectId: "telescope", surface: "motor", study: "two-hands", mirrorX: false, performed: { aim: "right-hand" }, title: "phone take" });
+  });
+});
+
+describe("defaultRequestChoice", () => {
+  it("keeps the person's choice while it's open, else picks the only open request, else none", () => {
+    expect(defaultRequestChoice([{ id: "r3" }], "")).toBe("r3");
+    expect(defaultRequestChoice([{ id: "r3" }, { id: "r4" }], "")).toBe("");
+    expect(defaultRequestChoice([{ id: "r3" }, { id: "r4" }], "r4")).toBe("r4");
+    expect(defaultRequestChoice([{ id: "r4" }], "r2")).toBe("r4");
+    expect(defaultRequestChoice([], "r2")).toBe("");
   });
 });

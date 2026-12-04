@@ -256,6 +256,28 @@ class TestRuns(unittest.TestCase):
         again = self._call(port, "POST", f"/api/datasets/{cid}/runs/as-recorded/parity?wait=1", {})
         self.assertEqual(again["parity"]["status"], "error")
 
+    def test_a_take_recorded_without_its_request_can_be_attached_and_requests_stay_recordable(self) -> None:
+        port = self._serve()
+        self._study(port)
+        base = "/api/studies/telescope/motor/select-dismiss"
+        rid = self._call(port, "POST", f"{base}/requests", {"ask": "Two takes, about 2 min each", "by": "test"})["request"]["id"]
+        cid = self._record(port)
+        listed = self._call(port, "GET", "/api/studies?projectId=telescope")["studies"][0]
+        self.assertEqual([r["id"] for r in listed["openRequests"]], [rid])
+        res = self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": cid, "by": "test"})
+        self.assertTrue(res["ok"], res)
+        d = self.vault.find_dataset(cid)[1]
+        self.assertTrue(json.loads((d / "manifest.json").read_text())["studyRequest"].startswith(f"{rid}: "))
+        listed = self._call(port, "GET", "/api/studies?projectId=telescope")["studies"][0]
+        self.assertEqual(listed["openRequests"], [], "recorded once, so no longer open")
+        self.assertEqual([(r["id"], r["state"], r["clips"]) for r in listed["activeRequests"]], [(rid, "recorded", [cid])], "but a second take can still answer it")
+        # Idempotent, and refuses what it can't do.
+        self.assertTrue(self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": cid})["ok"])
+        self.assertEqual(self._call(port, "POST", f"{base}/requests/{rid}/attach", {"clipId": "nope"})["_status"], 400)
+        self.assertEqual(self._call(port, "POST", f"{base}/requests/r9/attach", {"clipId": cid})["_status"], 400)
+        log = (self.vault_dir / "projects" / "telescope" / "motor" / "select-dismiss" / "log.jsonl").read_text()
+        self.assertIn('"attached": true', log)
+
     def test_readiness_moves_from_empty_to_ready(self) -> None:
         port = self._serve()
         self._study(port)
