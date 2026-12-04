@@ -49,6 +49,7 @@ import {
 import { ActiveGesturePill } from "./ActiveGesturePill";
 import { AvatarMirror3DStage } from "./AvatarMirror3DStage";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
+import { GpuScenarioStage, resolveStudioGpuStageKind } from "./GpuScenarioStage";
 import { getHumanEngineNameById } from "./human-labels";
 import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
 import { drawGestureConnection } from "./overlays/gesture-connection-overlay";
@@ -133,6 +134,11 @@ export function ValidationHeroStage({
   const [localResetTick, setLocalResetTick] = useState(0);
   const [audioSynthEnabled, setAudioSynthEnabled] = useState(false);
   const [wireframeEnabled, setWireframeEnabled] = useState(false);
+  const [gpuStageAvailable, setGpuStageAvailable] = useState(true);
+  const [gpuStageEnabled, setGpuStageEnabled] = useState(true);
+  const gpuStageKind = resolveStudioGpuStageKind(scenarioId);
+  const useGpuStage = Boolean(gpuStageKind && gpuStageEnabled && gpuStageAvailable);
+  const useGpuStageRef = useRef(useGpuStage);
   const [depthSliceNear, setDepthSliceNear] = useState(0.25);
   const [depthSliceFar, setDepthSliceFar] = useState(0.75);
   const [depthPokeDelta, setDepthPokeDelta] = useState(0.14);
@@ -202,6 +208,10 @@ export function ValidationHeroStage({
   useEffect(() => {
     wireframeRef.current = wireframeEnabled;
   }, [wireframeEnabled]);
+
+  useEffect(() => {
+    useGpuStageRef.current = useGpuStage;
+  }, [useGpuStage]);
 
   useEffect(() => {
     depthSliceRef.current = [Math.min(depthSliceNear, depthSliceFar), Math.max(depthSliceNear, depthSliceFar)];
@@ -362,13 +372,15 @@ export function ValidationHeroStage({
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (isAr || activePlugin.useAvatar3DStage) {
+      if (isAr || activePlugin.useAvatar3DStage || useGpuStageRef.current) {
         ctx.clearRect(0, 0, w, h);
       } else {
         drawArenaBackdropGrid(ctx, w, h);
       }
 
-      activePlugin.render(ctx, scenarioState, frame, viewport);
+      if (!useGpuStageRef.current) {
+        activePlugin.render(ctx, scenarioState, frame, viewport);
+      }
 
       if (
         frame.controls.connection &&
@@ -1202,6 +1214,37 @@ export function ValidationHeroStage({
               className="h-full w-full"
             />
           </div>
+        )}
+
+        {useGpuStage && gpuStageKind && (
+          <div className="absolute inset-0 z-[5]">
+            <GpuScenarioStage
+              kind={gpuStageKind}
+              channel={tracker.channel}
+              previewSource={tracker.previewSource}
+              mirrorX={tracker.config.calibration.mirrorX}
+              wireframe={wireframeEnabled}
+              orbitYawRef={orbitYawRef}
+              orbitPitchRef={orbitPitchRef}
+              onUnavailable={() => setGpuStageAvailable(false)}
+              className="h-full w-full"
+            />
+          </div>
+        )}
+
+        {gpuStageKind && gpuStageAvailable && (
+          <button
+            type="button"
+            onClick={() => setGpuStageEnabled((v) => !v)}
+            className={`absolute right-3 bottom-2.5 z-20 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-medium backdrop-blur-md transition ${
+              gpuStageEnabled
+                ? "border-emerald-400/45 bg-emerald-500/20 text-emerald-100"
+                : "border-white/15 bg-[#070A12]/80 text-white/65 hover:text-white"
+            }`}
+            title="Switch between WebGL2 GPU shader pass and Canvas2D fallback"
+          >
+            {gpuStageEnabled ? "GPU: WebGL2" : "GPU: Off (2D)"}
+          </button>
         )}
 
         <canvas
