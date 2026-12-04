@@ -36,8 +36,8 @@ The button at the right of the bar is the person's one next step, and each step 
 
 | Step | What happens | Who | Where | Done when |
 | --- | --- | --- | --- | --- |
-| 1. Goal | The person says what the study is for (question, what good looks like) and, per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for everywhere | Person | After Stop; labelling page; `POST .../context`, `POST .../definition` (§11) | The question is stated |
-| 2. Win | What counts as better: targets and guards in the scorer's plain words | Agent drafts, person confirms | Study page, "What counts as a win" (§2½) | A person confirmed it |
+| 1. Goal | In the person's own words: what the study should find out, what the ideal interaction feels like, and what's wrong now (pain points). Per recording, what they were trying to do and what felt wrong. Empty answers stay empty and are asked for | Person | Study page Goal form; after Stop; `POST .../feel`, `.../context`, `.../definition` (§11) | The ideal and at least one pain point are in their words |
+| 2. Win | Each pain point turned into measurements, in the scorer's plain words, locked before any result | Agent (the person can push back) | Study page, "How we'll know it's better" (§2½) | Locked, with nothing the person said still open |
 | 3. Footage | Record real use, answering a footage request. The original video, the overlay, the live trace with its engine tape, and the full live settings are filed into the study. The tape is replayed against the trace when it lands | Person records, agent checks | Rec Test (the **For** menu links the request) or the app's Record control | The requested takes are in, each replaying exactly like live |
 | 4. Labels | IN/OUT windows from the original video, trimmed to the usable footage | Agent drafts and checks, person confirms | `draft-gold.mjs`, `merge-reviews.py`, labelling page "Review drafts" (§2) | Every recording is gold |
 | 5. Results | Exact replays of each config, judged by the confirmed win on fresh footage; read the readouts, diagnose, ask for more footage | Agent | `study-experiment.mjs` (§4, §10, §12) | A result judged by the current win |
@@ -59,12 +59,12 @@ Every rule here was learned by getting it wrong once (dated in [REPLAY_FIDELITY.
 
 **Before an experiment**
 
-6. **Confirm what counts as a win** (§2½): an agent drafts it, the person confirms it on the study page. *Enforced: without it nothing promotes.*
+6. **Start from the person's words** (§2½): ask what the ideal interaction feels like and what's wrong now. The agent turns each pain point into measurements and locks them before any result; the person only pushes back if they're not what they meant. *Enforced: without locked measurements nothing promotes.*
 7. **Write it all down before any result:**
    - the thesis: what should change, where, and why;
    - the configs;
    - the footage (`footage` in the spec);
-   - the gate: the study's confirmed win.
+   - the gate: the study's locked measurements.
 
    The runner logs the plan before it scores anything. After a result, don't change the spec, the gate or the scorer. If the scorer is wrong, fix it in its own commit with a test, apply it to every config including the baseline, and log that it changed after a result.
 8. **Every knob must move the engine, and only inside it.** A setting that changes no output is NO_EFFECT. One read before the engine is NEEDS_SIM_LIVE. Give a new engine setting a test that it's tape-replayable. *Enforced.*
@@ -224,7 +224,18 @@ Labels must not be shaped by what the system did:
 
 ## 2½. What counts as a win
 
-Before any experiment, a study says what "better" means. If it doesn't, a result can be read whichever way suits, and a promotion can't be checked. The definition lives in the study (`study.json` `win`) and is written in the scorer's own plain words. An agent drafts it from the goal; **the person confirms it on the study page**, the same way they confirm gold labels.
+Before any experiment, a study says what "better" means. If it doesn't, a result can be read whichever way suits, and a promotion can't be checked.
+
+**The person gives their own words.** On the study page's Goal section they answer:
+- what the ideal interaction feels like when it works;
+- what's wrong with it now, as a list of pain points, each with how much it bothers them (a lot, some, a little).
+
+An agent may fill these in only by quoting the person word for word, from a recording's "what felt wrong" or the chat. It does so with `saidBy` and a `source` for each, and the page shows where each came from. They're stored as `study.json` `feel`. Nobody writes them for the person. A person is never asked to confirm measurements.
+
+**The agent turns those words into measurements** (`study.json` `win`), written in the scorer's own plain words:
+- Each target cites the pain point it answers (`"pain": "p2"`) or the study's question (`"from": "question"`).
+- The study page shows them as the person reads them: "You said: '…'", then what is measured for it.
+- A pain point nothing measures shows "Nothing measured for this yet", which is a gap to fill: a scorer metric, or a footage request.
 
 ```json
 "win": {
@@ -246,14 +257,21 @@ Before any experiment, a study says what "better" means. If it doesn't, a result
 
   The scorer's own facts are listed too, for example that drag pools both hands and near-face pinches unless a target names a condition.
 
-**The lifecycle mirrors gold labels:**
-1. An agent drafts or redrafts it: `POST /api/studies/<p>/<s>/<study>/win {"targets": [...], "guards": [...], "why": "...", "by": "agent:<name>"}`. The hub checks every metric against the catalog, fills in the suggested amounts, writes the one-sentence version itself, and logs `win_drafted`.
-2. The person reads the sentence, the table and how it's judged on the study page, and presses **Confirm this win** with their name (`POST .../win/confirm {"by", "sha"}`). Agent names are refused, and so is a confirmation of a win that changed since the page loaded.
-3. Experiments read it from the hub. The plan note quotes it, and each result logs `winSha` and `winConfirmed`.
-4. Changing a target, guard or amount drops the confirmation, so the person confirms again. Rewording alone doesn't.
-5. A result judged without a confirmed win is exploratory. One judged under a different win than the current one doesn't promote: re-run it.
+**The lifecycle:**
+1. **The person describes the ideal and what's wrong now:** `POST /api/studies/<p>/<s>/<study>/feel {"ideal", "pains": [{"text", "bothers"}], "by"}`, or the Goal form on the study page.
+2. **An agent drafts or redrafts the measurements:** `POST .../win {"targets": [...], "guards": [...], "why", "by": "agent:<name>"}`. The hub checks every metric against the catalog and every cited pain point against `feel`, fills in suggested amounts, writes the plain sentence itself, and logs `win_drafted`.
+3. **The agent locks them before any result:** `POST .../win/lock {"by": "agent:<name>", "sha"}` (or `/win/confirm`; a person may lock too). Locking is refused unless:
+   - the person has given pain points;
+   - every target cites one, or the question;
+   - nothing the person said about the measurements is still open.
+4. **The person can push back at any time** with **Not what you meant? Tell the agent** on the study page (`POST .../win/feedback {"text", "by"}`). That unlocks the measurements until a redraft answers it.
+5. **Experiments read them from the hub.** The plan note quotes them, and each result logs `winSha` and `winConfirmed` (locked).
+6. **What stops a promotion:**
+   - A changed target, guard or amount needs locking again. Rewording alone doesn't.
+   - A result judged without locked measurements is exploratory.
+   - One judged under different measurements than the current ones doesn't promote: re-run it.
 
-The arena check lists "What counts as a win is confirmed by a person" as required, so a study isn't ready for QA without one.
+The arena check requires both "The person said what it should feel like and what's wrong now" and "Their words are turned into measurements, locked before any result".
 
 **Writing a good one:**
 - Take the targets from the study's question and success line, in the person's words.

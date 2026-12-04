@@ -84,6 +84,11 @@ def normalize(body: dict[str, Any], cat: dict[str, Any] | None) -> dict[str, Any
             for k in _NUM_KEYS:
                 if k in item and item[k] is not None:
                     clean[k] = _num(item[k], f"{m}.{k}")
+            # Where it comes from in the person's words: a pain point id, or the study's question / success line.
+            if item.get("pain"):
+                clean["pain"] = str(item["pain"]).strip()
+            if item.get("from") in ("question", "success"):
+                clean["from"] = item["from"]
             out[role].append(clean)
     if not out["targets"]:
         raise ValueError("a win needs at least one target: something that must get better")
@@ -162,7 +167,35 @@ def plain(win: dict[str, Any] | None, cat: dict[str, Any] | None) -> str:
     )
 
 
-def summary(win: dict[str, Any] | None, scorer: str | None) -> dict[str, Any]:
+def human_text(t: dict[str, Any], cat: dict[str, Any] | None) -> str:
+    """A target as a person would say it ("missed pinches, at least 1 fewer"), without the agent's fine print."""
+    label, better, unit = _label(t["metric"], cat)
+    if "minGainPct" in t:
+        return f"{label}, at least {_fmt(t['minGainPct'])}% {'lower' if better == 'lower' else 'higher'}"
+    if _is_count(unit) or not unit:
+        return f"{label}, at least {_fmt(t.get('minGain', 0))} {'fewer' if better == 'lower' else 'more'}"
+    return f"{label}, at least {_fmt(t.get('minGain', 0))} {unit} {'lower' if better == 'lower' else 'higher'}"
+
+
+def by_pain(win: dict[str, Any] | None, cat: dict[str, Any] | None, feel: dict[str, Any] | None, question: str | None = None) -> list[dict[str, Any]]:
+    """The measurements grouped under the person's own words: each pain point (and the question) with what is
+    measured for it. What a person reads; the rules behind it are the agent's."""
+    if not isinstance(win, dict):
+        return []
+    groups: list[dict[str, Any]] = []
+    for p in (feel or {}).get("pains") or []:
+        ms = [t for t in win.get("targets") or [] if t.get("pain") == p.get("id")]
+        groups.append({"said": p.get("text"), "pain": p.get("id"), "bothers": p.get("bothers"), "source": p.get("source"), "measures": [human_text(t, cat) for t in ms]})
+    from_q = [t for t in win.get("targets") or [] if not t.get("pain") and t.get("from") in ("question", "success")]
+    if from_q:
+        groups.append({"said": question or "the study's question", "pain": None, "fromQuestion": True, "measures": [human_text(t, cat) for t in from_q]})
+    loose = [t for t in win.get("targets") or [] if not t.get("pain") and t.get("from") not in ("question", "success")]
+    if loose:
+        groups.append({"said": None, "pain": None, "unlinked": True, "measures": [human_text(t, cat) for t in loose]})
+    return groups
+
+
+def summary(win: dict[str, Any] | None, scorer: str | None, feel: dict[str, Any] | None = None, question: str | None = None) -> dict[str, Any]:
     """Everything a page, the agent brief or the experiment runner needs about the study's win."""
     cat = catalog(scorer)
     st = status(win)
@@ -195,5 +228,7 @@ def summary(win: dict[str, Any] | None, scorer: str | None) -> dict[str, Any]:
         "draftedAt": (win or {}).get("draftedAt") if isinstance(win, dict) else None,
         "confirmed": (win or {}).get("confirmed") if isinstance(win, dict) else None,
         "win": win if isinstance(win, dict) else None,
+        "byPain": by_pain(win, cat, feel, question),
+        "kept": [_label(g["metric"], cat)[0] for g in (win or {}).get("guards") or []] if isinstance(win, dict) else [],
         "catalog": cat,
     }

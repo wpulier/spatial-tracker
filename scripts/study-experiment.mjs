@@ -404,7 +404,8 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
   // What counts as a win: the study's own, confirmed by a person (docs/QA_STUDIES.md › What counts as a win).
   // Without one, the scorer's default (or the goal file) still judges, but the result is exploratory.
   const winInfo = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/win`).catch(() => null);
-  const winConfirmed = winInfo?.status === "confirmed";
+  // Locked before any result, and the person hasn't since said the measurements aren't what they meant.
+  const winConfirmed = winInfo?.status === "confirmed" && !(winInfo.openFeedback || []).length;
   if (winConfirmed && Array.isArray(spec.targets) && spec.targets.length) {
     throw new Error(`The study's confirmed win decides what must improve; remove "targets" from experiment ${spec.id}.`);
   }
@@ -467,8 +468,8 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       ).join("; ") +
       `. Footage: ${prepared.map((p) => `${p.clip.id} ${p.seenBy.length ? `(already used by ${p.seenBy.join(", ")}: development footage, can't prove)` : "(fresh: no earlier experiment used it)"}`).join("; ")}` +
       (winConfirmed
-        ? `. What counts as a win (confirmed by ${winInfo.confirmed?.by}, fingerprint ${winSha}): ${winInfo.plain}`
-        : `. No win confirmed by a person (${winInfo?.status || "unknown"}): judged by ${goal ? "the goal file" : `the ${scorer.id} scorer's default`} (better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin), so every result is exploratory and none promotes`) +
+        ? `. What counts as a win (locked by ${winInfo.confirmed?.by} before this result, fingerprint ${winSha}): ${winInfo.plain}`
+        : `. No locked win (${winInfo?.openFeedback?.length ? "the person said it isn't what they meant" : winInfo?.status || "unknown"}): judged by ${goal ? "the goal file" : `the ${scorer.id} scorer's default`} (better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin), so every result is exploratory and none promotes`) +
       `. A config is proven only if it is better on the first half and again on the second.` +
       (goldBy === "agent" ? " Gold was checked by an AI at the owner's request." : ""),
   });
@@ -573,7 +574,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       : r.status === "needs-sim-live" ? `Acts before the gesture engine (${r.needsSimLive.join("; ")}); a tape can't replay it. Run it with sim-live.`
       : `First half: ${r.tune.reason} Second half: ${r.check.reason}` +
         (r.proven && !allFresh ? " Better on both halves, but on footage earlier experiments already used: it suggests, it doesn't prove. Record fresh footage and run a pre-registered experiment on it." : "") +
-        (r.proven && !winConfirmed ? " Judged without a win confirmed by a person, so it can't be promoted." : "");
+        (r.proven && !winConfirmed ? " Judged without locked measurements, so it can't be promoted." : "");
     await post({
       event: "experiment",
       approach: r.config.label,
@@ -768,7 +769,7 @@ async function promoteRun(o) {
   const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
   const withdrawn = withdrawalOf(entry, log);
   const curWin = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/win`).catch(() => null);
-  const winStands = curWin?.status === "confirmed" && entry?.winConfirmed && entry?.winSha === curWin.sha;
+  const winStands = curWin?.status === "confirmed" && !(curWin.openFeedback || []).length && entry?.winConfirmed && entry?.winSha === curWin.sha;
   const promotable = Boolean(entry?.promotable) && !withdrawn && winStands;
   if (!promotable && !o.force) {
     throw new Error(

@@ -320,20 +320,30 @@ class TestArena(unittest.TestCase):
         st = steps()
         self.assertEqual([x for x in st], ["goal", "win", "footage", "labels", "results", "ship"])
         self.assertEqual((st["goal"]["state"], st["goal"]["current"]), ("you", True), "no goal yet: that's the person's first step")
-        self.assertEqual(st["win"]["state"], "agent", "the agent drafts the win")
+        self.assertEqual(st["win"]["state"], "waiting", "the measurements come from the person's words, so they wait for them")
         self.assertEqual(st["footage"]["state"], "done")
         self.assertEqual(st["labels"]["state"], "agent", "nothing labelled yet: the agent drafts and checks first")
         self.assertEqual(st["results"]["state"], "waiting")
 
         self._call(port, "POST", f"{GYM}/definition", {"question": "Do clicks land when I pinch?", "success": "Every pinch clicks once"})
-        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "by": "agent:test"})
         st = steps()
-        self.assertEqual((st["goal"]["state"], st["win"]["state"], st["win"]["current"], st["win"]["short"]), ("done", "you", True, "Confirm the win"))
+        self.assertEqual((st["goal"]["state"], st["goal"]["short"]), ("you", "Describe it"), "the question alone isn't the person's words about the feel")
         page = self._call(port, "GET", f"{GYM}/index.html")["text"]
         self.assertIn('<ol class="loop"', page)
         self.assertIn('aria-current="step"', page)
         self.assertIn(">Your turn<", page)
-        self.assertIn('class="btn primary turn" href="#win">Confirm the win<', page)
+        self.assertIn('class="btn primary turn" href="#goal">Describe it<', page)
+        self.assertIn("When it works, it should feel like", page)
+        self.assertNotIn("Confirm this win", page, "a person is never asked to confirm measurements")
+        self.assertTrue(self._call(port, "POST", f"{GYM}/feel", {"ideal": "I pinch and it clicks once, right away", "pains": ["It clicks when my hand is just resting"], "by": "Will"})["ok"])
+        st = steps()
+        self.assertEqual((st["goal"]["state"], st["win"]["state"], st["win"]["todo"]), ("done", "agent", "Turn your words into measurements"))
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "pain": "p1"}], "by": "agent:test"})
+        st = steps()
+        self.assertEqual((st["win"]["state"], st["win"]["todo"]), ("agent", "Lock the measurements before any result"))
+        page = self._call(port, "GET", f"{GYM}/index.html")["text"]
+        self.assertIn("You said:</span> “It clicks when my hand is just resting”", page)
+        self.assertIn("selects you didn&#x27;t make, at least 1 fewer", page)
         # A drafted label asks the person to confirm it, on its labelling page.
         self._call(port, "POST", f"/api/datasets/{cid}/events", {"draftedFrom": ["raw.mp4"], "windows": [{"kind": "select", "startSec": 1.0, "endSec": 1.4, "confirmed": False, "draftedBy": "agent:test"}]})
         st = steps()
@@ -347,7 +357,44 @@ class TestArena(unittest.TestCase):
         # The screen's index puts the studies waiting on the person first, with their next step.
         index = self._call(port, "GET", "/api/studies/tracker/gym/index.html")["text"]
         self.assertIn("1 of 1 study needs you", index)
-        self.assertIn('href="solo-hands/index.html#win">Confirm the win<', index)
+        self.assertIn(f'href="solo-hands/footage/{cid}/label.html">Confirm labels<', index)
+
+    def test_the_person_says_what_it_should_feel_like_and_the_agent_locks_measurements_from_their_words(self) -> None:
+        port = self._serve()
+        self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        # An agent may only quote the person, word for word, saying where they said it.
+        self.assertEqual(self._call(port, "POST", f"{GYM}/feel", {"pains": ["It double clicks"], "by": "agent:test"})["_status"], 400)
+        self.assertEqual(self._call(port, "POST", f"{GYM}/feel", {"pains": ["It double clicks"], "by": "agent:test", "saidBy": "Will"})["_status"], 400)
+        quoted = self._call(port, "POST", f"{GYM}/feel", {"pains": [{"text": "It double clicks", "source": "chat, 4 Dec"}], "by": "agent:test", "saidBy": "Will"})
+        self.assertTrue(quoted["ok"], quoted)
+        self.assertEqual((quoted["feel"]["by"], quoted["feel"]["via"], quoted["feel"]["pains"][0]["id"]), ("Will", "agent:test", "p1"))
+        # The person adds the ideal and a second pain point; ids stay stable.
+        mine = self._call(port, "POST", f"{GYM}/feel", {"ideal": "One pinch, one click", "pains": [{"id": "p1", "text": "It double clicks", "bothers": "a lot", "source": "chat, 4 Dec"}, {"text": "Resting hands click"}], "by": "Will"})
+        self.assertEqual([(p["id"], p["bothers"]) for p in mine["feel"]["pains"]], [("p1", "a lot"), ("p2", None)])
+        # Measurements must come from those words before the agent can lock them.
+        self.assertIn("hasn't given", self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "pain": "p9"}], "by": "agent:test"})["error"])
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "by": "agent:test"})
+        sha = self._call(port, "GET", f"{GYM}/win")["sha"]
+        self.assertIn("must come from the person's words", self._call(port, "POST", f"{GYM}/win/lock", {"by": "agent:test", "sha": sha})["error"])
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "pain": "p2"}, {"metric": "selectMisses", "from": "question"}], "by": "agent:test"})
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual([g["measures"] for g in w["byPain"]], [[], ["selects you didn't make, at least 1 fewer"], ["missed selects, at least 1 fewer"]])
+        locked = self._call(port, "POST", f"{GYM}/win/lock", {"by": "agent:test", "sha": w["sha"]})
+        self.assertTrue(locked["ok"], locked)
+        self.assertEqual(self._call(port, "GET", f"{GYM}/record.json")["loop"][1]["state"], "done")
+        # "That's not what I meant" unlocks it: the agent redrafts and locks again; promotion waits.
+        self.assertTrue(self._call(port, "POST", f"{GYM}/win/feedback", {"text": "Double clicks matter more than misses", "by": "Will"})["ok"])
+        rec = self._call(port, "GET", f"{GYM}/record.json")
+        self.assertEqual((rec["loop"][1]["state"], rec["loop"][1]["todo"]), ("agent", "Redraft the measurements: you said they aren't what you meant"))
+        self.assertIn("redraft them first", self._call(port, "POST", f"{GYM}/win/lock", {"by": "agent:test", "sha": w["sha"]})["error"])
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "pain": "p1"}], "by": "agent:test"})
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual(w["openFeedback"], [])
+        self.assertTrue(self._call(port, "POST", f"{GYM}/win/lock", {"by": "agent:test", "sha": w["sha"]})["ok"])
+        log = (sd / "log.jsonl").read_text()
+        for ev in ("feel_saved", "win_feedback", "win_confirmed"):
+            self.assertIn(f'"event": "{ev}"', log)
 
     def test_what_counts_as_a_win_is_drafted_by_an_agent_confirmed_by_a_person_and_gates_promotion(self) -> None:
         port = self._serve()
@@ -371,11 +418,11 @@ class TestArena(unittest.TestCase):
         self.assertIn("selects you didn't make: at least 1 fewer", w["plain"])
         self.assertIn("missed selects: no worse", w["plain"])
         page = (sd / "index.html").read_text()
-        self.assertIn("What counts as a win", page)
-        self.assertIn("Confirm this win", page)
+        self.assertIn("How we&#x27;ll know it&#x27;s better", page)
+        self.assertNotIn("Confirm this win", page, "people aren't asked to confirm measurements")
 
         # Only a person confirms, and only the win they were shown.
-        self.assertEqual(self._call(port, "POST", f"{GYM}/win/confirm", {"by": "agent:test", "sha": w["sha"]})["_status"], 400)
+        self.assertIn("hasn't said what's wrong", self._call(port, "POST", f"{GYM}/win/confirm", {"by": "agent:test", "sha": w["sha"]})["error"], "an agent locks only measurements built from the person's words")
         self.assertIn("changed since", self._call(port, "POST", f"{GYM}/win/confirm", {"by": "Will", "sha": "0" * 16})["error"])
         ok = self._call(port, "POST", f"{GYM}/win/confirm", {"by": "Will", "sha": w["sha"]})
         self.assertTrue(ok["ok"], ok)
@@ -383,7 +430,6 @@ class TestArena(unittest.TestCase):
         self.assertEqual((w["status"], w["confirmed"]["by"]), ("confirmed", "Will"))
         arena = {i["id"]: i for i in self._call(port, "GET", f"{GYM}/record.json")["arena"]}
         self.assertTrue(arena["win"]["ok"])
-        self.assertNotIn("Confirm this win", (sd / "index.html").read_text())
         # New wording, same targets and guards: still confirmed. Different targets: a person confirms again.
         self.assertEqual(self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "guards": [{"metric": "selectMisses"}], "why": "reworded", "by": "agent:test"})["win"]["confirmed"]["by"], "Will")
         self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "minGain": 2}], "guards": [{"metric": "selectMisses"}], "by": "agent:test"})
