@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { scoreHalf, splitHalves } from "./exact-experiment.mjs";
 import * as drag from "./scorers/drag.mjs";
+import * as gestureEvents from "./scorers/gesture-events.mjs";
 import { judgedRows, scoreJudged, usableRange } from "./usable.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -64,4 +65,19 @@ test("the hub's scoring path and the experiment runner's agree on a trimmed clip
     execFileSync("node", [path.join(HERE, "score-trace.mjs"), "--scorer", "drag", "--trace", path.join(dir, "trace.jsonl"), "--events", path.join(dir, "events.json"), "--source", "run:test"], { encoding: "utf8" }),
   );
   assert.deepEqual(out.metrics, scoreJudged(drag, { traceRows: noisy, eventsJson: events }).metrics);
+});
+
+test("a select fired while reaching for Record is a phantom on the whole video, and isn't judged once trimmed", () => {
+  // One labelled select at 3–3.6 s; the app also fired one at 0.8 s while the person reached for Record.
+  const trace = [];
+  for (let n = 0; n <= 300; n++) {
+    const t = n / 50;
+    trace.push({ seq: n, videoTimeSec: t, handsCount: 1, gesture: "idle", selectSeq: (t >= 0.8 ? 1 : 0) + (t >= 3.2 ? 1 : 0), deselectSeq: 0, controls: {} });
+  }
+  const windows = [{ kind: "select", startSec: 3, endSec: 3.6 }];
+  const whole = scoreJudged(gestureEvents, { traceRows: trace, eventsJson: { windows } });
+  const trimmed = scoreJudged(gestureEvents, { traceRows: trace, eventsJson: { windows, usable: { startSec: 2, endSec: 6 } } });
+  assert.equal(whole.metrics.phantomSelects, 1, "the lead-in select counts on the whole video");
+  assert.equal(trimmed.metrics.phantomSelects, 0, "and not once the lead-in is trimmed");
+  assert.equal(trimmed.metrics.selectMisses, 0);
 });

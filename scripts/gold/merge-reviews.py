@@ -82,6 +82,8 @@ for i, p in enumerate(parts, 1):
                 out[key] = val
         if w.get("note"):
             out["note"] = w["note"]
+        # Who drafted it: the labelling page shows the agent's check next to "drafted by".
+        out["draftedBy"] = w.get("draftedBy") or a.by or "agent"
         out["agentCheck"] = {
             "ok": w.get("check") != "unclear" and w["kind"] != "unclear",
             "by": a.by or "agent",

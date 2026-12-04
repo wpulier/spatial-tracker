@@ -139,7 +139,7 @@ What breaks trust: editing `events.json` (or `timeline.json`) behind the hub's b
 
 ### Checking labels: the AI checks, the person confirms
 
-**The default.** An agent checks the draft frame by frame and saves it unconfirmed, with its verdict on every window (`agentCheck`). The person then confirms on the labelling page: **Review drafts** loops each window with the agent's note beside it. Their confirmation locks the labels as gold from a person (`goldBy: "person"`).
+**The default.** An agent checks the draft frame by frame and saves it unconfirmed, with its verdict on every window (`agentCheck`, shown under "drafted by" in the windows table). The person then confirms on the labelling page: **Review drafts** loops each window, showing the label's note and the AI's check beside it. Their confirmation locks the labels as gold from a person (`goldBy: "person"`).
 
 **Delegation (the exception).** Only when the owner explicitly asks for a specific clip may the agent confirm it itself (`--confirm --by agent:<name> --delegated-by "<person>"`). The gold then reads **Gold (checked by AI)**. Delegation is per clip: asking for one recording doesn't cover the next.
 
@@ -185,6 +185,8 @@ Each window keeps its reviewer's verdict as `agentCheck`.
 - Every scorer judges only the trace rows inside it (`scripts/lib/usable.mjs`), so the hub, the runner and `score-clip` agree.
 - An experiment's second half ends where the range does.
 
+Frame-exact studies (`timeline.json`, the spot-check) can't be trimmed yet: the range lives only in `events.json`.
+
 **The rule:**
 - Trim only the lead-in and lead-out, from the original video, and say why in the labels' notes.
 - Leave about a second before the first gesture and after the last.
@@ -227,7 +229,7 @@ Before any experiment, a study says what "better" means. If it doesn't, a result
 ```
 
 - **Targets must get better**, each by at least its amount: `minGain` is absolute, `minGainPct` is a percent of the current defaults' value (with an optional `minGainFloor`). One target improving is enough. Every target is also guarded: it may not get worse.
-- **Guards must not get worse** beyond their allowance (`margin` absolute, `marginPct` percent; 0 means no worse at all).
+- **Guards must not get worse** beyond their allowance (`margin` absolute, `marginPct` percent; 0 means no worse at all). A guard (or target) can also carry an absolute `limit`, for example "phantom selects stay at 0". If the defaults are within it, the change must stay within it too. That's how an app goal file's absolute targets carry over.
 - **Measurements and their meaning** come from the scorer's catalog, `scripts/lib/scorers/metrics/<scorer>.json`. Each entry has a plain label, what it means, which way is better and suggested amounts. Every scorer has one. Anything not listed is measured and reported, but not judged.
 - **How it's judged** is fixed and printed under every win on the study page:
   - exact replays only;
@@ -253,6 +255,11 @@ The arena check lists "What counts as a win is confirmed by a person" as require
 - Keep amounts above the noise: one event for counts, about 15% for continuous measures.
 - If the question names a condition ("near my face", "either hand"), say whether a pooled improvement is enough. A per-condition target needs a scorer metric for it.
 - Template: [templates/qa/win.example.json](templates/qa/win.example.json).
+
+**Not possible yet:**
+- **Per-condition targets.** Drag reports per hand and near the face, but judges pooled numbers.
+- **Metrics a scorer doesn't report.** For example, telescope's goal file checks `softPalmRejectionRate`, which the gesture-events scorer doesn't report.
+- **Existing app studies, telescope's included, have no win drafted yet.** Until one is confirmed, their results are exploratory.
 
 ## 3. Runs: what the app did, graded against gold
 

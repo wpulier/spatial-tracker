@@ -2,7 +2,8 @@
   "scorer": "gesture-events",
   "about": "Discrete gestures (select, dismiss, ...) against gold windows: each deliberate gesture fires once, and nothing fires when it shouldn't.",
   "facts": [
-    "An event counts as matched when it fires inside its gold window; events outside any window are phantoms."
+    "An event counts as matched when it fires inside its gold window; events outside any window are phantoms.",
+    "softPalmRejectionRate and the other per-frame nuance rates in older goal files aren't reported by this scorer, so a win can't name them yet."
   ],
   "metrics": {
     "selectMisses": {
@@ -103,6 +104,16 @@
       "suggest": {
         "minGain": 1,
         "margin": 1
+      }
+    },
+    "zeroHandDropRate": {
+      "label": "frames dropped to no gesture",
+      "means": "share of frames the app read as resting while the gold says the hand was doing something (frame-labelled clips)",
+      "better": "lower",
+      "unit": "%",
+      "suggest": {
+        "minGainPct": 20,
+        "margin": 0.5
       }
     }
   }

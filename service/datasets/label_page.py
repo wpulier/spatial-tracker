@@ -258,7 +258,8 @@ function showReview(){
   const w = review.w; $('review').classList.add('on'); drawTimeline();
   const pos = ordered().indexOf(w) + 1;
   $('reviewQ').textContent = `${pos} of ${windows.length}: ${cap(w.kind)}, ${fmt(w.startSec)} to ${fmt(w.endSec)} s (${fmt(w.endSec - w.startSec)} s)`;
-  $('reviewNote').textContent = w.note || '';
+  const ac = w.agentCheck ? (w.agentCheck.ok ? 'AI checked' : 'AI unsure') + (w.agentCheck.note ? ': ' + w.agentCheck.note : '') : '';
+  $('reviewNote').textContent = [w.note, ac].filter(Boolean).join(' · ');
   $('rvKinds').innerHTML = D.kinds.map((k, i) => `<button data-k="${esc(k)}" ${k === w.kind ? 'class="active"' : ''}><span class="swatch" style="background:${colorOf(k)}"></span>${esc(k)} <kbd>${i + 1}</kbd></button>`).join('');
   $('rvKinds').querySelectorAll('[data-k]').forEach(b => b.onclick = () => setKind(b.dataset.k));
   $('rvNoLabel').textContent = CONTIG && UNCLEAR ? 'Unclear' : 'Not there';
