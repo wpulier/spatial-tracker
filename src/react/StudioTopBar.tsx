@@ -43,7 +43,7 @@ const NAV_TABS: ReadonlyArray<{
   { id: "gym", label: "Gym", icon: Sparkles },
   { id: "sandbox", label: "Sandbox", icon: FlaskConical },
   { id: "compare", label: "Compare", icon: GitCompareArrows },
-  { id: "datasets", label: "Datasets", icon: Database },
+  { id: "datasets", label: "Studies", icon: Database },
   { id: "defaults", label: "Defaults", icon: Star },
   { id: "powering", label: "Powering", icon: Plug },
 ];

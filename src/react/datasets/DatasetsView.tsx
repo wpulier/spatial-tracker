@@ -26,6 +26,9 @@ import {
   Zap,
 } from "lucide-react";
 import { useSpatialTracker } from "../provider";
+import { StudiesTree } from "./StudiesTree";
+import { StudyPanel } from "./StudyPanel";
+import { fetchAllStudies, studyRef, type StudySummary } from "./studies-api";
 import {
   datasetFileUrl,
   deleteDataset,
@@ -116,6 +119,9 @@ export function DatasetsView({
   const [catError, setCatError] = useState<string | null>(null);
   const [stageFilter, setStageFilter] = useState<"all" | DatasetStage>("all");
   const [selectedId, setSelectedId] = useState<string | null>(initialDatasetId);
+  // Studies first (docs/QA_STUDIES.md): the Gym and each project, their studies, each study's videos.
+  const [studies, setStudies] = useState<StudySummary[]>([]);
+  const [selectedStudy, setSelectedStudy] = useState<string | null>(null);
   const [detail, setDetail] = useState<DatasetDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -162,10 +168,19 @@ export function DatasetsView({
       setCatalog(cat);
       setCatError(null);
       onUntaggedCountChange?.(cat.counts.untagged ?? 0);
+      const all = (await fetchAllStudies(serviceUrl)) ?? [];
+      setStudies(all);
+      const wanted = initialDatasetId ? cat.datasets.find((d) => d.id === initialDatasetId) : null;
       setSelectedId((prev) => {
         if (prev && cat.datasets.some((d) => d.id === prev)) return prev;
-        if (initialDatasetId && cat.datasets.some((d) => d.id === initialDatasetId)) return initialDatasetId;
-        return cat.datasets[0]?.id ?? null;
+        return wanted ? wanted.id : null;
+      });
+      // Open on a study: the one a linked video belongs to, else the first that needs the person.
+      setSelectedStudy((prev) => {
+        if (prev && all.some((x) => studyRef(x) === prev)) return prev;
+        if (wanted?.study) return studyRef(wanted.study);
+        const first = all.find((x) => (x.loop || []).some((st) => st.state === "you")) || all[0];
+        return first ? studyRef(first) : null;
       });
     } catch (err) {
       setCatError(err instanceof Error ? err.message : "Could not reach :8770/api/datasets");
@@ -685,7 +700,7 @@ export function DatasetsView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Database size={14} className="text-emerald-300" />
-              <span className="text-[12.5px] font-semibold text-white">Ground-Truth Vault</span>
+              <span className="text-[12.5px] font-semibold text-white">Studies</span>
             </div>
             <div className="flex items-center gap-1">
               <button
@@ -706,28 +721,6 @@ export function DatasetsView({
             </div>
           </div>
 
-          {/* Stage filter pills */}
-          <div className="mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-black/35 p-0.5 text-[10.5px]">
-            {(
-              [
-                ["all", `All (${catalog?.datasets.length ?? 0})`],
-                ["verified", `★ ${catalog?.counts.verified ?? 0}`],
-                ["staging", `Stg ${catalog?.counts.staging ?? 0}`],
-                ["untagged", `New ${catalog?.counts.untagged ?? 0}`],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setStageFilter(k)}
-                className={`rounded-lg py-1 font-medium transition ${
-                  stageFilter === k ? "bg-white text-[#07090F]" : "text-white/60 hover:text-white"
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
 
           {importOpen && (
             <form onSubmit={(e) => void handleImportSubmit(e)} className="mt-2.5 space-y-2 rounded-xl border border-white/12 bg-black/45 p-2.5 text-[11px]">
@@ -785,100 +778,27 @@ export function DatasetsView({
             </div>
           )}
 
-          <div className="mt-2.5 max-h-[calc(100vh-235px)] space-y-2 overflow-y-auto pr-0.5">
-            {loadingCat && (
+          <div className="mt-3 max-h-[calc(100vh-200px)] overflow-y-auto pr-0.5">
+            {loadingCat ? (
               <div className="flex items-center gap-2 py-6 text-xs text-white/55">
-                <Loader2 size={13} className="animate-spin" /> Loading ~/.spatial-tracker/datasets…
+                <Loader2 size={13} className="animate-spin" /> Loading studies…
               </div>
+            ) : (
+              <StudiesTree
+                studies={studies}
+                datasets={catalog?.datasets ?? []}
+                selectedStudy={selectedStudy}
+                selectedVideo={selectedId}
+                onSelectStudy={(ref) => {
+                  setSelectedStudy(ref);
+                  setSelectedId(null);
+                }}
+                onSelectVideo={(id, ref) => {
+                  setSelectedStudy(ref);
+                  setSelectedId(id);
+                }}
+              />
             )}
-            {!loadingCat && visibleDatasets.length === 0 && (
-              <div className="rounded-xl border border-dashed border-white/12 p-4 text-center text-[11.5px] text-white/55">
-                No datasets in this view yet. Hit <strong className="text-rose-200">Rec Test</strong> in Gym/Sandbox or click <strong className="text-emerald-200">Import</strong> above.
-              </div>
-            )}
-            {visibleDatasets.map((ds) => {
-              const active = ds.id === selectedId;
-              const job = catalog?.jobs?.[ds.id];
-              return (
-                <button
-                  key={ds.id}
-                  type="button"
-                  onClick={() => setSelectedId(ds.id)}
-                  className={`w-full rounded-xl border p-2.5 text-left transition ${
-                    active
-                      ? "border-emerald-400/55 bg-emerald-500/10"
-                      : "border-white/[0.08] bg-white/[0.025] hover:border-white/20 hover:bg-white/[0.05]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="line-clamp-1 text-[12px] font-semibold text-white">{ds.title}</span>
-                    <span className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase ${STAGE_BADGE_CLASS[ds.stage]}`}>
-                      {ds.stage === "verified" ? "★ VERIFIED" : ds.stage}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-white/55">
-                    {ds.totalFrames > 0 ? (
-                      <span>
-                        {ds.totalFrames}f · {ds.durationSec.toFixed(1)}s · {ds.segmentCount} seg
-                      </span>
-                    ) : (
-                      <span>Untagged raw capture</span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[9.5px]">
-                    <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-white/75">RAW</span>
-                    {ds.hasOverlay && (
-                      <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-purple-200">OVERLAY</span>
-                    )}
-                    {ds.hasLiveTrace && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">TRACE</span>
-                    )}
-                    {ds.datasetSplit === "holdout" && (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">HOLDOUT</span>
-                    )}
-                    {ds.labelsLocked && (ds.bestEval?.debouncedMacroF1 ?? ds.bestEval?.macroF1 ?? ds.latestEval?.macroF1) != null && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200">
-                        Best F1 {ds.bestEval?.debouncedMacroF1 ?? ds.bestEval?.macroF1 ?? ds.latestEval?.macroF1}%
-                      </span>
-                    )}
-                    {ds.hasTimeline && !ds.humanVerified && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">NEEDS SPOT-CHECK</span>
-                    )}
-                    {ds.labelsLocked && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">LABELS LOCKED</span>
-                    )}
-                    {ds.clipStatus && (
-                      <span
-                        title={ds.clipStatus.reasons.join("\n") || "Gold: counts for QA"}
-                        className={`rounded px-1.5 py-0.5 ${
-                          ds.clipStatus.status === "VALID"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : ds.clipStatus.status === "INVALID"
-                              ? "bg-rose-500/15 text-rose-300"
-                              : "bg-white/[0.06] text-white/55"
-                        }`}
-                      >
-                        {ds.clipStatus.status === "VALID" ? "GOLD" : ds.clipStatus.status}
-                      </span>
-                    )}
-                    {ds.study && (
-                      <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-sky-300">{ds.study.surface}/{ds.study.id}</span>
-                    )}
-                  </div>
-                  {job?.status === "running" && (
-                    <div className="mt-2">
-                      <div className="flex justify-between font-mono text-[9.5px] text-sky-200">
-                        <span>{job.stage}</span>
-                        <span>{job.percent}%</span>
-                      </div>
-                      <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                        <div className="h-full bg-sky-400 transition-all" style={{ width: `${job.percent}%` }} />
-                      </div>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
           </div>
         </div>
       </aside>
@@ -894,7 +814,16 @@ export function DatasetsView({
           </div>
         )}
 
-        {!detail && !loadingDetail && (
+        {selectedStudy && !selectedId && (
+          <StudyPanel serviceUrl={serviceUrl} studyRef={selectedStudy} onSelectVideo={(id) => setSelectedId(id)} />
+        )}
+        {selectedStudy && selectedId && (
+          <button type="button" onClick={() => setSelectedId(null)} className="self-start text-[11.5px] text-sky-300 hover:text-sky-200">
+            ‹ Back to the study
+          </button>
+        )}
+
+        {!selectedStudy && !detail && !loadingDetail && (
           <div className="grid min-h-[420px] place-items-center rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-8 text-center">
             <div className="max-w-md space-y-2">
               <Database size={26} className="mx-auto text-emerald-300" />

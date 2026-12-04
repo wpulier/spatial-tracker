@@ -27,8 +27,6 @@ import type { CategoryId, ExperienceActionId, GesturePrimitiveId } from "../prot
 import { useLiveGestureState } from "./ActiveGesturePill";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
-import { GYM_PROJECT_ID } from "../core/gym-study";
-import { StudiesSection } from "./StudiesSection";
 
 export interface PoweringViewProps {
   /** Optional initial project ID to focus (e.g., from `?tab=powering&project=<id>`) */
@@ -503,22 +501,10 @@ export function PoweringView({ initialProjectId, onOpenDefaults }: PoweringViewP
                 </div>
               )}
 
-              {/* Grouped Card 3: QA studies (docs/QA_STUDIES.md) */}
-              <StudiesSection projectId={selectedProject.id} />
             </section>
           )}
         </div>
       )}
-
-      {/* The Studio Gym is a QA arena too: each recording files into its scenario's study (tracker/gym/<scenario>).
-          Shown with or without connected apps. */}
-      <section className="mt-8" data-testid="gym-studies">
-        <StudiesSection
-          projectId={GYM_PROJECT_ID}
-          title="Gym studies (all scenarios)"
-          blurb="Every Gym scenario's studies in one list. Each scenario's own zone is under its stage in the Gym tab."
-        />
-      </section>
 
       {/* Clean Connect-a-Project Sheet (Hidden until requested via `+`) */}
       {connectModalOpen && (

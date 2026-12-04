@@ -7,7 +7,7 @@ import { DefaultsHubView } from "./DefaultsHubView";
 import { GymView } from "./GymView";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
-import { useSpatialTracker } from "./provider";
+import { useSpatialTracker, useSpatialTrackerActions } from "./provider";
 import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
@@ -41,7 +41,9 @@ const VALID_TABS: ReadonlySet<StudioTabId> = new Set([
 function resolveInitialTab(propTab?: StudioTabId): StudioTabId {
   if (propTab && VALID_TABS.has(propTab)) return propTab;
   if (typeof window !== "undefined") {
-    const q = new URLSearchParams(window.location.search).get("tab") as StudioTabId | null;
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    // "studies" is the Studies tab's name (its id is still "datasets").
+    const q = (raw === "studies" ? "datasets" : raw) as StudioTabId | null;
     if (q && VALID_TABS.has(q)) return q;
   }
   return "gym";
@@ -69,6 +71,7 @@ export function SpatialTrackerStudio({
   initialProjectId,
 }: SpatialTrackerStudioProps) {
   const tracker = useSpatialTracker();
+  const actions = useSpatialTrackerActions();
   const [activeTab, setActiveTab] = useState<StudioTabId>(() => resolveInitialTab(initialTab));
   const [focusedProjectId] = useState<string | undefined>(() =>
     resolveInitialProjectId(initialProjectId),
@@ -122,7 +125,11 @@ export function SpatialTrackerStudio({
         const t = rec?.study?.defaultsTarget;
         if (t?.kind === "gym-stack" && t.stackId) handleSimEnterGym({ mode: "stack", stackId: t.stackId, scenarioId: t.scenarioId || undefined });
         else if (t?.kind === "gym-solo" && t.categoryId) handleSimEnterGym({ mode: "solo", categoryId: t.categoryId, scenarioId: t.scenarioId || undefined });
-        if (!tracker.running) void tracker.smartStart();
+        // Recording needs a live camera: a demo or recorded clip as the source switches to the webcam.
+        const live = !["recorded-video", "synthetic"].includes(String(tracker.config.sourceKind));
+        void (live ? Promise.resolve() : actions.setSourceKind("webcam")).then(() => {
+          if (!tracker.running || !live) void tracker.smartStart();
+        });
       })
       .catch(() => {});
     return () => {
