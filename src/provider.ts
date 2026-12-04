@@ -203,6 +203,27 @@ export {
   type SignalRingSnapshot,
 } from "./processors/signal-bus";
 export {
+  IDENTITY_MAT3,
+  applyHomographyUv,
+  cameraUvToWorldRay,
+  coordinateGraphFromProjectorCalibration,
+  createDefaultCoordinateGraph,
+  intersectRayWithSurface,
+  invertMat3x3,
+  mat3RowMajorToGlColMajor,
+  projectWorldToSurfaceUv,
+  projectorCalibrationFromCoordinateGraph,
+  solveHomography2D,
+  undistortCameraUv,
+  type CalibratedSurface,
+  type CameraIntrinsicsModel,
+  type EdgeBlendUv,
+  type Mat3x3,
+  type SpatialCoordinateGraph,
+  type SurfaceRayIntersection,
+  type SurfaceWorldProjection,
+} from "./core/spatial-transforms";
+export {
   VideoFrameSyncBuffer,
   predictKinematicPosition,
   resolveAnchorSourceFrameId,

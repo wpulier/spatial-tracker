@@ -947,42 +947,156 @@ class PerceptionRouter:
         self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "deleted": True, "updatedAtMs": int(time.time() * 1000)})
         return {"ok": True, "deletedId": pid, "projects": out_all}
 
-    def _load_stage_calibration(self) -> dict[str, Any] | None:
+    @staticmethod
+    def _sanitize_scope_token(raw: str | None, default: str) -> str:
+        tok = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(raw or "").strip()).strip("-.")[:64]
+        return tok or default
+
+    def _stage_cal_scoped_path(self, rig_id: str, project_id: str | None) -> Path:
+        norm_rig = self._sanitize_scope_token(rig_id, "default")
+        norm_proj = self._sanitize_scope_token(project_id, "") if project_id else None
+        if norm_rig == "default" and not norm_proj:
+            return self._stage_cal_path
+        cal_dir = self._stage_cal_path.parent / "stage-calibrations"
+        fname = f"{norm_rig}__{norm_proj}.json" if norm_proj else f"{norm_rig}.json"
+        return cal_dir / fname
+
+    def _load_stage_calibration_from(self, path: Path) -> dict[str, Any] | None:
         try:
-            if self._stage_cal_path.is_file():
-                parsed = json.loads(self._stage_cal_path.read_text(encoding="utf-8"))
+            if path.is_file():
+                parsed = json.loads(path.read_text(encoding="utf-8"))
                 return parsed if isinstance(parsed, dict) else None
         except (OSError, ValueError):
             pass
         return None
 
-    def get_stage_calibration(self) -> dict[str, Any]:
+    def _load_stage_calibration(self) -> dict[str, Any] | None:
+        return self._load_stage_calibration_from(self._stage_cal_path)
+
+    def _list_calibration_rigs_unlocked(self) -> list[str]:
+        rigs = {"default"}
+        cal_dir = self._stage_cal_path.parent / "stage-calibrations"
+        try:
+            if cal_dir.is_dir():
+                for f in cal_dir.glob("*.json"):
+                    stem = f.stem
+                    rigs.add(stem.split("__", 1)[0])
+        except OSError:
+            pass
+        return sorted(rigs)
+
+    def get_stage_calibration(
+        self,
+        *,
+        rig_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        norm_rig = self._sanitize_scope_token(rig_id, "default")
+        norm_proj = self._sanitize_scope_token(project_id, "") if project_id else None
         with self._lock:
+            inherited = False
+            if norm_rig == "default" and not norm_proj:
+                doc = dict(self._stage_calibration) if self._stage_calibration else None
+            else:
+                doc = self._load_stage_calibration_from(self._stage_cal_scoped_path(norm_rig, norm_proj))
+                if doc is None and norm_proj:
+                    # Fall back cleanly to the shared physical rig calibration if project has no override
+                    rig_path = self._stage_cal_scoped_path(norm_rig, None)
+                    doc = (
+                        dict(self._stage_calibration)
+                        if norm_rig == "default" and self._stage_calibration
+                        else self._load_stage_calibration_from(rig_path)
+                    )
+                    if doc is not None:
+                        inherited = True
+            coord_graph = doc.get("coordinateGraph") if isinstance(doc, dict) else None
             return {
                 "ok": True,
-                "calibration": dict(self._stage_calibration) if self._stage_calibration else None,
+                "rigId": norm_rig,
+                "projectId": norm_proj,
+                "inheritedFromRig": inherited,
+                "calibration": doc,
+                "coordinateGraph": coord_graph if isinstance(coord_graph, dict) else None,
+                "availableRigs": self._list_calibration_rigs_unlocked(),
             }
 
-    def save_stage_calibration(self, payload: dict[str, Any] | None) -> dict[str, Any]:
+    def save_stage_calibration(
+        self,
+        payload: dict[str, Any] | None,
+        *,
+        rig_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        raw_rig = rig_id or (payload.get("rigId") if isinstance(payload, dict) else None)
+        raw_proj = project_id if project_id is not None else (payload.get("projectId") if isinstance(payload, dict) else None)
+        norm_rig = self._sanitize_scope_token(raw_rig, "default")
+        norm_proj = self._sanitize_scope_token(raw_proj, "") if raw_proj else None
+        target_path = self._stage_cal_scoped_path(norm_rig, norm_proj)
+        is_default_scope = norm_rig == "default" and not norm_proj
+
         with self._lock:
-            if payload is None or payload.get("clear") is True:
-                self._stage_calibration = None
-                self._scene_graph.set_stage_box(None)
+            if payload is None or payload.get("clear") is True or (
+                isinstance(payload, dict)
+                and "calibration" in payload
+                and payload.get("calibration") is None
+                and payload.get("coordinateGraph") is None
+            ):
+                if is_default_scope:
+                    self._stage_calibration = None
+                    self._scene_graph.set_stage_box(None)
                 try:
-                    if self._stage_cal_path.is_file():
-                        self._stage_cal_path.unlink()
+                    if target_path.is_file():
+                        target_path.unlink()
                 except OSError:
                     pass
-                return {"ok": True, "calibration": None}
-            cal = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else payload
-            self._stage_calibration = dict(cal)
-            self._scene_graph.set_stage_box(self._stage_calibration.get("stageBoxM"))
-            try:
-                self._stage_cal_path.parent.mkdir(parents=True, exist_ok=True)
-                self._stage_cal_path.write_text(json.dumps(self._stage_calibration, indent=2), encoding="utf-8")
-            except OSError:
-                pass
-            return {"ok": True, "calibration": dict(self._stage_calibration)}
+                rigs = self._list_calibration_rigs_unlocked()
+                saved_doc = None
+            else:
+                cal = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else None
+                graph = payload.get("coordinateGraph") if isinstance(payload.get("coordinateGraph"), dict) else None
+                if cal is not None:
+                    saved_doc = dict(cal)
+                    if graph is not None:
+                        saved_doc["coordinateGraph"] = dict(graph)
+                elif graph is not None:
+                    saved_doc = {
+                        "rigId": norm_rig,
+                        "projectId": norm_proj,
+                        "stageBoxM": graph.get("stageBoxM"),
+                        "coordinateGraph": dict(graph),
+                    }
+                else:
+                    saved_doc = dict(payload)
+                if is_default_scope:
+                    self._stage_calibration = dict(saved_doc)
+                    self._scene_graph.set_stage_box(saved_doc.get("stageBoxM"))
+                try:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target_path.write_text(json.dumps(saved_doc, indent=2), encoding="utf-8")
+                except OSError:
+                    pass
+                rigs = self._list_calibration_rigs_unlocked()
+
+        self.broadcast_control_event(
+            {
+                "type": "stage_calibration_updated",
+                "rigId": norm_rig,
+                "projectId": norm_proj,
+                "updatedAtMs": int(time.time() * 1000),
+            }
+        )
+        return {
+            "ok": True,
+            "rigId": norm_rig,
+            "projectId": norm_proj,
+            "calibration": dict(saved_doc) if isinstance(saved_doc, dict) else None,
+            "coordinateGraph": (
+                dict(saved_doc["coordinateGraph"])
+                if isinstance(saved_doc, dict) and isinstance(saved_doc.get("coordinateGraph"), dict)
+                else None
+            ),
+            "availableRigs": rigs,
+        }
 
     def attach_vmc_bridge(self, bridge: Any) -> None:
         self._vmc_bridge = bridge

@@ -264,6 +264,11 @@ export function classifyStageZone3D(
   return "outside";
 }
 
+export {
+  coordinateGraphFromProjectorCalibration,
+  projectorCalibrationFromCoordinateGraph,
+} from "../core/spatial-transforms";
+
 /** Generate normalized 0..1 screen positions for the 4 full-screen calibration AprilTags. */
 export function getCalibrationCornerLayout(): Array<{ id: number; label: string; norm: Vec2 }> {
   return [

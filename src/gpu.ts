@@ -65,3 +65,8 @@ export {
   TRAIL_COMPOSITE_FRAG_GLSL,
   type FlowParticlesOptions,
 } from "./gpu/passes/flow-particles.glsl";
+
+export {
+  HOMOGRAPHY_WARP_FRAG_GLSL,
+  type HomographyWarpOptions,
+} from "./gpu/passes/homography-warp.glsl";

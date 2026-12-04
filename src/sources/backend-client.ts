@@ -8,6 +8,7 @@ import type {
   SpatialProjectConfigRecord,
   SpatialProjectManifest,
 } from "../core/projects-store";
+import type { SpatialCoordinateGraph } from "../core/spatial-transforms";
 import {
   DEFAULT_TRACKER_SERVICE_URL,
   type BackendAuditReport,
@@ -882,14 +883,46 @@ export class SpatialTrackerServiceClient {
     return this.postJson("/api/camera/projector-preset", opts ?? {});
   }
 
-  getStageCalibration(): Promise<{ ok: boolean; calibration: ProjectorStageCalibration | null }> {
-    return this.getJson("/api/stage/calibration");
+  getStageCalibration(opts?: {
+    rigId?: string;
+    projectId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    rigId?: string;
+    projectId?: string | null;
+    inheritedFromRig?: boolean;
+    calibration: ProjectorStageCalibration | null;
+    coordinateGraph?: SpatialCoordinateGraph | null;
+    availableRigs?: string[];
+  }> {
+    const params = new URLSearchParams();
+    if (opts?.rigId) params.set("rigId", opts.rigId);
+    if (opts?.projectId) params.set("projectId", opts.projectId);
+    const q = params.toString();
+    return this.getJson(`/api/stage/calibration${q ? `?${q}` : ""}`);
   }
 
   saveStageCalibration(
     calibration: ProjectorStageCalibration | null,
-  ): Promise<{ ok: boolean; calibration: ProjectorStageCalibration | null }> {
-    return this.postJson("/api/stage/calibration", { calibration });
+    opts?: {
+      rigId?: string;
+      projectId?: string | null;
+      coordinateGraph?: SpatialCoordinateGraph | null;
+    },
+  ): Promise<{
+    ok: boolean;
+    rigId?: string;
+    projectId?: string | null;
+    calibration: ProjectorStageCalibration | null;
+    coordinateGraph?: SpatialCoordinateGraph | null;
+    availableRigs?: string[];
+  }> {
+    return this.postJson("/api/stage/calibration", {
+      calibration,
+      ...(opts?.rigId ? { rigId: opts.rigId } : {}),
+      ...(opts?.projectId !== undefined ? { projectId: opts.projectId } : {}),
+      ...(opts?.coordinateGraph !== undefined ? { coordinateGraph: opts.coordinateGraph } : {}),
+    });
   }
 
   inferFrame(

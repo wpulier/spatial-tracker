@@ -600,7 +600,9 @@ def make_handler(
                 return
 
             if path == "/api/stage/calibration":
-                self._send_json(router.get_stage_calibration())
+                rig_id = (query.get("rigId") or [None])[0]
+                project_id = (query.get("projectId") or [None])[0]
+                self._send_json(router.get_stage_calibration(rig_id=rig_id, project_id=project_id))
                 return
 
             if path == "/api/doctor":
@@ -1363,7 +1365,9 @@ def make_handler(
                 return
 
             if path == "/api/stage/calibration":
-                self._send_json(router.save_stage_calibration(body))
+                rig_id = (query.get("rigId") or [None])[0]
+                project_id = (query.get("projectId") or [None])[0]
+                self._send_json(router.save_stage_calibration(body, rig_id=rig_id, project_id=project_id))
                 return
 
             if path == "/api/native-camera":

@@ -13,6 +13,7 @@ import type {
 } from "../protocol";
 import type { StackActionBinding, StackInteractionConfig } from "./defaults-store";
 import type { SpatialProjectManifest } from "./projects-store";
+import type { SpatialCoordinateGraph } from "./spatial-transforms";
 import {
   ZOOM_CURVE_PRESETS,
   type ActionShapersConfig,
@@ -35,6 +36,8 @@ export interface ProjectDefaultsFile {
   activeStackId?: string | null;
   interactionConfig?: Partial<StackInteractionConfig>;
   calibrationOverrides?: Partial<SpatialCalibrationConfig>;
+  /** Optional bundled physical coordinate-space graph for standalone web-ported installations */
+  coordinateGraph?: SpatialCoordinateGraph;
   zoomCurvePreset?: ZoomCurvePresetId | string;
   actionShapers?: Omit<Partial<ActionShapersConfig>, "zoom"> & {
     zoom?: Partial<ActionShapersConfig["zoom"]>;

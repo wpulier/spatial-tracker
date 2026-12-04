@@ -13,6 +13,11 @@
  * - Clean `dispose()` releasing every GPU handle.
  */
 
+import {
+  IDENTITY_MAT3,
+  invertMat3x3,
+  mat3RowMajorToGlColMajor,
+} from "../core/spatial-transforms";
 import type { SpatialFrame } from "../protocol";
 import type { SpatialFieldBank } from "../runtime/field-bank";
 import {
@@ -44,6 +49,10 @@ import {
   TRAIL_COMPOSITE_FRAG_GLSL,
   TRAIL_FADE_FRAG_GLSL,
 } from "./passes/flow-particles.glsl";
+import {
+  HOMOGRAPHY_WARP_FRAG_GLSL,
+  type HomographyWarpOptions,
+} from "./passes/homography-warp.glsl";
 import {
   MATTE_COMPOSITE_FRAG_GLSL,
   type MatteCompositeOptions,
@@ -97,6 +106,7 @@ export class SpatialGpuPipeline {
   private emptyVao: WebGLVertexArrayObject | null = null;
   private matteProgram: WebGLProgram | null = null;
   private occlusionProgram: WebGLProgram | null = null;
+  private homographyWarpProgram: WebGLProgram | null = null;
   private relief: ReliefGpuResources | null = null;
   private particles: ParticleGpuResources | null = null;
   private prevAlphaFbo: GpuFramebufferTarget | null = null;
@@ -471,6 +481,51 @@ export class SpatialGpuPipeline {
     p.pingPong = dstIdx;
   }
 
+  /** Pass 5: Final 3×3 display keystone homography warp + cosine projector edge-blend pass. */
+  renderHomographyWarp(opts: HomographyWarpOptions = {}, sourceTexture?: WebGLTexture | null): void {
+    if (!this.isReady()) return;
+    const gl = this.gl;
+    if (!this.homographyWarpProgram) {
+      this.homographyWarpProgram = createProgram(gl, FULLSCREEN_VERT_GLSL, HOMOGRAPHY_WARP_FRAG_GLSL);
+    }
+    const prog = this.homographyWarpProgram;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prog);
+
+    const tex = sourceTexture ?? this.textures.get("camera")?.texture ?? this.textures.getFallbackZeroTexture();
+    this.bindTex2D(0, tex);
+    gl.uniform1i(gl.getUniformLocation(prog, "uSourceTex"), 0);
+
+    const invMat = opts.displayHomography
+      ? (invertMat3x3(opts.displayHomography) ?? IDENTITY_MAT3)
+      : IDENTITY_MAT3;
+    gl.uniformMatrix3fv(
+      gl.getUniformLocation(prog, "uInvHomography"),
+      false,
+      mat3RowMajorToGlColMajor(invMat),
+    );
+
+    const eb = opts.edgeBlendUv;
+    gl.uniform4f(
+      gl.getUniformLocation(prog, "uEdgeBlendUv"),
+      eb?.left ?? 0,
+      eb?.right ?? 0,
+      eb?.top ?? 0,
+      eb?.bottom ?? 0,
+    );
+    gl.uniform1f(gl.getUniformLocation(prog, "uBlendGamma"), eb?.gamma ?? 2.2);
+    const border = opts.borderColor ?? [0, 0, 0];
+    gl.uniform3f(gl.getUniformLocation(prog, "uBorderColor"), border[0], border[1], border[2]);
+    gl.uniform1i(gl.getUniformLocation(prog, "uMirrorInput"), opts.mirrorInput ? 1 : 0);
+
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
   /** Releases all WebGL2 resources and event listeners. Safe to call multiple times. */
   dispose(): void {
     if (this.disposed) return;
@@ -486,6 +541,10 @@ export class SpatialGpuPipeline {
     if (this.occlusionProgram) {
       gl.deleteProgram(this.occlusionProgram);
       this.occlusionProgram = null;
+    }
+    if (this.homographyWarpProgram) {
+      gl.deleteProgram(this.homographyWarpProgram);
+      this.homographyWarpProgram = null;
     }
     if (this.relief) {
       gl.deleteProgram(this.relief.program);
@@ -527,6 +586,7 @@ export class SpatialGpuPipeline {
   private resetProgramsAfterContextRestore(): void {
     this.matteProgram = null;
     this.occlusionProgram = null;
+    this.homographyWarpProgram = null;
     this.relief = null;
     this.particles = null;
     this.prevAlphaFbo = null;
