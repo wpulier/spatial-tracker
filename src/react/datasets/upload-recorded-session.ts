@@ -25,6 +25,9 @@ export function buildRecordedSessionForm(result: DualCaptureResult): FormData {
   if (result.liveTraceJsonl.trim().length > 0) {
     form.append("live_trace", new Blob([result.liveTraceJsonl], { type: "application/x-ndjson" }), "live_trace.jsonl");
   }
+  if (result.engineTape && result.engineTape.blob.size > 0) {
+    form.append("engine_tape", result.engineTape.blob, result.engineTape.gzip ? "engine_tape.jsonl.gz" : "engine_tape.jsonl");
+  }
   return form;
 }
 

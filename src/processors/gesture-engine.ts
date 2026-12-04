@@ -210,7 +210,39 @@ interface TimestampedPoint {
  * - Post-release transition cooldowns (120–220ms) & 240ms tracking dropout grace
  * - Composable per-channel gating & swappable bindings (including 478-pt Iris Eye-Gaze Aim!)
  */
+/** Everything `SpatialGestureEngine.update()` reads besides its own state. */
+export interface GestureEngineUpdateParams {
+  hands: SpatialHand[];
+  face?: SpatialFace | null;
+  pose?: SpatialPose | null;
+  depth?: SpatialDepthField | null;
+  motionFlow?: SpatialFlowField | null;
+  acoustic?: SpatialAcousticState | null;
+  affect?: SpatialAffectState | null;
+  timestampMs: number;
+  calibration?: SpatialCalibrationConfig;
+  uxProfile?: UxProfileConfig;
+  aspectRatio?: number;
+  mirrored?: boolean;
+  hitContext?: ArenaHitContext;
+}
+
+/** The engine calls that change its state, as an engine tape records them. */
+export type GestureEngineTapCall = "update" | "reset" | "resetCategoryTransients" | "startNeutralCalibration";
+
+/**
+ * Sees every state-changing call from outside the engine, before it runs (`onCall`, arguments not yet
+ * mutated: `update()` fills in fields on the hands it's given) and each update's result (`onResult`).
+ */
+export interface GestureEngineTap {
+  onCall(kind: GestureEngineTapCall, args: unknown): void;
+  onResult(controls: SpatialControlSignals): void;
+}
+
 export class SpatialGestureEngine {
+  private taps: GestureEngineTap[] = [];
+  /** >0 while the engine is inside a call: nested calls are part of that call, not new ones. */
+  private tapDepth = 0;
   private pointerFilter = new SelectablePointerFilter2D();
   private gazeFilter = new OneEuroFilter2D(0.85, 0.045);
   private fixationGazeFilter = new FixationSaccadeFilter2D();
@@ -354,6 +386,7 @@ export class SpatialGestureEngine {
   }
 
   startNeutralCalibration(nowMs: number, durationMs = 2000, leadInMs = 0): void {
+    if (this.taps.length) this.tapCall("startNeutralCalibration", [nowMs, durationMs, leadInMs]);
     this.faceBody.startNeutralCalibration(nowMs, durationMs, leadInMs);
   }
 
@@ -363,6 +396,7 @@ export class SpatialGestureEngine {
    * never bleed into the newly selected model while sibling categories stay uninterrupted.
    */
   resetCategoryTransients(categoryId: CategoryId): void {
+    if (this.taps.length) this.tapCall("resetCategoryTransients", [categoryId]);
     if (categoryId === "hands") {
       this.pointerFilter.reset();
       this.spanFilter.reset();
@@ -425,6 +459,7 @@ export class SpatialGestureEngine {
   }
 
   reset(): void {
+    if (this.taps.length) this.tapCall("reset", []);
     this.pointerFilter.reset();
     this.gazeFilter.reset();
     this.fixationGazeFilter.reset();
@@ -687,21 +722,38 @@ export class SpatialGestureEngine {
     return remapPointerCoordinates(raw, profile.pointerMapping, profile.comfortBox);
   }
 
-  update(params: {
-    hands: SpatialHand[];
-    face?: SpatialFace | null;
-    pose?: SpatialPose | null;
-    depth?: SpatialDepthField | null;
-    motionFlow?: SpatialFlowField | null;
-    acoustic?: SpatialAcousticState | null;
-    affect?: SpatialAffectState | null;
-    timestampMs: number;
-    calibration?: SpatialCalibrationConfig;
-    uxProfile?: UxProfileConfig;
-    aspectRatio?: number;
-    mirrored?: boolean;
-    hitContext?: ArenaHitContext;
-  }): SpatialControlSignals {
+  /**
+   * Record every call that changes this engine (engine tape, src/runtime/engine-tape.ts) so a replay
+   * through a fresh engine reproduces live output exactly. Returns the function that detaches it.
+   */
+  addTap(tap: GestureEngineTap): () => void {
+    this.taps = [...this.taps, tap];
+    return () => {
+      this.taps = this.taps.filter((t) => t !== tap);
+    };
+  }
+
+  private tapCall(kind: GestureEngineTapCall, args: unknown): void {
+    if (this.tapDepth > 0) return;
+    for (const t of this.taps) t.onCall(kind, args);
+  }
+
+  update(params: GestureEngineUpdateParams): SpatialControlSignals {
+    const taps = this.taps;
+    if (!taps.length || this.tapDepth > 0) return this.updateUntapped(params);
+    for (const t of taps) t.onCall("update", params);
+    this.tapDepth++;
+    let out: SpatialControlSignals;
+    try {
+      out = this.updateUntapped(params);
+    } finally {
+      this.tapDepth--;
+    }
+    for (const t of taps) t.onResult(out);
+    return out;
+  }
+
+  private updateUntapped(params: GestureEngineUpdateParams): SpatialControlSignals {
     const cal = params.calibration ?? DEFAULT_CALIBRATION;
     const shapers = mergeActionShapers(DEFAULT_ACTION_SHAPERS, cal.actionShapers);
     const profile = params.uxProfile ?? DEFAULT_UX_PROFILE;

@@ -23,7 +23,7 @@ from .clip_status import clip_status, labels_of, read_json
 from .studies import utc_now
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
-RUN_KINDS = ("as-recorded", "replay", "sim-live")
+RUN_KINDS = ("as-recorded", "replay", "sim-live", "tape-replay")
 VIDEO_EXTS = (".webm", ".mp4", ".mov", ".mkv")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCORE_SCRIPT = REPO_ROOT / "scripts" / "lib" / "score-trace.mjs"
@@ -69,6 +69,8 @@ def ensure_as_recorded_run(clip_dir: Path) -> bool:
         "label": "As recorded",
         "trace": "../../live_trace.jsonl",
         "overlay": overlay,
+        # What the gesture engine was given live, for an exact replay (docs/REPLAY_FIDELITY.md).
+        "tape": next((f"../../{n}" for n in ("engine_tape.jsonl.gz", "engine_tape.jsonl") if (clip_dir / n).is_file()), None),
         "config": {
             "models": meta.get("activeModels") or {},
             "recipeId": (meta.get("recipe") or {}).get("id") if isinstance(meta.get("recipe"), dict) else None,
@@ -86,7 +88,14 @@ def ensure_as_recorded_run(clip_dir: Path) -> bool:
     return True
 
 
-def add_run(clip_dir: Path, spec: dict[str, Any], *, trace_text: str | None = None, overlay: tuple[str, bytes] | None = None) -> dict[str, Any]:
+def add_run(
+    clip_dir: Path,
+    spec: dict[str, Any],
+    *,
+    trace_text: str | None = None,
+    overlay: tuple[str, bytes] | None = None,
+    tape: bytes | None = None,
+) -> dict[str, Any]:
     """Store a run. The trace arrives inline (rows or JSONL text); an overlay only as uploaded bytes.
 
     Never reads a path the caller names, so a request can't copy arbitrary local files into the vault.
@@ -117,15 +126,24 @@ def add_run(clip_dir: Path, spec: dict[str, Any], *, trace_text: str | None = No
             raise ValueError(f"overlay must be one of {', '.join(VIDEO_EXTS)}")
         overlay_name = f"overlay{ext}"
         (run_d / overlay_name).write_bytes(data)
+    tape_name = None
+    if tape:
+        # An engine tape of the run (sim-live records one, like a live recording): docs/REPLAY_FIDELITY.md.
+        tape_name = "engine_tape.jsonl.gz" if tape[:2] == b"\x1f\x8b" else "engine_tape.jsonl"
+        (run_d / tape_name).write_bytes(tape)
     doc = {
         "id": rid,
         "kind": kind,
         "label": str(spec.get("label") or spec.get("approach") or rid),
         "trace": "trace.jsonl",
         "overlay": overlay_name,
+        "tape": tape_name,
         "config": spec.get("config") if isinstance(spec.get("config"), dict) else {},
         "approach": spec.get("approach"),
         "experimentId": spec.get("experimentId"),
+        # How close to live this run is (docs/REPLAY_FIDELITY.md): exact | as-if-live | approximate.
+        "fidelity": spec.get("fidelity") if spec.get("fidelity") in ("exact", "as-if-live", "approximate") else None,
+        "from": spec.get("from") if isinstance(spec.get("from"), str) else None,
         "commits": spec.get("commits") if isinstance(spec.get("commits"), dict) else None,
         "createdAt": utc_now(),
     }

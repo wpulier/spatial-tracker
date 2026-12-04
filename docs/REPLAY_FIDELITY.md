@@ -1,0 +1,183 @@
+# Replay fidelity: replaying exactly what happened live
+
+A replay is only worth anything if it behaves like the live app. If it doesn't, an experiment ranks
+settings for a tracker nobody uses. This page covers how replays are made exact, what "exact" covers,
+how it's checked, and what we learned on the way. It's linked from [QA_STUDIES.md](QA_STUDIES.md).
+
+## The rule
+
+**A run says how close to live it is, and only runs that are provably live-equivalent rank settings.**
+
+| Fidelity | Run kind | What it is | When it's equal to live |
+| --- | --- | --- | --- |
+| **exact** | `tape-replay` | The recorded **engine tape** replayed through the same engine code, with settings changed or not | Always, for the same hand data. Checked byte for byte on every recording (`tape-replay.mjs check`) |
+| **as-if-live** | `sim-live` | The real app (Studio Gym or the app's `?simDataset=` driver) playing the recording in Chrome | Same models and engine as live; the frames are the recording's (compressed, and only the frames the recorder kept) |
+| **approximate** | `replay` | `eval-footage` offline: the hub runs a stand-in model and its own engine wiring | Not equal. Use it to screen models, never to rank settings |
+
+## The engine tape
+
+During every recording, `DualSessionRecorder` attaches an `EngineTapeRecorder` (`src/runtime/engine-tape.ts`)
+to the pipeline's gesture engine. Gym sim-live does the same. The tape holds:
+
+- **The engine's full state when recording starts.** The engine has usually been running for minutes by then,
+  and a fresh engine wouldn't behave like it (a test proves this).
+- **Every `update()` call's arguments:** hands with all landmarks, face, pose, timestamp, calibration,
+  uxProfile, mirror, aspect, and the app's hit context.
+  - Copied before the call, because the engine writes into the hands it's given.
+  - Unrounded: NaN, ±Infinity, -0, undefined and typed arrays are kept.
+  - Only the arguments that changed since the previous call are stored.
+- **A hash of each call's output**, so a replay can prove it reproduced every output, not only what reaches
+  the trace.
+- **Calls that change the engine outside `update()`:** `reset()` (session switches, camera stop),
+  `resetCategoryTransients()` (model switches) and `startNeutralCalibration()`.
+
+Each trace row gets `engineTick`, the tape index of the update that made the row's controls. It is null for
+frames published without an update. The engine-decided fields of a row are written by one function,
+`serializeControlsToTraceFields` (`src/react/datasets/trace-row.ts`), which both the recorder and the replay use.
+
+Files:
+- The recording's tape: `engine_tape.jsonl.gz` in the clip folder. Run `as-recorded` points at it.
+- A sim-live run's tape: `runs/<id>/engine_tape.jsonl.gz`.
+- Compression: a two-minute session is a few MB gzipped.
+
+## Checking it
+
+```sh
+node scripts/tape-replay.mjs check --clip <id> [--run as-recorded|sim-live-…] [--write]
+```
+
+This replays the tape through a fresh engine (state restored from the header) and rebuilds every trace row
+from the replayed outputs:
+- **EXACT:** every output hash matches and every row is byte-identical.
+- **DIVERGED:** it names the first row and field that differ.
+
+With `--write`, the verdict is stored as `runs/<run>/parity.json`.
+
+## Replaying a settings change
+
+```sh
+node scripts/tape-replay.mjs run --clip <id> --from <run> \
+  --changes '[{"path":"calibrationOverrides.pinchThreshold","value":0.065}]' --post
+```
+
+This replays the same hand data with the change and stores a `tape-replay` run (fidelity `exact`), which the
+hub grades like any run. It also reports how many engine outputs the change altered. **0 means the setting does
+nothing on this clip**, so it can't win or lose there.
+
+Recipe paths map onto the engine the way the live app maps them (`resolveStackRuntime` / `stackToUxProfile`):
+
+| Recipe path | Engine argument |
+| --- | --- |
+| `calibrationOverrides.X` | `calibration.X` |
+| `actionShapers.X` | `calibration.actionShapers.X` |
+| `interactionConfig.X` | `uxProfile.X` |
+| `actionBindings.A.enabled` | `uxProfile.enabledChannels.A` |
+| `actionBindings.A.primitiveId` | `uxProfile.bindings.A` |
+
+Refused, because they act before the engine and the tape holds what came out of them (they need sim-live):
+- Models: `modelOverrides`, `modelParamOverrides`, `calibrationOverrides.modelParams`.
+- What the models see: `calibrationOverrides.mirrorX`, `darkRoomBoost`, `edgeThreshold`, the grounding and VLM
+  prompts, `requestedSignals`, `stageCalibration`, `customYamnetClasses`.
+- Which subject's hands reach the engine: `operatorLockMode`, `maxSubjects`, `pinnedSubjectId`.
+- `minCutoffHz`, `betaSpeed` and `kinematicFilter` on a recording with body pose: the engine reads them, but
+  the pipeline also smooths pose with them before the engine. On hands-only recordings they replay exactly.
+
+The list is `UPSTREAM_CALIBRATION` and `POSE_SMOOTHING_CALIBRATION` in `src/runtime/engine-tape.ts`. **When
+the pipeline starts reading a new calibration key before the engine, add it there.**
+
+A settings replay is also refused when any trace row wasn't made by the browser's engine. With the hub's camera
+stream (`backend-stream`), the hub can compute gestures itself; those rows would keep their recorded controls
+under any setting. Recordings and sim-live always run the browser engine.
+
+## What "exact" covers, and what it can't
+
+- **Same settings: identical to live**, and proven per recording.
+- **Changed settings: identical to what the engine would have output for the same hand motion.** Two things
+  can't be replayed:
+  - **The person.** With different feedback, someone moves differently. No recording can know that.
+  - **The app's scene.** The hit context (what's under the pointer) is the one recorded live. If a setting
+    moves the pointer onto or off a grabbable object, the live app would have reported a different hover. The
+    Gym's hover only affects pinch-grab, and pinch-grab never engaged in sky-navigation.
+- **Different code: exact for that code.** `--root <checkout>` runs another checkout's engine on the same
+  tape, for code candidates.
+- **Model swaps: not exact from a recording.** The recording is compressed and keeps fewer frames than the
+  model saw live (the 2026-12-02 clip: 3,643 video frames vs 6,101 live engine updates). Measure a model
+  swap with sim-live, and compare it with sim-live of the current model on the same recording, not with the
+  live run.
+- **Recordings made before tapes (before 2026-12-03) have no tape.** Sim-live them once to make one. That
+  run's tape becomes the clip's exact reference for settings experiments. The reference is the app on the
+  recording, not the original session.
+
+## Proof it works (2026-12-03, scratch copy of the vault, Studio built from the branch)
+
+| Run | Recorded by | Rows | Result |
+| --- | --- | --- | --- |
+| `sim-live-tape` on the drag clip | Gym sim-live | 2,663 | **EXACT**: 2,663/2,663 rows byte-identical, 0 of 2,663 engine outputs differ |
+| `sim-live-tape2`, same clip, while a Gym recording ran on the same engine | Gym sim-live | 3,526 | **EXACT**: 3,526/3,526 |
+| A 36 s Gym recording (Rec Test, the clip as the source) | `DualSessionRecorder` | 1,128 | **EXACT**: 1,128/1,128 (rows before the video started were dropped, as live) |
+
+On the same tape, `pinchThreshold` 0.065 changed 2,025 of 2,663 outputs and `minCutoffHz` 0.8 changed 2,362.
+`deadzone` and `bimanualGraceMs` changed 0.
+
+## What we learned (keep adding)
+
+### 2026-12-03: building the tape
+
+- **Sim-live isn't repeatable; a tape is.** Two sim-live runs of the same clip with the same settings gave 2,663
+  vs 3,526 rows and 23% vs 28% time in pan. Browser timing decides which video frames the model sees. So
+  experiments replay one tape; they never compare separate sim-live runs.
+- **Production builds minify class names.** A browser tape's state said `ww` where Node says
+  `SelectablePointerFilter2D`. State is restored by position (every engine object sits at the same field path
+  in a fresh engine), never by class name. A test renames every class in a header to prove it.
+- **The engine writes into its inputs.** `update()` fills `pinchDistances`, `wristRollDeg` and
+  `fingerFlexionDeg` on the hands it's given, and overwrites `tremorHz`. The tape copies arguments before the
+  call.
+- **The engine is long-lived.** Recording doesn't reset it, so a tape that started from a fresh engine would
+  not match. The tape starts with a snapshot of its state.
+- **The app's hit context is replaced every frame, not mutated,** and it lags the engine by one frame (set in the
+  frame subscriber). Recording it per call by value captures exactly what the engine read.
+- **Chrome throttles a tab nobody is looking at.** Sim-live in a background automation tab crawled (600 rows in
+  several minutes) and ran at full speed whenever the tab was active. Keep the sim-live tab in front.
+
+### 2026-12-03: `tracker/gym/sky-navigation` (the drag clip)
+
+Offline replay disagreed with live; sim-live agreed. Same recipe for all three runs:
+
+| | Live | Sim-live | Offline replay |
+| --- | --- | --- | --- |
+| Time in pan (dragging) | 28% | 27% | **42%** |
+| Gold windows where "took hold" matches live | | 51/57 | 45/57 |
+| Pinch ratio, median | 0.45 | 0.46 | **0.15** |
+| Share of frames under 0.25 (pinching) | 35% | 34% | **65%** |
+| Palm centre vs sim-live, median distance | | | 0.004 |
+
+- The offline replay finds the hand in the same place but measures the finger gap far smaller, so it sees
+  pinches about twice as often. The cause is in how `eval-footage` builds the hand and wires the engine:
+  - its own `buildProfileConfig` (forces `mirrorX:false`, telescope channel defaults);
+  - no hit context;
+  - the hub's Python MediaPipe in place of the browser's.
+
+  It is not missing frames: sim-live used the same 30 fps recording and matched.
+- Six of fifteen configs in the first drag experiment couldn't change anything. Each replayed to the
+  baseline's exact trace:
+  - `deadzone`: only fist-drag pan reads it.
+  - `bimanualGraceMs`: only the two-hand skew guard reads it, capped at 75 ms, and the clip never has two
+    hands up.
+  - `grabThrow` / `close` channels: never active live.
+
+  **Rule: before an experiment, check that each knob changes the tape replay at all** (`changedUpdates > 0`).
+- The live recorder writes ~50 trace rows a second (one per engine update). The original video holds about
+  30 frames a second (MediaRecorder drops frames).
+
+### 2026-12-03: what "exact" may claim
+
+- **The first version accepted every `calibrationOverrides` key except the mirror and model params.** Reading
+  every place the pipeline uses calibration before the engine found 11 more (dark-room boost, operator lock,
+  max subjects, pinned subject, prompts, edge threshold and others). A replay "changing" them would have reported
+  the recorded outputs, or the engine reading a value nothing upstream honoured, as exact. They're refused now.
+  **Rule: a setting is tape-replayable only if nothing before the engine reads it.**
+- `minCutoffHz` and `betaSpeed` are read by the engine and by the pose smoothers before it. The drag clip has no
+  body pose, so they replay exactly there (2,362 and 2,288 of 2,663 outputs changed).
+- With the hub's camera stream, frames can carry the hub's own gesture controls and skip the browser engine.
+  None of the proven recordings had such rows (0 of 2,663 / 3,526 / 1,128).
+

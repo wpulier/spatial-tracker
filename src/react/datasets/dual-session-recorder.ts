@@ -8,10 +8,12 @@
  * Works across ALL Spatial Tracker sources (Webcam, Blackmagic SRT MJPEG, Apple ANE,
  * Phone QR WebRTC, and Recorded Clips) with zero leaks on unmount/disposal.
  */
-import type { SpatialStreamChannel } from "../../channel";
+import type { EngineTapeHandle, SpatialStreamChannel } from "../../channel";
+import { createTapeLineSink, type TapeLineSink } from "../../runtime/engine-tape";
 import { freshReadouts } from "../../core/readout";
 import type { SpatialFrame } from "../../protocol";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
+import { serializeFrameToTraceRow } from "./trace-row";
 
 export interface DualCaptureFlag {
   tMs: number;
@@ -26,6 +28,11 @@ export interface DualCaptureResult {
   /** What the person actually saw: the browser tab (or screen) they were looking at, if captured. */
   screenBlob?: Blob | null;
   liveTraceJsonl: string;
+  /**
+   * Engine tape (docs/REPLAY_FIDELITY.md): everything the gesture engine was given, so a replay reproduces
+   * this session exactly. Null when the channel has no engine to tape.
+   */
+  engineTape?: { blob: Blob; gzip: boolean; lines: number; updates: number } | null;
   frameCount: number;
   durationMs: number;
   width: number;
@@ -180,82 +187,7 @@ function drawCover(
   ctx.restore();
 }
 
-export function serializeFrameToTraceRow(
-  frame: SpatialFrame,
-  tMs: number,
-  flagged: boolean,
-  uniqueHandsTick?: number,
-): Record<string, unknown> {
-  const hands = (frame.hands ?? []).map((h) => ({
-    id: h.id,
-    handedness: h.handedness,
-    score: Number((h.score ?? 0).toFixed(3)),
-    cx: Number((h.palmCenter?.x ?? 0.5).toFixed(4)),
-    cy: Number((h.palmCenter?.y ?? 0.5).toFixed(4)),
-    pinchDistance: Number((h.pinchDistance ?? 0).toFixed(4)),
-    pinchRatio:
-      h.pinchRatio != null
-        ? Number(h.pinchRatio.toFixed(4))
-        : h.scaleNorm > 0.005
-          ? Number(((h.pinchDistance ?? 0) / h.scaleNorm).toFixed(4))
-          : null,
-    openness: Number((h.openness ?? 0).toFixed(3)),
-    inRestZone: h.inEngagementZone === false,
-  }));
-
-  const controls = frame.controls;
-  const activeChannel =
-    controls?.diagnostics?.activeChannel ?? controls?.connection?.channel ?? null;
-  const pinchActive = Boolean(
-    controls?.grabActive ||
-      controls?.gesture === "grab-pan" ||
-      controls?.gesture === "pinch-tap" ||
-      activeChannel === "pan",
-  );
-  const twoHandScaleActive = Boolean(
-    controls?.gesture === "two-hand-scale" || activeChannel === "zoom",
-  );
-
-  return {
-    seq: frame.frameSeq,
-    tMs: Number(tMs.toFixed(1)),
-    videoTimeSec: Number((tMs / 1000).toFixed(4)),
-    fps: frame.source?.fps ?? 0,
-    gesture: controls?.gesture ?? "idle",
-    activeChannel,
-    handsCount: hands.length,
-    uniqueHandsTick: uniqueHandsTick ?? frame.frameSeq,
-    subjectsCount: frame.subjects?.length ?? 0,
-    primarySubjectId: frame.primarySubjectId ?? null,
-    selectSeq: controls?.primaryTapSeq ?? 0,
-    deselectSeq: controls?.dismissSeq ?? 0,
-    connectionLabel: controls?.connection?.label ?? null,
-    connectionPhase: controls?.connection?.phase ?? null,
-    blockReason: controls?.diagnostics?.blockReason ?? null,
-    bimanualGraceActive: Boolean(controls?.diagnostics?.bimanualGraceActive),
-    pointerNorm: controls?.pointer
-      ? {
-          x: Number(controls.pointer.x.toFixed(4)),
-          y: Number(controls.pointer.y.toFixed(4)),
-        }
-      : null,
-    scaleDeltaLog: Number((controls?.scaleDeltaLog ?? 0).toFixed(5)),
-    activeEngines: frame.activeEngines ?? {},
-    hands,
-    controls: controls
-      ? {
-          gesture: controls.gesture,
-          activeChannel,
-          pinchActive,
-          twoHandScaleActive,
-          pointerX: Number((controls.pointer?.x ?? 0.5).toFixed(4)),
-          pointerY: Number((controls.pointer?.y ?? 0.5).toFixed(4)),
-          pinchStrength: Number((controls.pinchStrength ?? 0).toFixed(3)),
-        }
-      : null,
-    flagged,
-  };
-}
+export { serializeControlsToTraceFields, serializeFrameToTraceRow } from "./trace-row";
 
 export class DualSessionRecorder {
   private recording = false;
@@ -285,6 +217,8 @@ export class DualSessionRecorder {
   private rafId: number | null = null;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private unsubChannel: (() => void) | null = null;
+  private tape: EngineTapeHandle | null = null;
+  private tapeSink: TapeLineSink | null = null;
 
   constructor(private readonly opts: DualSessionRecorderOptions) {}
 
@@ -370,6 +304,12 @@ export class DualSessionRecorder {
     this.startScreen(mimeType);
     this.recording = true;
 
+    // Engine tape first, so it holds every engine call behind the rows below.
+    this.tapeSink = createTapeLineSink();
+    const sink = this.tapeSink;
+    this.tape = this.opts.channel.openEngineTape?.((line) => sink.write(line), { origin: this.opts.meta.origin, startedAtEpochMs: Date.now() }) ?? null;
+    if (!this.tape) this.tapeSink = null;
+
     // Subscribe directly to SpatialStreamChannel for zero-re-render per-frame trace capture
     let uniqueHandsTick = 0;
     let prevHandsSig = "";
@@ -387,6 +327,8 @@ export class DualSessionRecorder {
       }
       const tMs = Math.max(0, performance.now() - this.t0PerfMs);
       const row = serializeFrameToTraceRow(frame, tMs, this.pendingFlag, uniqueHandsTick);
+      // Which engine update made this frame's controls (frames published without one get null).
+      if (this.tape) row.engineTick = this.tape.lastUpdateTimestampMs === frame.timestampMs ? this.tape.lastUpdateIndex : null;
       // The app's own verdicts (core/readout.ts), newest per readout, frame-aligned with this row.
       const readouts = freshReadouts(performance.now());
       if (readouts.length) row.readout = readouts.length === 1 ? readouts[0] : readouts;
@@ -529,6 +471,11 @@ export class DualSessionRecorder {
     }
     this.unsubChannel?.();
     this.unsubChannel = null;
+    const tapeUpdates = this.tape?.updateCount ?? 0;
+    this.tape?.stop();
+    this.tape = null;
+    const tapeDone = this.tapeSink ? this.tapeSink.finish() : null;
+    this.tapeSink = null;
 
     const stopOne = (rec: MediaRecorder | null): Promise<void> =>
       new Promise((resolve) => {
@@ -578,10 +525,13 @@ export class DualSessionRecorder {
             this.screenEndedPerfMs === null ? null : Math.round(this.screenEndedPerfMs - (this.videoStartPerfMs ?? this.t0PerfMs)),
         }
       : { screenCaptured: false };
+    const tapeFile = tapeDone ? await tapeDone : null;
+    const engineTape = tapeFile ? { ...tapeFile, updates: tapeUpdates } : null;
     return {
       rawBlob,
       overlayBlob,
       screenBlob,
+      engineTape,
       liveTraceJsonl: traceLines.join("\n") + (traceLines.length ? "\n" : ""),
       frameCount: traceLines.length,
       durationMs: Math.round(durationMs),
@@ -597,6 +547,7 @@ export class DualSessionRecorder {
         height: this.height,
         mirrorX: this.opts.getMirrorX(),
         traceFrames: traceLines.length,
+        engineTape: engineTape ? { file: engineTape.gzip ? "engine_tape.jsonl.gz" : "engine_tape.jsonl", updates: engineTape.updates, lines: engineTape.lines } : null,
         userFlags: flags,
         ...screenMeta,
       },

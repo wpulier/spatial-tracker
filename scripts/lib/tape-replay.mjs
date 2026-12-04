@@ -1,0 +1,112 @@
+/**
+ * Engine-tape replay in Node (docs/REPLAY_FIDELITY.md): prove a run's tape reproduces its trace exactly,
+ * and replay the same tape with settings changes as "what the app would have done live".
+ */
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { loadTapeSdk } from "./load-sdk.mjs";
+
+export function readTapeText(file) {
+  const buf = fs.readFileSync(file);
+  return (buf[0] === 0x1f && buf[1] === 0x8b ? zlib.gunzipSync(buf) : buf).toString("utf8");
+}
+
+export function readTraceRows(file) {
+  return fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l));
+}
+
+/** A run's tape and trace files (run.json paths are relative to the run folder). */
+export function runFiles(clipDir, runId) {
+  const runDir = path.join(clipDir, "runs", runId);
+  const run = JSON.parse(fs.readFileSync(path.join(runDir, "run.json"), "utf8"));
+  const inside = (rel) => {
+    if (!rel) return null;
+    const p = path.resolve(runDir, rel);
+    if (!p.startsWith(path.resolve(clipDir) + path.sep)) throw new Error(`Run ${runId} points outside its clip: ${rel}`);
+    return fs.existsSync(p) ? p : null;
+  };
+  return { run, runDir, trace: inside(run.trace || "trace.jsonl"), tape: inside(run.tape) };
+}
+
+/**
+ * Replay `tapeText` (optionally with recipe `changes`) and rebuild every trace row that an engine update
+ * produced: the recorded row with the engine-decided fields replaced by the replay's, through the same
+ * serializer the recorder uses. Rows no update produced (engineTick null) are kept as recorded.
+ */
+export async function replayTapeTrace({ tapeText, rows, changes = null, root }) {
+  // A row no engine update made (the hub computed its gestures, backend-stream) would keep its recorded
+  // controls under any settings, so a settings replay of that recording can't be exact.
+  const untappedRows = rows.filter((r) => r.engineTick === undefined || r.engineTick === null).length;
+  if (changes?.length && untappedRows) {
+    throw new Error(
+      `${untappedRows} of ${rows.length} rows of this recording weren't made by the browser's gesture engine (the hub computed them), so a settings replay can't be exact. Sim-live it instead.`,
+    );
+  }
+  const sdk = await loadTapeSdk(root);
+  const lines = sdk.parseEngineTape(tapeText);
+  const fieldsAt = new Map();
+  const hashes = [];
+  const patch = changes?.length ? (p) => sdk.applyRecipeChanges(p, changes) : undefined;
+  const res = sdk.replayEngineTape(lines, {
+    patch,
+    onTick: (t) => {
+      fieldsAt.set(t.i, sdk.serializeControlsToTraceFields(t.controls));
+      hashes.push({ i: t.i, recorded: t.recordedHash, now: sdk.controlsHash(t.controls) });
+    },
+  });
+  let missing = 0;
+  let untapped = 0;
+  const out = rows.map((row) => {
+    if (row.engineTick === undefined || row.engineTick === null) {
+      untapped++;
+      return row;
+    }
+    const f = fieldsAt.get(row.engineTick);
+    if (!f) {
+      missing++;
+      return row;
+    }
+    return { ...row, ...f };
+  });
+  const changedUpdates = hashes.filter((h) => h.recorded !== h.now).length;
+  return { header: lines[0], result: res, rows: out, missing, untapped, changedUpdates, updates: hashes.length };
+}
+
+/** Byte-for-byte check: does the tape reproduce the recorded trace? */
+export async function checkParity({ tapeText, rows, root }) {
+  const r = await replayTapeTrace({ tapeText, rows, root });
+  let same = 0;
+  let firstDiff = null;
+  let withTick = 0;
+  for (let k = 0; k < rows.length; k++) {
+    if (rows[k].engineTick === undefined || rows[k].engineTick === null) continue;
+    withTick++;
+    const a = JSON.stringify(rows[k]);
+    const b = JSON.stringify(r.rows[k]);
+    if (a === b) same++;
+    else if (!firstDiff) {
+      const field = Object.keys(rows[k]).find((key) => JSON.stringify(rows[k][key]) !== JSON.stringify(r.rows[k][key]));
+      firstDiff = { row: k, seq: rows[k].seq, videoTimeSec: rows[k].videoTimeSec, field, live: rows[k][field], replay: r.rows[k][field] };
+    }
+  }
+  const exact = r.result.mismatches === 0 && r.missing === 0 && withTick > 0 && same === withTick;
+  return {
+    status: exact ? "exact" : withTick === 0 ? "no-engine-rows" : "diverged",
+    updates: r.result.updates,
+    events: r.result.events,
+    outputMismatches: r.result.mismatches,
+    firstOutputMismatch: r.result.firstMismatch,
+    rows: rows.length,
+    rowsFromEngine: withTick,
+    rowsIdentical: same,
+    rowsWithoutEngine: r.untapped,
+    rowsMissingFromTape: r.missing,
+    firstDiff,
+    tapeMeta: r.header?.meta ?? null,
+  };
+}
