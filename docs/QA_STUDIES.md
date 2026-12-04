@@ -285,6 +285,24 @@ The arena check requires both "The person said what it should feel like and what
 - **Metrics a scorer doesn't report.** For example, telescope's goal file checks `softPalmRejectionRate`, which the gesture-events scorer doesn't report.
 - **Existing app studies, telescope's included, have no win drafted yet.** Until one is confirmed, their results are exploratory.
 
+## 2¾. Where we started, where we ended up
+
+A study exists to get from a starting point to a measurably better one. The study keeps both ends and everything in between, so the answer at the end is a before-and-after on the same footage, not a memory.
+
+- **The start** (`study.json` `start`) is written once, when the first recording lands (or on first view for an older study). It holds the settings and gestures that recording ran with: its saved defaults (`savedRecipe`) for a Gym recording, else its live settings, plus a fingerprint. It's never rewritten, and it's the rollback point.
+- **Every promotion is logged with each setting's old and new value** (`promoted` events). The journey (`record.json` `journey`) is the start plus those changes: what changed, when, from which run, and how now differs from the start. It shows in the System tab under "Where we started, where we are".
+- **The end check:** an experiment with `"vsStart": true` also replays the start's settings ("Where we started") on the same tapes. Run it on the first recordings made after a promotion, and the result is the before-and-after on footage the change never saw.
+
+**To the end of a study:**
+1. The start is recorded.
+2. Issues are in the person's words.
+3. Fresh footage is recorded for a request.
+4. The measurements are locked.
+5. A result is judged by them on fresh footage.
+6. The person says yes, and the change is promoted (the journey shows it).
+7. A live recording on the new defaults replays EXACT, proving the live build applies them.
+8. A `vsStart` experiment on that recording gives where we started against where we ended up.
+
 ## 3. Runs: what the app did, graded against gold
 
 Gold says what *should* have happened. A **run** says what the app actually did on the same footage. The two stay apart: gold never reads a run, and runs are only scored once a person has locked the gold labels.

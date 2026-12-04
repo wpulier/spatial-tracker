@@ -258,6 +258,14 @@ class TestArena(unittest.TestCase):
         self.assertIn("already match", again["error"])
         log = (sd / "log.jsonl").read_text()
         self.assertIn("Promoted run exp-release into Gym solo scenario 'solo-hands'", log)
+        # The study keeps where it started (its first recording's saved defaults) and every promoted change.
+        j = self._call(port, "GET", f"{GYM}/record.json")["journey"]
+        self.assertEqual(j["start"]["fromRecording"], cid)
+        self.assertEqual(j["startGestures"]["select"], "pinch-down")
+        self.assertEqual([(c["path"], c["from"], c["to"]) for c in j["changes"]], [("actionBindings.select.primitiveId", "pinch-down", "pinch-release")])
+        self.assertEqual(j["diff"], [{"path": "actionBindings.select.primitiveId", "start": "pinch-down", "now": "pinch-release"}])
+        self.assertFalse(j["same"])
+        self.assertIn("Where we started, where we are", (sd / "index.html").read_text())
 
     def _get_bytes(self, port: int, path: str) -> tuple[int, str, bytes]:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)

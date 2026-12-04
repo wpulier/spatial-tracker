@@ -848,6 +848,8 @@ class DatasetHttpApi:
             return res
         what = "; ".join(f"{c['path']}: {json.dumps(c['from'])} → {json.dumps(c['to'])}" for c in res["changes"])
         append_log(d, "note", text=f"Promoted run {run_id} into {describe(target)}: {what}." + (" Forced past: " + "; ".join(blockers) if blockers else ""), by=by or "promote")
+        # Structured too: the study's journey (where it started, where it is now) is built from these.
+        append_log(d, "promoted", runId=run_id, target=describe(target), changes=[{"path": c["path"], "from": c["from"], "to": c["to"]} for c in res["changes"]], forced=bool(blockers), by=by or "promote")
         self._emit_log("info", "promoted", f"{describe(target)} ← {run_id}: {what}")
         return {"ok": True, "target": target, "label": describe(target), "changes": res["changes"], "forcedPast": blockers}
 

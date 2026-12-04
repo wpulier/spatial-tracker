@@ -207,6 +207,17 @@ async function runExperiment(o) {
   clips.splice(0, clips.length, ...chosen);
 
   const configs = expandExperiment(spec, baselineRecipe);
+  // "vsStart": also replay the settings the study started from, so the end can be compared with the start
+  // on the same footage (docs/QA_STUDIES.md › Where we started, where we ended up).
+  if (spec.vsStart) {
+    if (!study.start?.recipe) throw new Error(`Study ${o.study} has no recorded start yet (it's taken from its first recording).`);
+    const recipe = JSON.parse(JSON.stringify(baselineRecipe));
+    for (const [section, value] of Object.entries(study.start.recipe)) {
+      recipe[section] = value && typeof value === "object" && !Array.isArray(value) ? { ...(recipe[section] || {}), ...JSON.parse(JSON.stringify(value)) } : value;
+    }
+    const changes = recipeDiff(baselineRecipe, recipe).map(({ path: q, value }) => ({ path: q, value, axis: "start" }));
+    configs.push({ id: "where-we-started", label: `Where we started (${study.start.sha})`, changes, recipe, bindingChanges: {} });
+  }
   // Settings experiments replay each clip's engine tape exactly (docs/REPLAY_FIDELITY.md). The offline
   // replay only runs when an experiment asks for it ("engine": "replay"), and it never promotes.
   if (!spec.engine || spec.engine === "tape") {
