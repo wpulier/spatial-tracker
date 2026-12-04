@@ -30,6 +30,8 @@ from .runs import add_run, check_tape_parity, list_runs, score_all_runs, score_r
 from .scenario_defaults import current_defaults, describe, promote_into, valid_target
 from .studies import (
     add_request,
+    save_feel,
+    win_feedback,
     confirm_win,
     save_win,
     attach_to_request,
@@ -641,8 +643,10 @@ class DatasetHttpApi:
         if tail == ["win"]:
             from .win import summary as win_summary
 
+            from .studies import open_win_feedback
+
             doc = load_study(d) or {}
-            handler._send_json({"ok": True, **win_summary(doc.get("win"), doc.get("scorer"))})
+            handler._send_json({"ok": True, **win_summary(doc.get("win"), doc.get("scorer"), doc.get("feel"), doc.get("question")), "openFeedback": open_win_feedback(doc.get("win"))})
             return True
         if tail == ["defaults"]:
             res = self._study_defaults(d)
@@ -701,7 +705,13 @@ class DatasetHttpApi:
                 return True
             action = parts[3]
             result: dict[str, Any]
-            if action == "win" and len(parts) == 4:
+            if action == "feel" and len(parts) == 4:
+                result = {"feel": save_feel(d, body, by=by)}
+            elif action == "win" and len(parts) == 5 and parts[4] == "feedback":
+                result = {"feedback": win_feedback(d, text=str(body.get("text") or ""), by=by)}
+            elif action == "win" and len(parts) == 5 and parts[4] == "lock":
+                result = {"win": confirm_win(d, by=by, sha=str(body.get("sha") or ""))}
+            elif action == "win" and len(parts) == 4:
                 result = {"win": save_win(d, body, by=by)}
             elif action == "win" and len(parts) == 5 and parts[4] == "confirm":
                 result = {"win": confirm_win(d, by=str(body.get("by") or ""), sha=str(body.get("sha") or ""))}
@@ -813,8 +823,8 @@ class DatasetHttpApi:
             blockers.append(f"that result was withdrawn ({withdrawn.get('reason')})")
         # Judged by the win a person confirmed, and the same win still stands.
         cur_win = rec.get("win") or {}
-        if cur_win.get("status") != "confirmed":
-            blockers.append("the study's win (what counts as better) isn't confirmed by a person")
+        if cur_win.get("status") != "confirmed" or cur_win.get("openFeedback"):
+            blockers.append("the study's measurements (what counts as better) aren't locked, or the person said they aren't what they meant")
         elif not (entry or {}).get("winConfirmed") or (entry or {}).get("winSha") != cur_win.get("sha"):
             blockers.append("this result wasn't judged by the study's current confirmed win; re-run the experiment")
         if not rec["readiness"].get("arenaReady"):

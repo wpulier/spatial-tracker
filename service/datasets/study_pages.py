@@ -170,24 +170,66 @@ def replay_check(rec: dict[str, Any]) -> tuple[str, str] | None:
 
 WIN_STATE = {
     "none": ("wait", "Not stated yet"),
-    "draft": ("wait", "Drafted, not confirmed yet"),
-    "confirmed": ("ok", "Confirmed"),
-    "changed": ("bad", "Changed since it was confirmed"),
+    "draft": ("wait", "Drafted, not locked yet"),
+    "confirmed": ("ok", "Locked"),
+    "changed": ("bad", "Changed since it was locked"),
 }
 
 
+def _post_script(btn: str, url: str, build: str, ok: str) -> str:
+    """A small form posting JSON to the hub: `build` is a JS expression for the body (or null to stop), `ok` runs on success."""
+    return (
+        "<script>(function(){var b=document.getElementById(" + json.dumps(btn) + ");if(!b)return;"
+        + "try{var w=document.querySelector('[data-who]');if(w&&!w.value)w.value=localStorage.getItem('gold-labeller')||'';}catch(e){}"
+        + "b.onclick=async function(){var m=document.getElementById(" + json.dumps(btn + "Msg") + ");var body=(function(){" + build + "})();if(!body)return;"
+        + "try{var r=await fetch(" + json.dumps(url) + ",{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});var j=await r.json();"
+        + "if(j.ok){try{if(body.by&&!/^agent:/.test(body.by))localStorage.setItem('gold-labeller',body.by);}catch(e){}" + ok + "}else{m.textContent=j.error||'Not saved.';}}"
+        + "catch(e){m.textContent='The hub is not answering: '+e;}};})();</script>"
+    )
+
+
 def win_section(doc: dict[str, Any], w: dict[str, Any] | None, step: dict[str, Any] | None = None) -> str:
-    """What counts as a win: the sentence, who confirmed it, Confirm for a person; the measurements and rules folded."""
-    w = w or {"status": "none", "plain": "Not stated yet.", "rows": [], "judging": [], "facts": [], "notJudged": []}
-    cls, label = WIN_STATE.get(w["status"], ("wait", w["status"]))
-    who = ""
-    if w.get("confirmed") and w["status"] == "confirmed":
-        who = f"by {w['confirmed'].get('by')}, {when(w['confirmed'].get('at'))}"
-    elif w.get("draftedBy"):
-        who = f"drafted by {w['draftedBy']}, {when(w.get('draftedAt'))}"
-    head = '<section class="section step" id="win">' + step_head(step, "What counts as a win", "Every experiment here is judged by this. Only a person can confirm it.")
+    """How we'll know it's better: each thing the person said, and what the agent measures for it. The agent locks
+    the measurements before any result; the person can say they're not what they meant. The exact rules fold away."""
+    w = w or {"status": "none", "plain": "Not stated yet.", "rows": [], "judging": [], "facts": [], "notJudged": [], "byPain": []}
+    head = '<section class="section step" id="win">' + step_head(step, "How we'll know it's better", "What the agent measures for each thing you said. It's locked before any result, so it can't be moved to fit one.")
     if w["status"] == "none":
-        return head + '<p class="muted">Not stated yet. The agent drafts it from the goal, then you confirm it here.</p></section>'
+        return head + '<p class="muted">Once you\'ve said what it should feel like and what\'s wrong now, the agent turns your words into measurements here.</p></section>'
+    groups = []
+    for g in w.get("byPain") or []:
+        if g.get("unlinked"):
+            said = '<p class="said muted">Not from anything you said yet</p>'
+        elif g.get("fromQuestion"):
+            said = '<p class="said"><span class="muted">From the study\'s question:</span> “' + esc(g["said"]) + "”</p>"
+        else:
+            said = '<p class="said"><span class="muted">You said:</span> “' + esc(g["said"]) + "”</p>"
+        ms = "".join("<li>" + esc(m) + "</li>" for m in g["measures"]) or '<li class="muted">Nothing measured for this yet.</li>'
+        groups.append('<div class="map">' + said + '<ul class="measures">' + ms + "</ul></div>")
+    out = head + "".join(groups)
+    if w.get("kept"):
+        out += '<p class="kept">And none of these may get worse: ' + esc(", ".join(w["kept"])) + ".</p>"
+    fb = w.get("openFeedback") or []
+    if w["status"] == "confirmed" and not fb:
+        c = w.get("confirmed") or {}
+        out += '<p class="small"><span class="state ok">Locked</span> <span class="muted">by ' + esc(c.get("by")) + ", " + esc(when(c.get("at"))) + ", before any result.</span></p>"
+    elif fb:
+        out += '<p class="small"><span class="state wait">Being redrafted</span> <span class="muted">You said: “' + esc(fb[-1]["text"]) + "”</span></p>"
+    else:
+        out += '<p class="small"><span class="state wait">Not locked yet</span> <span class="muted">The agent locks these before the experiment runs.</span></p>'
+    ref = doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"]
+    out += (
+        '<details class="fold"><summary>Not what you meant? Tell the agent</summary><div class="form">'
+        + '<textarea id="fbText" rows="2" placeholder="What matters to you that this misses, or gets wrong"></textarea>'
+        + '<div class="confirm-row"><input data-who id="fbWho" placeholder="Your name" aria-label="Your name"><button id="fb">Send</button><span class="muted small" id="fbMsg"></span></div></div></details>'
+        + _post_script(
+            "fb",
+            HUB + "/api/studies/" + ref + "/win/feedback",
+            "var t=document.getElementById('fbText').value.trim(),who=document.getElementById('fbWho').value.trim();"
+            "if(!t){document.getElementById('fbMsg').textContent='Say what isn\\'t right first.';return null;}"
+            "if(!who){document.getElementById('fbMsg').textContent='Type your name first.';return null;}return {text:t,by:who};",
+            "location.reload();",
+        )
+    )
     rows = "".join(
         "<tr><td>" + ("Must get better" if r["role"] == "target" else "Must not get worse") + "</td><td><b>" + esc(r["label"]) + "</b>"
         + ('<div class="muted small">' + esc(r.get("means") or "") + "</div>" if r.get("means") else "")
@@ -196,29 +238,51 @@ def win_section(doc: dict[str, Any], w: dict[str, Any] | None, step: dict[str, A
         for r in w["rows"]
     )
     judging = "".join("<li>" + esc(x) + "</li>" for x in (w.get("judging") or []) + (w.get("facts") or []))
-    not_judged = ", ".join(w.get("notJudged") or [])
-    out = head + '<p class="win-sentence">' + esc(w["plain"]) + "</p>"
-    out += '<p class="small"><span class="state ' + cls + '">' + esc(label) + '</span> <span class="muted">' + esc(who) + "</span></p>"
-    if w["status"] != "confirmed":
-        ref = doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"]
-        out += (
-            '<div class="confirm-row"><input id="winWho" placeholder="Your name" aria-label="Your name">'
-            + '<button class="primary" id="winConfirm">Confirm this win</button><span class="muted small" id="winMsg">'
-            + "Want something changed? Tell your agent. It redrafts, and you confirm again.</span></div>"
-            + "<script>(function(){var b=document.getElementById('winConfirm');if(!b)return;"
-            + "try{document.getElementById('winWho').value=localStorage.getItem('gold-labeller')||'';}catch(e){}"
-            + "b.onclick=async function(){var who=document.getElementById('winWho').value.trim();var m=document.getElementById('winMsg');"
-            + "if(!who){m.textContent='Type your name first.';return;}"
-            + "try{var r=await fetch(" + json.dumps(HUB + "/api/studies/" + ref + "/win/confirm") + ",{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({by:who,sha:" + json.dumps(w.get("sha")) + "})});"
-            + "var j=await r.json();if(j.ok){try{localStorage.setItem('gold-labeller',who);}catch(e){}location.reload();}else{m.textContent=j.error||'Not confirmed.';}}"
-            + "catch(e){m.textContent='The hub is not answering: '+e;}};})();</script>"
-        )
-    out += '<details class="fold"><summary>What each measurement means, and how it is judged</summary>'
+    out += '<details class="fold"><summary>The exact rules (for agents)</summary><p class="muted small">' + esc(w["plain"]) + "</p>"
     if w.get("why"):
-        out += '<p class="muted small">Why this win: ' + esc(w["why"]) + "</p>"
+        out += '<p class="muted small">Why: ' + esc(w["why"]) + "</p>"
     out += "<table><tr><th>Role</th><th>Measurement</th><th>Counts as</th></tr>" + rows + '</table><ul class="plain" style="margin-top:14px">' + judging + "</ul>"
-    out += ('<p class="muted small">Measured but not judged: ' + esc(not_judged) + ".</p>" if not_judged else "")
+    out += ('<p class="muted small">Measured but not judged: ' + esc(", ".join(w.get("notJudged") or [])) + ".</p>" if w.get("notJudged") else "")
     out += ('<p class="muted small">Fingerprint ' + esc(w.get("sha")) + "</p>" if w.get("sha") else "") + "</details>"
+    return out + "</section>"
+
+
+def goal_section(doc: dict[str, Any], feel: dict[str, Any] | None, step: dict[str, Any] | None) -> str:
+    """The goal in the person's words: what they're trying to find out, what the ideal interaction feels like, and
+    what's wrong now (each with how much it bothers them). Written here by the person, never for them."""
+    feel = feel or {}
+    ref = doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"]
+    out = '<section class="section step" id="goal">' + step_head(step, "Goal")
+    out += '<p class="goal-q">' + esc(doc["question"]) + "</p>"
+    ideal = feel.get("ideal") or ""
+    src = (' <span class="muted small">(quoted from ' + esc(feel["idealSource"]) + ")</span>") if feel.get("idealSource") else ""
+    out += '<h3>When it works, it should feel like</h3>'
+    out += '<textarea id="ideal" rows="3" placeholder="Describe the interaction when it\'s perfect: what you do, and what happens">' + esc(ideal) + "</textarea>" + src
+    out += "<h3>What's wrong with it now</h3>"
+    pains = feel.get("pains") or []
+    if pains:
+        out += '<ul class="pains">' + "".join(
+            '<li data-pain="' + esc(p.get("id")) + '" data-source="' + esc(p.get("source") or "") + '"><p class="said">“<span class="ptext">' + esc(p.get("text")) + "</span>”"
+            + ('<span class="muted small"> from ' + esc(p["source"]) + "</span>" if p.get("source") else "") + "</p>"
+            + '<label class="muted small">Bothers you <select data-bothers><option value="">how much?</option>'
+            + "".join('<option' + (" selected" if p.get("bothers") == b else "") + ">" + b + "</option>" for b in ("a lot", "some", "a little"))
+            + '</select></label> <label class="muted small"><input type="checkbox" data-drop> no longer a problem</label></li>'
+            for p in pains
+        ) + "</ul>"
+    out += '<textarea id="morePains" rows="2" placeholder="' + ("Anything else that\'s wrong? One per line." if pains else "What\'s wrong with it now? One thing per line.") + '"></textarea>'
+    out += '<div class="confirm-row"><input data-who id="feelWho" placeholder="Your name" aria-label="Your name"><button class="primary" id="feel">Save</button><span class="muted small" id="feelMsg">Your words, as you\'d say them. The agent turns them into measurements.</span></div>'
+    if doc.get("success"):
+        out += '<p class="muted small" style="margin-top:14px">The study\'s question and its "good looks like" line: ' + esc(doc["success"]) + "</p>"
+    out += _post_script(
+        "feel",
+        HUB + "/api/studies/" + ref + "/feel",
+        "var who=document.getElementById('feelWho').value.trim();if(!who){document.getElementById('feelMsg').textContent='Type your name first.';return null;}"
+        "var pains=[];document.querySelectorAll('.pains li').forEach(function(li){if(li.querySelector('[data-drop]').checked)return;"
+        "pains.push({id:li.dataset.pain,text:li.querySelector('.ptext').textContent,bothers:li.querySelector('[data-bothers]').value||null,source:li.dataset.source||null});});"
+        "document.getElementById('morePains').value.split('\\n').map(function(x){return x.trim();}).filter(Boolean).forEach(function(t){pains.push({text:t});});"
+        "return {ideal:document.getElementById('ideal').value.trim(),pains:pains,by:who};",
+        "location.reload();",
+    )
     return out + "</section>"
 
 
@@ -858,10 +922,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
         turn += '<p class="muted small">The agent is on: ' + esc("; ".join(str(s["todo"]).lower() for s in agent)) + ".</p>"
     turn += "</section>"
 
-    goal = '<section class="section step" id="goal">' + step_head(step.get("goal"), "Goal") + '<p class="goal-q">' + esc(doc["question"]) + "</p>"
-    if doc.get("success"):
-        goal += '<p class="muted">Good looks like: ' + esc(doc["success"]) + "</p>"
-    goal += "</section>"
+    goal = goal_section(doc, rec.get("feel"), step.get("goal"))
 
     # Footage: what to record, and what's been recorded (and whether it replays exactly like live).
     open_reqs = [r for r in rec["requests"] if r["state"] != "closed"]
@@ -1072,9 +1133,11 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "",
         f"**{WIN_STATE.get((rec.get('win') or {}).get('status', 'none'), ('', 'Not stated yet'))[1]}.** " + str((rec.get("win") or {}).get("plain") or "Not stated yet."),
         "",
-        "Experiments are judged by the confirmed win (fingerprint logged as `winSha`). Draft or redraft it with",
-        f"`curl -s -X POST {api}/win -H 'content-type: application/json' -d '{{\"targets\": [...], \"guards\": [...], \"why\": \"...\", \"by\": \"agent:<name>\"}}'`;",
-        "only the person confirms it, on the study page. Metric meanings: `scripts/lib/scorers/metrics/<scorer>.json`.",
+        "Start from the person's words (`feel`: the ideal interaction and their pain points; quote them, never write them).",
+        "Turn each pain point into measurements and lock them before any result; the person only pushes back. Experiments",
+        "are judged by the locked measurements (fingerprint logged as `winSha`):",
+        f"`curl -s -X POST {api}/win -d '{{\"targets\": [{{\"metric\": \"...\", \"pain\": \"p1\"}}], \"guards\": [...], \"why\": \"...\", \"by\": \"agent:<name>\"}}'`, then",
+        f"`curl -s -X POST {api}/win/lock -d '{{\"by\": \"agent:<name>\", \"sha\": \"<from GET {api}/win>\"}}'`. Metric meanings: `scripts/lib/scorers/metrics/<scorer>.json`.",
         "",
         "## Rules",
         "",

@@ -386,6 +386,87 @@ EXPERIMENT_FIELDS = (
 )
 
 
+BOTHERS = ("a lot", "some", "a little")
+
+
+def save_feel(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """The person's own words (docs/QA_STUDIES.md › What counts as a win): what the ideal interaction feels like,
+    and what's wrong with it now (pain points, with how much each bothers them). The person types them on the
+    study page, or an agent quotes them verbatim from something the person said (a recording's "what felt wrong",
+    the chat) with `saidBy` and a `source` for each. Nobody writes them for the person. Keys left out keep their
+    current value; pain points keep their ids, so measurements that cite them stay linked."""
+    from .clip_status import _is_person
+
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    person = _is_person(by)
+    said_by = str(body.get("saidBy") or "").strip()
+    if not person and not (str(by).startswith("agent:") and _is_person(said_by)):
+        raise ValueError("The person writes these, or an agent quotes them word for word with saidBy (the person) and a source")
+    prev = doc.get("feel") if isinstance(doc.get("feel"), dict) else {}
+    feel = dict(prev)
+    if "ideal" in body:
+        ideal = str(body.get("ideal") or "").strip()
+        if ideal and not person and not str(body.get("idealSource") or "").strip():
+            raise ValueError("Quoting the person's ideal needs idealSource (where they said it)")
+        feel["ideal"] = ideal or None
+        feel["idealSource"] = None if person else (str(body.get("idealSource") or "").strip() or None)
+    if "pains" in body:
+        old_ids = {str(p.get("id")) for p in prev.get("pains") or [] if isinstance(p, dict)}
+        used: set[str] = set()
+        pains = []
+        for raw in body.get("pains") or []:
+            item = {"text": raw} if isinstance(raw, str) else dict(raw or {})
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            source = str(item.get("source") or "").strip() or None
+            if not person and not source:
+                raise ValueError("Quoting the person's pain point needs a source (where they said it)")
+            pid = str(item.get("id") or "").strip()
+            if not pid or pid in used:
+                n = 1
+                while f"p{n}" in used or f"p{n}" in old_ids:
+                    n += 1
+                pid = f"p{n}"
+            used.add(pid)
+            pains.append({"id": pid, "text": text, "bothers": item.get("bothers") if item.get("bothers") in BOTHERS else None, "source": source})
+        feel["pains"] = pains
+    feel["by"] = said_by if not person else str(by).strip()
+    feel["via"] = None if person else by
+    feel["at"] = utc_now()
+    doc["feel"] = feel
+    _write_study_doc(d, doc)
+    append_log(d, "feel_saved", ideal=feel.get("ideal"), pains=[p["text"] for p in feel.get("pains") or []], by=by or None, saidBy=said_by or None)
+    return feel
+
+
+def win_feedback(d: Path, *, text: str, by: str) -> dict[str, Any]:
+    """The person says the measurements aren't what they meant. The agent's turn: redraft, then lock again."""
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("Say what isn't right")
+    win = doc.get("win")
+    if not isinstance(win, dict) or not win.get("targets"):
+        raise ValueError("There are no measurements yet: change what you wrote above instead")
+    entry = {"text": text, "by": str(by or "").strip() or None, "at": utc_now()}
+    win.setdefault("feedback", []).append(entry)
+    _write_study_doc(d, doc)
+    append_log(d, "win_feedback", text=text, by=entry["by"])
+    return entry
+
+
+def open_win_feedback(win: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Feedback no redraft has answered yet (each redraft answers everything said before it)."""
+    if not isinstance(win, dict):
+        return []
+    return [f for f in win.get("feedback") or [] if not f.get("answeredBy")]
+
+
 def save_win(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
     """Draft (or redraft) what counts as a win (service/datasets/win.py). Any change needs a person's
     confirmation again; the old and new sentences are both logged."""
@@ -397,8 +478,14 @@ def save_win(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
     cat = W.catalog(doc.get("scorer"))
     content = W.normalize(body, cat)
     before = doc.get("win") if isinstance(doc.get("win"), dict) else None
+    pains = {str(p.get("id")) for p in (doc.get("feel") or {}).get("pains") or [] if isinstance(p, dict)}
+    for item in content["targets"] + content["guards"]:
+        if item.get("pain") and item["pain"] not in pains:
+            raise ValueError(f"'{item['metric']}' cites pain point {item['pain']}, which the person hasn't given")
     new = {
         **content,
+        # A redraft answers everything the person said before it.
+        "feedback": [{**f, "answeredBy": f.get("answeredBy") or W.win_sha(content)} for f in (before or {}).get("feedback") or []],
         "why": str(body.get("why") or "").strip() or None,
         "draftedBy": by or None,
         "draftedAt": utc_now(),
@@ -415,7 +502,9 @@ def save_win(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
 
 
 def confirm_win(d: Path, *, by: str, sha: str) -> dict[str, Any]:
-    """A person confirms the win they were shown (its fingerprint must still be the current one)."""
+    """Lock the measurements before any result, so they can't be moved after seeing one. The agent locks them
+    once they come from the person's own words (every target cites one of their pain points, or the study's
+    question) and the person has no open "that's not what I meant"; a person may lock them too."""
     from . import win as W
     from .clip_status import _is_person
 
@@ -424,14 +513,24 @@ def confirm_win(d: Path, *, by: str, sha: str) -> dict[str, Any]:
         raise KeyError("No such study")
     cur = doc.get("win")
     if W.status(cur) == "none":
-        raise ValueError("There's no win to confirm yet: draft one first")
-    if not _is_person(by):
-        raise ValueError("Only a person can confirm what counts as a win (give your name; agents draft it)")
+        raise ValueError("There are no measurements to lock yet: draft them first")
+    who = str(by or "").strip()
+    if not _is_person(who):
+        if not who.startswith("agent:") or len(who) <= len("agent:"):
+            raise ValueError("Lock as a person's name or as agent:<name>")
+        feel = doc.get("feel") or {}
+        if not feel.get("pains"):
+            raise ValueError("The person hasn't said what's wrong now: ask them before locking the measurements")
+        unlinked = [t["metric"] for t in cur["targets"] if not t.get("pain") and t.get("from") not in ("question", "success")]
+        if unlinked:
+            raise ValueError(f"Every target must come from the person's words: cite a pain point (pain) or the question (from) for {', '.join(unlinked)}")
+    if open_win_feedback(cur):
+        raise ValueError("The person said the measurements aren't what they meant: redraft them first")
     if str(sha or "") != W.win_sha(cur):
-        raise ValueError("The win changed since this page was loaded: reload and read it again before confirming")
-    cur["confirmed"] = {"by": str(by).strip(), "at": utc_now(), "sha": W.win_sha(cur)}
+        raise ValueError("The measurements changed since this was read: read them again before locking")
+    cur["confirmed"] = {"by": who, "at": utc_now(), "sha": W.win_sha(cur)}
     _write_study_doc(d, doc)
-    append_log(d, "win_confirmed", sha=cur["confirmed"]["sha"], plain=W.plain(cur, W.catalog(doc.get("scorer"))), by=cur["confirmed"]["by"])
+    append_log(d, "win_confirmed", sha=cur["confirmed"]["sha"], plain=W.plain(cur, W.catalog(doc.get("scorer"))), by=who)
     return cur
 
 
@@ -630,6 +729,8 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
 
     sc = study_context(doc)
     win_state = win_status(doc.get("win"))
+    feel = doc.get("feel") if isinstance(doc.get("feel"), dict) else {}
+    feel_ok = bool(feel.get("ideal")) and bool(feel.get("pains"))
     valid = [c for c in clips if c["status"]["status"] == "VALID"]
     drafts = [c for c in clips if c["status"]["status"] != "VALID" and c["status"]["labelMode"] != "unlabeled"]
     unlabeled = [c for c in clips if c["status"]["labelMode"] == "unlabeled"]
@@ -704,17 +805,24 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
             else None,
         },
         {
+            "id": "feel",
+            "required": True,
+            "ok": feel_ok,
+            "label": "The person said what it should feel like and what's wrong now",
+            "next": None if feel_ok else "Ask the person on the study page: what should the ideal interaction feel like, and what's wrong with it now?",
+        },
+        {
             "id": "win",
             "required": True,
             "ok": win_state == "confirmed",
-            "label": "What counts as a win is stated and confirmed by a person",
+            "label": "Their words are turned into measurements, locked before any result",
             "next": None
             if win_state == "confirmed"
-            else "An agent drafts it from the goal (POST .../win); the person reads and confirms it on the study page."
+            else "Draft the measurements from the person's pain points (POST .../win, each target citing one), then lock them (POST .../win/confirm as agent:<name>)."
             if win_state == "none"
-            else "The person reads and confirms it on the study page."
+            else "Lock the measurements before any result (POST .../win/confirm as agent:<name>)."
             if win_state == "draft"
-            else "It changed since it was confirmed: the person confirms it again on the study page.",
+            else "They changed since they were locked: lock them again before any result.",
         },
         {
             "id": "baseline",
@@ -856,19 +964,31 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     def put(key: str, state: str, todo: str | None = None, href: str | None = None, detail: str | None = None, short: str | None = None) -> None:
         st[key] = {"state": state, "todo": todo, "href": href or f"#{key}", "detail": detail, "short": short}
 
-    # 1. Goal
+    # 1. Goal: the question, and in the person's own words the ideal interaction and what's wrong now.
+    feel = rec.get("feel") or {}
     if "goal" in sc["missing"]:
         put("goal", "you", "Say what this study should find out", short="Write the goal")
+    elif not feel.get("ideal") and not feel.get("pains"):
+        put("goal", "you", "Tell us what it should feel like, and what's wrong now", short="Describe it")
+    elif not feel.get("ideal"):
+        put("goal", "you", "Describe the ideal interaction", detail="What's wrong now is already in your words.", short="Describe the ideal")
+    elif not feel.get("pains"):
+        put("goal", "you", "Tell us what's wrong with it now", short="Describe what's wrong")
     else:
-        put("goal", "done", detail=doc.get("question"))
-    # 2. Win
-    ws = (rec.get("win") or {}).get("status", "none")
-    if ws == "confirmed":
-        put("win", "done", detail=(rec.get("win") or {}).get("plain"))
+        put("goal", "done", detail=feel.get("ideal"))
+    # 2. Win: the agent turns those words into measurements and locks them before any result.
+    w = rec.get("win") or {}
+    ws = w.get("status", "none")
+    if ws == "confirmed" and not w.get("openFeedback"):
+        put("win", "done", detail=w.get("plain"))
+    elif st["goal"]["state"] != "done" and ws != "confirmed":
+        put("win", "waiting", detail="After you describe it")
+    elif w.get("openFeedback"):
+        put("win", "agent", "Redraft the measurements: you said they aren't what you meant")
     elif ws == "none":
-        put("win", "agent", "Draft what counts as a win from the goal")
+        put("win", "agent", "Turn your words into measurements")
     else:
-        put("win", "you", "Confirm what counts as a win" if ws == "draft" else "Confirm the changed win", short="Confirm the win")
+        put("win", "agent", "Lock the measurements before any result")
     # 3. Footage
     open_reqs = rec.get("openRequests") or []
     bad_replay = [
@@ -984,7 +1104,8 @@ def _study_record(d: Path) -> dict[str, Any]:
     arena_items = arena(doc, clips, board)
     return {
         "readiness": readiness(clips, board, doc, arena_items),
-        "win": {k: v for k, v in win_summary(doc.get("win"), doc.get("scorer")).items() if k != "catalog"},
+        "win": {**{k: v for k, v in win_summary(doc.get("win"), doc.get("scorer"), doc.get("feel"), doc.get("question")).items() if k != "catalog"}, "openFeedback": open_win_feedback(doc.get("win"))},
+        "feel": doc.get("feel") if isinstance(doc.get("feel"), dict) else None,
         "arena": arena_items,
         "leaderboard": board,
         "study": doc,
