@@ -31,6 +31,7 @@ from router.hand_geometry import enrich_hands_list
 from router.hub_logs import get_hub_logs
 from router.manifest_loader import MANIFEST_MODALITIES
 from router.ml_supervisor import MlWorkerError, MlWorkerSupervisor
+from router.osc_publisher import OscPublisher
 from router.plugin_registry import BackendPluginRegistry, InferContext, ModelRunnerPlugin
 from router.preprocess import DarkRoomPreprocessor
 from router.runners.geometry_motion_runner import _compute_flow_physics
@@ -565,6 +566,7 @@ class PerceptionRouter:
         self._subscribers: set[queue.Queue[str]] = set()
         self._control_subscribers: set[queue.Queue[str]] = set()
         self._control_listeners: list[Any] = []
+        self.osc_publisher = OscPublisher()
         self._zero_dce_sess: Any = None
         self._zero_dce_checked = False
         self._last_sweep_mono = time.monotonic()
@@ -2226,6 +2228,24 @@ class PerceptionRouter:
         with self._lock:
             return "gpu-hq" if self._ws_sub_summary.get("wantsBinaryFields") else "legacy"
 
+    def get_osc_status(self) -> dict[str, Any]:
+        return self.osc_publisher.status()
+
+    def configure_osc(self, payload: dict[str, Any]) -> dict[str, Any]:
+        status = self.osc_publisher.configure(payload if isinstance(payload, dict) else {})
+        self.broadcast_control_event(
+            {
+                "type": "osc_updated",
+                "osc": status,
+                "updatedAtMs": int(time.time() * 1000),
+            }
+        )
+        return status
+
+    def publish_osc_bus(self, channels: dict[str, Any]) -> dict[str, Any]:
+        sent = self.osc_publisher.publish_bus_channels(channels)
+        return {"ok": True, "sent": sent, "status": self.osc_publisher.status()}
+
     def _broadcast(
         self,
         frame: dict[str, Any],
@@ -2266,6 +2286,10 @@ class PerceptionRouter:
                 vcb(serialized, lean_serialized)
             except Exception:
                 pass
+        try:
+            self.osc_publisher.publish_raw_frame(frame)
+        except Exception:
+            pass
         if binary_planes and field_listeners:
             timing = frame.get("timing") if isinstance(frame.get("timing"), dict) else {}
             try:
@@ -3316,6 +3340,7 @@ class PerceptionRouter:
         self._native_cam.stop()
         self._apple_vision.stop()
         self._apple_depth_vision.stop()
+        self.osc_publisher.close()
         if self._ml_supervisor is not None:
             self._ml_supervisor.stop()
         self._sota.unload_all()

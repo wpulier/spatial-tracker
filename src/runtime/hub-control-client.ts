@@ -63,6 +63,17 @@ export type HubControlEvent =
       /** QA studies or vault clips changed (docs/QA_STUDIES.md): footage, labels, runs, experiments. */
       type: "studies_updated" | "datasets_updated";
       updatedAtMs?: number;
+    }
+  | {
+      type: "osc_updated";
+      osc?: Record<string, unknown>;
+      updatedAtMs?: number;
+    }
+  | {
+      type: "stage_calibration_updated";
+      rigId?: string;
+      projectId?: string | null;
+      updatedAtMs?: number;
     };
 
 export interface HubControlSocketLike {
@@ -147,6 +158,19 @@ export function parseHubControlEvent(raw: unknown): HubControlEvent | null {
     case "datasets_updated":
       return {
         type: rec.type === "studies_updated" ? "studies_updated" : "datasets_updated",
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
+    case "osc_updated":
+      return {
+        type: "osc_updated",
+        osc: rec.osc && typeof rec.osc === "object" ? (rec.osc as Record<string, unknown>) : undefined,
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
+    case "stage_calibration_updated":
+      return {
+        type: "stage_calibration_updated",
+        rigId: typeof rec.rigId === "string" ? rec.rigId : undefined,
+        projectId: typeof rec.projectId === "string" ? rec.projectId : null,
         updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
       };
     default:

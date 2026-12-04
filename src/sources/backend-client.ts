@@ -192,6 +192,23 @@ export interface TrackerServiceHealth {
   studioUrl?: string | null;
   studioReady?: boolean;
   projectCount?: number;
+  osc?: TrackerOscStatus;
+}
+
+export interface TrackerOscStatus {
+  ok?: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  maxHz: number;
+  prefixes: string[];
+  rawNamespace: string;
+  busNamespace: string;
+  rawPacketsSent: number;
+  busPacketsSent: number;
+  messagesSent: number;
+  lastError: string | null;
+  updatedAtMs?: number;
 }
 
 export interface TrackerRouterStateResponse {
@@ -819,6 +836,24 @@ export class SpatialTrackerServiceClient {
 
   getVmcStatus(): Promise<VmcBridgeStatus> {
     return this.getJson<VmcBridgeStatus>("/api/vmc/status");
+  }
+
+  getOscStatus(): Promise<TrackerOscStatus> {
+    return this.getJson<TrackerOscStatus>("/api/osc");
+  }
+
+  configureOsc(payload: {
+    enabled?: boolean;
+    host?: string;
+    port?: number;
+    maxHz?: number;
+    prefixes?: string[];
+  }): Promise<TrackerOscStatus> {
+    return this.postJson<TrackerOscStatus>("/api/osc", payload);
+  }
+
+  publishOscBus(channels: Record<string, number>): Promise<{ ok: boolean; sent: number }> {
+    return this.postJson("/api/osc/publish", { channels });
   }
 
   configureVmcOutput(payload: {

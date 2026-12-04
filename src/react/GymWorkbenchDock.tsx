@@ -9,6 +9,7 @@ import {
   Flag,
   RotateCcw,
   SlidersHorizontal,
+  Waves,
   X,
 } from "lucide-react";
 import { getCategory } from "../core/registry";
@@ -18,12 +19,13 @@ import { getHumanEngineNameById } from "./human-labels";
 import { ModelSignalsXRay } from "./ModelSignalsXRay";
 import { useSpatialTracker } from "./provider";
 import { ServingTunePanel } from "./ServingTuneDrawer";
+import { SignalOscilloscopePanel } from "./SignalOscilloscopePanel";
 import type { StageTelemetrySnapshot } from "./ValidationHeroStage";
 
-export type GymWorkbenchTab = "tune" | "xray" | "grade";
+export type GymWorkbenchTab = "tune" | "xray" | "scope" | "grade";
 
 export interface GymWorkbenchDockProps {
-  /** Active dock tab ("tune" | "xray" | "grade") */
+  /** Active dock tab ("tune" | "xray" | "scope" | "grade") */
   activeTab: GymWorkbenchTab;
   onChangeTab: (tab: GymWorkbenchTab) => void;
   onClose: () => void;
@@ -151,13 +153,13 @@ export function GymWorkbenchDock({
         </button>
       </div>
 
-      {/* 3-Tab Switcher: Tune | Live X-Ray | Grade */}
+      {/* 4-Tab Switcher: Tune | X-Ray | Scope | Grade */}
       <div className="border-b border-white/[0.08] bg-[#0B0E17] px-3 py-2">
-        <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#07090F] p-0.5">
+        <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-[#07090F] p-0.5">
           <button
             type="button"
             onClick={() => onChangeTab("tune")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
               activeTab === "tune"
                 ? "bg-white font-semibold text-[#07090E] shadow-sm"
                 : "text-white/60 hover:text-white"
@@ -172,19 +174,31 @@ export function GymWorkbenchDock({
           <button
             type="button"
             onClick={() => onChangeTab("xray")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
               activeTab === "xray"
                 ? "bg-white font-semibold text-[#07090E] shadow-sm"
                 : "text-white/60 hover:text-white"
             }`}
           >
             <Activity size={11} />
-            Live X-Ray
+            X-Ray
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab("scope")}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
+              activeTab === "scope"
+                ? "bg-white font-semibold text-[#07090E] shadow-sm"
+                : "text-white/60 hover:text-white"
+            }`}
+          >
+            <Waves size={11} />
+            Scope
           </button>
           <button
             type="button"
             onClick={() => onChangeTab("grade")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
               activeTab === "grade"
                 ? "bg-white font-semibold text-[#07090E] shadow-sm"
                 : "text-white/60 hover:text-white"
@@ -197,7 +211,7 @@ export function GymWorkbenchDock({
         </div>
 
         {/* Shared Multi-Category Filter Pills (Stacks only, synced across Tune & X-Ray) */}
-        {safeCategories.length > 1 && activeTab !== "grade" && (
+        {safeCategories.length > 1 && activeTab !== "grade" && activeTab !== "scope" && (
           <div className="mt-2 flex flex-wrap gap-1">
             {activeTab === "xray" && (
               <button
@@ -259,6 +273,9 @@ export function GymWorkbenchDock({
           />
         </div>
       )}
+
+      {/* TAB 3: LIVE 60HZ SIGNAL SCOPE + OSC */}
+      {activeTab === "scope" && <SignalOscilloscopePanel />}
 
       {/* TAB 3: GRADE & FLIGHT RECORDER (Accuracy scorecard, confusion matrix, Press F traces) */}
       {activeTab === "grade" && (

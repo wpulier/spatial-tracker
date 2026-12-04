@@ -189,6 +189,20 @@ export {
   type StoredBinaryFieldEntry,
 } from "./runtime/field-bank";
 export {
+  CANONICAL_BUS_SIGNAL_KEYS,
+  CANONICAL_RAW_SIGNAL_KEYS,
+  OSC_BUS_NAMESPACE,
+  OSC_RAW_NAMESPACE,
+  SignalBus,
+  extractCanonicalSignals,
+  extractRawCanonicalSignals,
+  type CanonicalBusSignalKey,
+  type CanonicalRawSignalKey,
+  type SignalBusOptions,
+  type SignalOperatorSpec,
+  type SignalRingSnapshot,
+} from "./processors/signal-bus";
+export {
   VideoFrameSyncBuffer,
   predictKinematicPosition,
   resolveAnchorSourceFrameId,

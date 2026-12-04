@@ -332,6 +332,7 @@ def build_health_payload(
         "phone": ingest.phone_snapshot(),
         "nativeCamera": router.native_camera_status(),
         "vmc": vmc.status() if vmc else {"listening": False},
+        "osc": router.get_osc_status(),
         "ws": ws.status() if ws else {"active": False},
         "workers": router.worker_status(),
         "logSummary": active_logs.summary(),
@@ -592,6 +593,10 @@ def make_handler(
 
             if path == "/api/vmc/status":
                 self._send_json(vmc.status() if vmc else {"ok": True, "listening": False, "inboundLive": False})
+                return
+
+            if path == "/api/osc":
+                self._send_json(router.get_osc_status())
                 return
 
             if path == "/api/stage/calibration":
@@ -1345,6 +1350,18 @@ def make_handler(
                 self._send_json({"ok": True, "sent": sent})
                 return
 
+            if path == "/api/osc":
+                self._send_json(router.configure_osc(body))
+                return
+
+            if path == "/api/osc/publish":
+                channels = body.get("channels")
+                if not isinstance(channels, dict):
+                    self._send_json({"ok": False, "error": "Expected 'channels' dict"}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(router.publish_osc_bus(channels))
+                return
+
             if path == "/api/stage/calibration":
                 self._send_json(router.save_stage_calibration(body))
                 return
@@ -1571,6 +1588,7 @@ def create_server(
             origin_checker=origin_allowed,
             on_control_connect_cb=_build_control_snapshot,
             on_subscriptions_changed_cb=router.update_ws_subscriptions,
+            on_osc_publish_cb=router.publish_osc_bus,
         )
         ws_ref[0] = ws
         if ws.start():
