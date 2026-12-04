@@ -882,25 +882,25 @@ def make_handler(
                 field_profile = str(fp_raw).strip().lower() if isinstance(fp_raw, str) and fp_raw.strip() else None
                 accept_hdr = str(self.headers.get("Accept") or "").lower()
                 wants_stfd = STFD_MIME in accept_hdr
-                if wants_stfd and field_profile is None:
-                    field_profile = "gpu-hq"
-                patch_out, planes_out = router.infer_jpeg_with_planes(
-                    jpeg_bytes,
-                    tasks=tasks,
-                    engines=engines,
-                    mirror_x=mirror_x,
-                    edge_threshold=edge_thresh,
-                    broadcast=broadcast,
-                    dark_room_boost=dark_boost,
-                    open_vocab_prompts=prompts,
-                    model_params=model_params,
-                    requested_signals=req_sigs,
-                    helper_modalities=helper_mods,
-                    source_frame_id=source_frame_id,
-                    capture_ts_ms=capture_ts_ms,
-                    field_profile=field_profile,
-                )
                 if wants_stfd:
+                    if field_profile is None:
+                        field_profile = "gpu-hq"
+                    patch_out, planes_out = router.infer_jpeg_with_planes(
+                        jpeg_bytes,
+                        tasks=tasks,
+                        engines=engines,
+                        mirror_x=mirror_x,
+                        edge_threshold=edge_thresh,
+                        broadcast=broadcast,
+                        dark_room_boost=dark_boost,
+                        open_vocab_prompts=prompts,
+                        model_params=model_params,
+                        requested_signals=req_sigs,
+                        helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
+                        field_profile=field_profile,
+                    )
                     json_patch = strip_dense_base64(patch_out) if meta.get("omitLegacyBase64") else patch_out
                     stfd_body = pack_stfd_packet(
                         planes_out,
@@ -916,6 +916,22 @@ def make_handler(
                     self.end_headers()
                     self.wfile.write(stfd_body)
                 else:
+                    patch_out = router.infer_jpeg(
+                        jpeg_bytes,
+                        tasks=tasks,
+                        engines=engines,
+                        mirror_x=mirror_x,
+                        edge_threshold=edge_thresh,
+                        broadcast=broadcast,
+                        dark_room_boost=dark_boost,
+                        open_vocab_prompts=prompts,
+                        model_params=model_params,
+                        requested_signals=req_sigs,
+                        helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
+                        field_profile=field_profile,
+                    )
                     self._send_json(patch_out)
                 return
 
