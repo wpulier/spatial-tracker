@@ -1,0 +1,109 @@
+{
+  "scorer": "gesture-events",
+  "about": "Discrete gestures (select, dismiss, ...) against gold windows: each deliberate gesture fires once, and nothing fires when it shouldn't.",
+  "facts": [
+    "An event counts as matched when it fires inside its gold window; events outside any window are phantoms."
+  ],
+  "metrics": {
+    "selectMisses": {
+      "label": "missed selects",
+      "means": "labelled selects that never fired",
+      "better": "lower",
+      "unit": "selects",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "phantomSelects": {
+      "label": "selects you didn't make",
+      "means": "selects that fired outside any labelled select",
+      "better": "lower",
+      "unit": "selects",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "dismissMisses": {
+      "label": "missed dismisses",
+      "means": "labelled dismisses that never fired",
+      "better": "lower",
+      "unit": "dismisses",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "phantomDismisses": {
+      "label": "dismisses you didn't make",
+      "means": "dismisses that fired outside any labelled dismiss",
+      "better": "lower",
+      "unit": "dismisses",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "activeEventMisses": {
+      "label": "missed active gestures",
+      "means": "labelled continuous gestures (pan, zoom, ...) that never engaged",
+      "better": "lower",
+      "unit": "gestures",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "totalFlickers": {
+      "label": "flicker",
+      "means": "times a gesture switched on and off again inside one labelled window",
+      "better": "lower",
+      "unit": "flickers",
+      "suggest": {
+        "minGain": 1,
+        "margin": 1
+      }
+    },
+    "bystanderHijackFrames": {
+      "label": "bystander takeovers",
+      "means": "frames where someone other than the operator drove the app",
+      "better": "lower",
+      "unit": "frames",
+      "suggest": {
+        "minGain": 5,
+        "margin": 0
+      }
+    },
+    "restFalseActiveFrames": {
+      "label": "activity while resting",
+      "means": "frames a gesture was active during a labelled rest",
+      "better": "lower",
+      "unit": "frames",
+      "suggest": {
+        "minGain": 5,
+        "margin": 5
+      }
+    },
+    "eventMatchRate": {
+      "label": "events matched",
+      "means": "share of labelled events the app fired in their window",
+      "better": "higher",
+      "unit": "%",
+      "suggest": {
+        "minGain": 5,
+        "margin": 0
+      }
+    },
+    "debouncedMacroF1": {
+      "label": "overall event accuracy",
+      "means": "event-level F1 across kinds, after debouncing",
+      "better": "higher",
+      "unit": "points",
+      "suggest": {
+        "minGain": 1,
+        "margin": 1
+      }
+    }
+  }
+}

@@ -60,7 +60,7 @@ With `--write`, the verdict is stored as `runs/<run>/parity.json`.
 
 The verdict says nothing about gold, so it shows before the labels lock. `POST /api/datasets/<id>/runs/<run>/parity[?wait=1]` re-checks, for example after an engine change.
 
-**Measuring what the engine did.** `tape-replay.mjs probe` replays a stretch exactly (or with `--changes`) and prints one line per engine update: video time, pause since the previous update, hands, gesture, FSM state, raw pose, block reason, pinch ratio and palm facing. Use it before naming any cause (QA_STUDIES.md › Rules 7–8):
+**Measuring what the engine did.** `tape-replay.mjs probe` replays a stretch exactly (or with `--changes`) and prints one line per engine update: video time, pause since the previous update, hands, gesture, FSM state, raw pose, block reason, pinch ratio and palm facing. Use it before naming any cause (QA_STUDIES.md › Rules 10–11):
 
 ```sh
 node scripts/tape-replay.mjs probe --clip <id> [--run sim-live-ref] --from-sec 80.6 --to-sec 80.8 \
@@ -329,7 +329,7 @@ The drag clip predates tapes, so the path a new recording takes had never run en
 5. Promote into the scratch Gym defaults.
 
 - **A Studio build from before the pinch settings replays exactly under the code that has them.** Both settings are off by default, so a recording made with today's Studio is a valid reference for replaying them on. The check on each take proves it again.
-- **A footage request's counts would have kept both takes from ever becoming gold.** The request asked for 40 grabs across two takes. Each take inherits the counts, and the rubric then wants an exact count of every label kind (aim, rest, hold too), which no free-form take can meet. The drag clip had no counts, so it never hit this. Rule: counts only for exact per-recording scripts (QA_STUDIES.md › Rules 2).
+- **A footage request's counts would have kept both takes from ever becoming gold.** The request asked for 40 grabs across two takes. Each take inherits the counts, and the rubric then wants an exact count of every label kind (aim, rest, hold too), which no free-form take can meet. The drag clip had no counts, so it never hit this. Rule: counts only for exact per-recording scripts (QA_STUDIES.md › Rules 4).
 - **Studio never linked a Gym recording to its footage request.** The rehearsal hid this, because the takes were ingested with the link set by hand. A real Rec Test would have filed the takes unlinked, and the pre-registered experiment would have found no footage. Fixed:
   - Rec Test now has a **For** menu, preset to the study's only active request.
   - A take recorded without it can be attached afterwards.

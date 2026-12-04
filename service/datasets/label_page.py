@@ -30,6 +30,7 @@ __QA_CSS__
 .tl .w{position:absolute;top:5px;bottom:5px;border-radius:6px;color:rgba(0,0,0,.78);font-size:11px;font-weight:600;line-height:38px;padding-left:5px;white-space:nowrap;overflow:hidden}
 .tl .w.draft{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.22) 0 3px,transparent 3px 7px)}
 .tl .ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;z-index:3;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
+.tl .cut{position:absolute;top:0;bottom:0;z-index:2;pointer-events:none;background:repeating-linear-gradient(135deg,rgba(0,0,0,.55) 0 5px,rgba(0,0,0,.3) 5px 10px)}
 .tl.reviewing .w{opacity:.26}.tl.reviewing .w.cur{opacity:1;box-shadow:inset 0 0 0 2px #fff;z-index:2}
 .transport{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}
 .transport .grow{flex:1}.transport label{color:var(--stage-dim);font-size:13px}
@@ -70,6 +71,7 @@ __NAV__
 <div class="transport">
 <button id="reviewBtn" class="primary">Review drafts</button>
 <label><input type="checkbox" id="flashOn" checked> Flash windows</label>
+<span class="row" style="gap:6px" title="Only the usable footage is labelled and judged: trim the lead-in (reaching for Record, getting into place) and the lead-out (reaching for Stop). Nothing is cut from the video."><button id="useFrom">Usable from here <kbd>[</kbd></button><button id="useTo">to here <kbd>]</kbd></button><button id="useAll">Whole video</button><span class="muted small" id="usableTxt"></span></span>
 <span class="grow"></span>
 <button data-step="-1" title="Back one frame (←)">−1 frame</button><button data-step="1" title="Forward one frame (→)">+1 frame</button>
 <button data-rate="0.25">¼×</button><button data-rate="0.5">½×</button><button data-rate="1">1×</button>
@@ -138,8 +140,11 @@ function colorOf(kind){ if (KIND_COLORS[kind]) return KIND_COLORS[kind]; const i
 const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 function dur(){ return isFinite(v.duration) && v.duration > 0 ? v.duration : (D.durationSec || 1); }
 function drawTimeline(){
-  const tl = $('tl'); tl.querySelectorAll('.w').forEach(n => n.remove());
+  const tl = $('tl'); tl.querySelectorAll('.w, .cut').forEach(n => n.remove());
   const T = dur();
+  if (usable) for (const [a, b] of [[0, usable.startSec], [usable.endSec, T]]) if (b > a) {
+    const c = document.createElement('div'); c.className = 'cut'; c.title = 'Not judged (outside the usable footage)';
+    c.style.left = (100 * a / T) + '%'; c.style.width = (100 * (b - a) / T) + '%'; tl.appendChild(c); }
   tl.classList.toggle('reviewing', Boolean(review));
   windows.forEach(w => { const d = document.createElement('div'); d.className = 'w' + (w.checked ? '' : ' draft') + (review && review.w === w ? ' cur' : '');
     d.style.left = (100 * w.startSec / T) + '%'; d.style.width = Math.max(0.4, 100 * (w.endSec - w.startSec) / T) + '%';
@@ -169,6 +174,29 @@ function tick(){
 }
 requestAnimationFrame(tick);
 v.addEventListener('loadedmetadata', drawTimeline);
+// The usable footage (events.json "usable"): labelled and judged; the lead-in and lead-out are not. Nothing is
+// cut from the video, the trace or the engine tape, so replays stay exact.
+let usable = D.events.usable && typeof D.events.usable.startSec === 'number' ? {...D.events.usable} : null;
+const uStart = () => usable ? usable.startSec : 0;
+const uEnd = () => usable ? usable.endSec : dur();
+function setUsable(which, t){
+  if (which === 'all') { usable = null; return render(); }
+  t = +fmt(Math.max(0, Math.min(dur(), t)));
+  const next = {startSec: uStart(), endSec: +fmt(uEnd())};
+  next[which === 'from' ? 'startSec' : 'endSec'] = t;
+  if (next.endSec - next.startSec < 1) { msg('The usable footage has to be at least a second long.', 'bad'); return; }
+  usable = next;
+  // Labels live inside it: clip windows at the new edges and drop the ones wholly outside.
+  windows = windows.filter(w => w.endSec > usable.startSec + 0.02 && w.startSec < usable.endSec - 0.02);
+  windows.forEach(w => {
+    if (w.startSec < usable.startSec) { w.startSec = usable.startSec; w.checked = false; }
+    if (w.endSec > usable.endSec) { w.endSec = usable.endSec; w.checked = false; }
+  });
+  render();
+}
+$('useFrom').onclick = () => setUsable('from', v.currentTime);
+$('useTo').onclick = () => setUsable('to', v.currentTime);
+$('useAll').onclick = () => setUsable('all');
 // Contiguous labelling (study labels.contiguous): every second has exactly one label, each OUT is the
 // next window's IN, and moving a boundary moves the neighbour with it.
 const CONTIG = Boolean(D.contiguous);
@@ -212,14 +240,15 @@ function insertTiled(nw){
   windows.push(nw);
 }
 function gaps(){
-  if (!CONTIG) return [];
-  const out = []; let t = 0;
+  const out = windows.filter(w => w.startSec < uStart() - 0.02 || w.endSec > uEnd() + 0.02).map(w => `${w.kind} at ${fmt(w.startSec)} s is outside the usable footage`);
+  if (!CONTIG) return out;
+  let t = uStart();
   for (const w of ordered()) {
     if (w.startSec - t > EPS) out.push(`gap ${fmt(t)}–${fmt(w.startSec)} s`);
     else if (t - w.startSec > EPS) out.push(`overlap at ${fmt(w.startSec)} s`);
     t = Math.max(t, w.endSec);
   }
-  if (isFinite(v.duration) && v.duration - t > 0.15) out.push(`gap ${fmt(t)}–${fmt(v.duration)} s`);
+  if (isFinite(v.duration) && uEnd() - t > 0.15) out.push(`gap ${fmt(t)}–${fmt(uEnd())} s`);
   return out;
 }
 // Review: each unchecked window loops until it's passed; boundaries and kind can change while it loops.
@@ -314,7 +343,8 @@ function keepInList(tr){
 }
 function sync(){
   const g = gaps();
-  $('gapsMsg').textContent = CONTIG ? (g.length ? `Every second needs a label: ${g.slice(0, 4).join(', ')}${g.length > 4 ? ` (+${g.length - 4} more)` : ''}` : 'Every second is labelled.') : '';
+  $('gapsMsg').textContent = g.length ? `${CONTIG ? 'Every second of the usable footage needs a label' : 'Fix first'}: ${g.slice(0, 4).join(', ')}${g.length > 4 ? ` (+${g.length - 4} more)` : ''}` : CONTIG ? 'Every second of the usable footage is labelled.' : '';
+  $('usableTxt').textContent = usable ? `Judged ${fmt(usable.startSec)}–${fmt(usable.endSec)} s` : 'Judged: the whole video';
   $('confirm').disabled = !windows.length || g.length > 0 || !windows.every(w => w.checked && w.endSec > w.startSec);
   $('none').style.display = windows.length ? 'none' : '';
 }
@@ -344,6 +374,8 @@ document.addEventListener('keydown', e => {
   else if (review && (e.key === 'i' || e.key === 'I')) $('rvIn').click();
   else if (review && (e.key === 'o' || e.key === 'O')) $('rvOut').click();
   else if (review && /^[1-9]$/.test(e.key) && D.kinds[+e.key - 1]) setKind(D.kinds[+e.key - 1]);
+  else if (!review && e.key === '[') $('useFrom').click();
+  else if (!review && e.key === ']') $('useTo').click();
   else if (e.key === 'i' || e.key === 'I') $('markIn').click();
   else if (e.key === 'o' || e.key === 'O') $('markOut').click();
 });
@@ -385,6 +417,7 @@ async function save(confirmAll, noEvents = false){
     windows: windows.map(({checked, ...w}) => confirmAll ? {...w, confirmed: true, confirmedBy: who} : {...w, confirmed: false, confirmedBy: undefined})};
   if (confirmAll) doc.confirmedBy = who; else delete doc.confirmedBy;
   if (noEvents) { doc.windows = []; doc.confirmedNoEvents = true; } else delete doc.confirmedNoEvents;
+  if (usable) doc.usable = {startSec: usable.startSec, endSec: usable.endSec}; else delete doc.usable;
   const counts = {}; document.querySelectorAll('[data-count]').forEach(i => { if (i.value !== '') counts[i.dataset.count] = +i.value; });
   if (noEvents) D.kinds.forEach(k => { counts[k] = 0; });
   if (Object.keys(counts).length) doc.scriptedCounts = counts; else delete doc.scriptedCounts;

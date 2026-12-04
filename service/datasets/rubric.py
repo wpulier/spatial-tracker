@@ -92,6 +92,18 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
     windows = doc.get("windows") if isinstance(doc.get("windows"), list) else []
     allowed_kinds = VALID_EVENT_WINDOW_KINDS | _study_label_kinds(dataset_dir)
     bad_windows = 0
+    # The usable footage (docs/QA_STUDIES.md › Trimming the start and end): judged range only, nothing cut.
+    usable = doc.get("usable")
+    usable_issue = None
+    lo, hi = 0.0, None
+    if usable is not None:
+        u = usable if isinstance(usable, dict) else {}
+        us, ue = u.get("startSec"), u.get("endSec")
+        if not isinstance(us, (int, float)) or not isinstance(ue, (int, float)) or us < 0 or ue <= us or (duration_sec > 0 and ue > duration_sec + 0.5):
+            usable_issue = "the usable range isn't a valid start < end inside the recording"
+        else:
+            lo, hi = float(us), float(ue)
+    outside = 0
     for w in windows:
         if not isinstance(w, dict):
             bad_windows += 1
@@ -108,9 +120,14 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             or (duration_sec > 0 and e > duration_sec + 0.5)
         ):
             bad_windows += 1
+        elif hi is not None and (s < lo - 0.02 or e > hi + 0.02):
+            outside += 1
+    if usable_issue:
+        bad_windows += 1
     # A clip a person confirmed has no events (negative control) passes with zero windows.
     no_events = len(windows) == 0 and bool(doc.get("confirmedNoEvents"))
-    c2_pass = (len(windows) > 0 and bad_windows == 0) or no_events
+    bad_windows += outside
+    c2_pass = (len(windows) > 0 and bad_windows == 0) or (no_events and not usable_issue)
     checks.append(
         {
             "id": "events_valid",
@@ -118,8 +135,11 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             "passed": c2_pass,
             "detail": (
                 f"{len(windows)} valid event windows across {duration_sec:.2f}s"
+                + (f", judged {lo:.2f}–{hi:.2f}s (usable footage)" if hi is not None else "")
                 if c2_pass
                 else f"windows={len(windows)}, invalid={bad_windows}"
+                + (f", {outside} outside the usable footage {lo:.2f}–{hi:.2f}s" if outside else "")
+                + (f"; {usable_issue}" if usable_issue else "")
             ),
         }
     )

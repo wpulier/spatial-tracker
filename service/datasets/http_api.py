@@ -30,6 +30,8 @@ from .runs import add_run, check_tape_parity, list_runs, score_all_runs, score_r
 from .scenario_defaults import current_defaults, describe, promote_into, valid_target
 from .studies import (
     add_request,
+    confirm_win,
+    save_win,
     attach_to_request,
     append_log,
     close_request,
@@ -626,6 +628,12 @@ class DatasetHttpApi:
         if tail == ["record.json"]:
             handler._send_json({"ok": True, **_redact_study(study_record(d))})
             return True
+        if tail == ["win"]:
+            from .win import summary as win_summary
+
+            doc = load_study(d) or {}
+            handler._send_json({"ok": True, **win_summary(doc.get("win"), doc.get("scorer"))})
+            return True
         if tail == ["defaults"]:
             res = self._study_defaults(d)
             handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.CONFLICT)
@@ -683,7 +691,11 @@ class DatasetHttpApi:
                 return True
             action = parts[3]
             result: dict[str, Any]
-            if action == "requests" and len(parts) == 4:
+            if action == "win" and len(parts) == 4:
+                result = {"win": save_win(d, body, by=by)}
+            elif action == "win" and len(parts) == 5 and parts[4] == "confirm":
+                result = {"win": confirm_win(d, by=str(body.get("by") or ""), sha=str(body.get("sha") or ""))}
+            elif action == "requests" and len(parts) == 4:
                 result = {"request": add_request(d, body, by=by)}
             elif action == "requests" and len(parts) == 6 and parts[5] == "attach":
                 result = {"request": attach_to_request(d, parts[4], str(body.get("clipId") or "").strip(), by=by)}
@@ -789,6 +801,12 @@ class DatasetHttpApi:
         withdrawn = withdrawal_of(entry, log) if entry else None
         if withdrawn:
             blockers.append(f"that result was withdrawn ({withdrawn.get('reason')})")
+        # Judged by the win a person confirmed, and the same win still stands.
+        cur_win = rec.get("win") or {}
+        if cur_win.get("status") != "confirmed":
+            blockers.append("the study's win (what counts as better) isn't confirmed by a person")
+        elif not (entry or {}).get("winConfirmed") or (entry or {}).get("winSha") != cur_win.get("sha"):
+            blockers.append("this result wasn't judged by the study's current confirmed win; re-run the experiment")
         if not rec["readiness"].get("arenaReady"):
             blockers.append("the study isn't a good arena yet (" + "; ".join(rec["readiness"].get("missing") or []) + ")")
         # The experiment compared against the defaults as they were then: if they moved since (a Studio

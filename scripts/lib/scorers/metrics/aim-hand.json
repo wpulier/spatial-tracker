@@ -1,0 +1,61 @@
+{
+  "scorer": "aim-hand",
+  "about": "With two hands up, the cursor stays on the hand the operator means and follows a deliberate handover.",
+  "facts": [
+    "Which hand the cursor follows assumes hand models label handedness for a mirrored (selfie) view."
+  ],
+  "metrics": {
+    "handoversPerMin": {
+      "label": "cursor flips",
+      "means": "times per minute the cursor switched hands inside one aiming window",
+      "better": "lower",
+      "unit": "per minute",
+      "suggest": {
+        "minGainPct": 25,
+        "margin": 0.5
+      },
+      "needs": [
+        "aim"
+      ]
+    },
+    "stabilityPct": {
+      "label": "cursor stays on one hand",
+      "means": "share of each aiming window spent on its main hand",
+      "better": "higher",
+      "unit": "%",
+      "suggest": {
+        "minGain": 3,
+        "margin": 1
+      },
+      "needs": [
+        "aim"
+      ]
+    },
+    "handoverMisses": {
+      "label": "missed handovers",
+      "means": "deliberate handovers the cursor didn't follow within 1.5 s",
+      "better": "lower",
+      "unit": "handovers",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      },
+      "needs": [
+        "handover"
+      ]
+    },
+    "medianHandoverMs": {
+      "label": "handover time",
+      "means": "how long a deliberate handover took to follow",
+      "better": "lower",
+      "unit": "ms",
+      "suggest": {
+        "minGain": 100,
+        "margin": 150
+      },
+      "needs": [
+        "handover"
+      ]
+    }
+  }
+}

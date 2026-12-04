@@ -15,6 +15,8 @@ more than speed. When you can't tell, say "unclear".
 ## Your range
 
 Windows **{first}–{last}** of the draft, which covers **{lo} s to {hi} s**. Other reviewers handle the rest.
+If the labels trim the recording to its usable footage (`usable` in the draft), every range lies inside it: the
+first reviewer starts at its start and the last ends at its end. Nothing outside it is labelled.
 
 - You own every boundary inside your range, including the END of your last window ({hi} s).
 - If you think that end should move, report it in `sharedBoundaryNote`. Don't extend past {hi} s yourself.

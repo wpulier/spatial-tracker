@@ -1,0 +1,61 @@
+{
+  "scorer": "hold-stability",
+  "about": "Tracking while a hand is held still: the hand stays tracked, and the reported position doesn't shake.",
+  "facts": [
+    "Jitter here includes the person's real tremor, so compare configs only on the same footage."
+  ],
+  "metrics": {
+    "holdCoveragePct": {
+      "label": "hand tracked while held still",
+      "means": "share of held-still frames with a hand tracked",
+      "better": "higher",
+      "unit": "%",
+      "needs": [
+        "hold"
+      ],
+      "suggest": {
+        "minGain": 2,
+        "margin": 1
+      }
+    },
+    "holdDropoutFrames": {
+      "label": "dropouts while held still",
+      "means": "held-still frames with no hand",
+      "better": "lower",
+      "unit": "frames",
+      "needs": [
+        "hold"
+      ],
+      "suggest": {
+        "minGain": 5,
+        "margin": 0
+      }
+    },
+    "holdJitterMilli": {
+      "label": "jitter while held still",
+      "means": "frame-to-frame palm movement during holds (thousandths of the frame)",
+      "better": "lower",
+      "unit": "‰ of the frame",
+      "needs": [
+        "hold"
+      ],
+      "suggest": {
+        "minGainPct": 15,
+        "marginPct": 10
+      }
+    },
+    "phantomHandFrames": {
+      "label": "hands that aren't there",
+      "means": "frames labelled no-hand where a hand was reported",
+      "better": "lower",
+      "unit": "frames",
+      "needs": [
+        "no_hand"
+      ],
+      "suggest": {
+        "minGain": 5,
+        "margin": 0
+      }
+    }
+  }
+}

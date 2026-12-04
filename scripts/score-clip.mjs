@@ -23,6 +23,7 @@ import { renderReviewWorkstation } from "./lib/review-workstation.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
 import { tuningLines } from "./lib/scorers/readout.mjs";
 import { computeClipStatus, resolveDatasetRef } from "./lib/vault-resolver.mjs";
+import { scoreJudged } from "./lib/usable.mjs";
 
 function parse(argv) {
   const o = { runs: ["as-recorded"], benchmark: "gold", options: {}, json: false };
@@ -133,7 +134,7 @@ async function main() {
     : o.runs.map((r) => runTrace(clipDir, r));
 
   const results = runs.map(({ run, rows, overlay }) => {
-    const result = scorer.score({ traceRows: rows, eventsJson: bench.doc, options, mirror: 1 });
+    const result = scoreJudged(scorer, { traceRows: rows, eventsJson: bench.doc, options, mirror: 1 });
     const ws = scorer.toWorkstation(result, rows, { eventsJson: bench.doc, options });
     return { run, overlay, result: { ...result, benchmark: { status: bench.status, source: bench.source } }, ws };
   });

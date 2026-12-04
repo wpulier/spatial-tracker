@@ -1,0 +1,15 @@
+{
+  "_comment": "What counts as a win for one study (docs/QA_STUDIES.md, section 2 and a half). POST it to /api/studies/<project>/<surface>/<study>/win with \"by\": \"agent:<name>\"; the person confirms it on the study page. Metric names and meanings: scripts/lib/scorers/metrics/<scorer>.json. This example is the drag scorer's.",
+  "targets": [
+    { "metric": "missedGrabs", "minGain": 1 },
+    { "metric": "drops", "minGain": 1 },
+    { "metric": "holdJitterMilli", "minGainPct": 15, "minGainFloor": 0.05, "marginPct": 10 }
+  ],
+  "guards": [
+    { "metric": "falseGrabs", "margin": 0 },
+    { "metric": "unintendedCloses", "margin": 0 },
+    { "metric": "holdSpreadMilli", "marginPct": 15 },
+    { "metric": "medianTakeHoldMs", "margin": 60 }
+  ],
+  "why": "Taken from the study's success line, in the person's words: every grab takes hold, no grab drops mid-drag, the circle stays put while held; and nothing it shouldn't do gets worse."
+}
