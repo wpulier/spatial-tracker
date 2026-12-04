@@ -39,6 +39,14 @@ export function runFiles(clipDir, runId) {
  * serializer the recorder uses. Rows no update produced (engineTick null) are kept as recorded.
  */
 export async function replayTapeTrace({ tapeText, rows, changes = null, root }) {
+  // A row no engine update made (the hub computed its gestures, backend-stream) would keep its recorded
+  // controls under any settings, so a settings replay of that recording can't be exact.
+  const untappedRows = rows.filter((r) => r.engineTick === undefined || r.engineTick === null).length;
+  if (changes?.length && untappedRows) {
+    throw new Error(
+      `${untappedRows} of ${rows.length} rows of this recording weren't made by the browser's gesture engine (the hub computed them), so a settings replay can't be exact. Sim-live it instead.`,
+    );
+  }
   const sdk = await loadTapeSdk(root);
   const lines = sdk.parseEngineTape(tapeText);
   const fieldsAt = new Map();

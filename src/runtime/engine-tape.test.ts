@@ -218,6 +218,23 @@ describe("engine tape", () => {
     expect(() => applyRecipeChanges({ hands: [], timestampMs: 0 }, [{ path: "modelOverrides.hands", value: "x" }])).toThrow(/sim-live/);
   });
 
+  it("refuses calibration the app reads before the engine (preprocessing, which subject's hands reach it)", () => {
+    for (const key of ["darkRoomBoost", "operatorLockMode", "maxSubjects", "pinnedSubjectId", "openVocabPrompts", "edgeThreshold"]) {
+      expect(tapeReplayableChange(`calibrationOverrides.${key}`)).toBe(false);
+    }
+    expect(tapeReplayableChange("calibrationOverrides.pinchThreshold")).toBe(true);
+    expect(tapeReplayableChange("calibrationOverrides.deadzone")).toBe(true);
+  });
+
+  it("replays pose-smoothing settings only on updates without a body pose", () => {
+    const change = [{ path: "calibrationOverrides.minCutoffHz", value: 0.8 }];
+    expect(applyRecipeChanges({ hands: [], pose: null, timestampMs: 0 }, change).calibration?.minCutoffHz).toBe(0.8);
+    const withPose = { hands: [], pose: { landmarks: [] } as never, timestampMs: 0 };
+    expect(() => applyRecipeChanges(withPose, change)).toThrow(/smooths body pose.*sim-live/);
+    expect(() => applyRecipeChanges(withPose, [{ path: "calibrationOverrides.kinematicFilter", value: "raw" }])).toThrow(/sim-live/);
+    expect(applyRecipeChanges(withPose, [{ path: "calibrationOverrides.pinchThreshold", value: 0.06 }]).calibration?.pinchThreshold).toBe(0.06);
+  });
+
   it("stops recording cleanly and leaves the engine untapped", () => {
     const live = new SpatialGestureEngine();
     const lines: string[] = [];

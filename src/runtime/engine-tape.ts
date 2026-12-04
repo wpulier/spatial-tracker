@@ -434,10 +434,38 @@ export interface RecipeChange {
   value: unknown;
 }
 
-/** Recipe paths a tape can replay: everything downstream of the models. */
+/**
+ * Calibration settings the app reads before the engine: they change what the models see, how frames are
+ * preprocessed, or which subject's hands reach the engine (frame-pipeline, subject-tracker, browser-router,
+ * service-bridge, sources). A tape holds what came out of those steps, so it can't replay a change to them.
+ */
+export const UPSTREAM_CALIBRATION = new Set([
+  "mirrorX",
+  "modelParams",
+  "darkRoomBoost",
+  "operatorLockMode",
+  "maxSubjects",
+  "pinnedSubjectId",
+  "openVocabPrompts",
+  "edgeThreshold",
+  "requestedSignals",
+  "vlmPrompt",
+  "groundingPrompt",
+  "stageCalibration",
+  "customYamnetClasses",
+]);
+
+/**
+ * Settings the engine reads that also smooth body pose before the engine (the pipeline's and the subject
+ * tracker's pose smoothers). Exact only on updates without a pose.
+ */
+export const POSE_SMOOTHING_CALIBRATION = new Set(["minCutoffHz", "betaSpeed", "kinematicFilter"]);
+
+/** Recipe paths a tape can replay: settings only the engine reads. */
 export function tapeReplayableChange(path: string): boolean {
+  const cal = /^calibrationOverrides\.([^.]+)/.exec(path);
+  if (cal) return !UPSTREAM_CALIBRATION.has(cal[1]);
   return (
-    /^calibrationOverrides\.(?!mirrorX$|modelParams(\.|$))/.test(path) ||
     /^interactionConfig\./.test(path) ||
     /^actionBindings\.[A-Za-z]+\.(enabled|primitiveId)$/.test(path) ||
     /^actionShapers\./.test(path)
@@ -469,8 +497,11 @@ export function applyRecipeChanges(params: GestureEngineUpdateParams, changes: R
   let calTouched = false;
   let uxTouched = false;
   for (const { path, value } of changes) {
-    if (!tapeReplayableChange(path)) throw new Error(`${path} changes what the models see; a tape can't replay it (needs sim-live)`);
+    if (!tapeReplayableChange(path)) throw new Error(`${path} acts before the gesture engine; a tape can't replay it (needs sim-live)`);
     const parts = path.split(".");
+    if (parts[0] === "calibrationOverrides" && POSE_SMOOTHING_CALIBRATION.has(parts[1]) && params.pose) {
+      throw new Error(`${path} also smooths body pose before the gesture engine, and this recording has pose; a tape can't replay it exactly (needs sim-live)`);
+    }
     if (parts[0] === "calibrationOverrides") {
       setPath(cal, parts.slice(1), value);
       calTouched = true;

@@ -71,3 +71,15 @@ test("a settings change that changes nothing says so", async () => {
   const same = await replayTapeTrace({ tapeText, rows, changes: [{ path: "interactionConfig.someUnusedKnob", value: 1 }] });
   assert.equal(same.changedUpdates, 0);
 });
+
+test("a settings replay refuses a recording with rows the browser engine didn't make", async () => {
+  const { tapeText, rows } = await recordSession();
+  rows[10] = { ...rows[10], engineTick: null };
+  await assert.rejects(
+    replayTapeTrace({ tapeText, rows, changes: [{ path: "calibrationOverrides.pinchThreshold", value: 0.07 }] }),
+    /1 of 240 rows .* can't be exact/,
+  );
+  // The same-settings check still runs, and keeps that row as recorded.
+  const p = await checkParity({ tapeText, rows });
+  assert.equal(p.rowsWithoutEngine, 1);
+});

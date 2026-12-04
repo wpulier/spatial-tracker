@@ -74,9 +74,20 @@ Recipe paths map onto the engine the way the live app maps them (`resolveStackRu
 | `actionBindings.A.enabled` | `uxProfile.enabledChannels.A` |
 | `actionBindings.A.primitiveId` | `uxProfile.bindings.A` |
 
-Model changes are not on this list: `modelOverrides`, `modelParamOverrides`, `calibrationOverrides.mirrorX`, and
-anything that decides which hands reach the engine. They change what the models see, so they need sim-live
-with that model.
+Refused, because they act before the engine and the tape holds what came out of them (they need sim-live):
+- Models: `modelOverrides`, `modelParamOverrides`, `calibrationOverrides.modelParams`.
+- What the models see: `calibrationOverrides.mirrorX`, `darkRoomBoost`, `edgeThreshold`, the grounding and VLM
+  prompts, `requestedSignals`, `stageCalibration`, `customYamnetClasses`.
+- Which subject's hands reach the engine: `operatorLockMode`, `maxSubjects`, `pinnedSubjectId`.
+- `minCutoffHz`, `betaSpeed` and `kinematicFilter` on a recording with body pose: the engine reads them, but
+  the pipeline also smooths pose with them before the engine. On hands-only recordings they replay exactly.
+
+The list is `UPSTREAM_CALIBRATION` and `POSE_SMOOTHING_CALIBRATION` in `src/runtime/engine-tape.ts`. **When
+the pipeline starts reading a new calibration key before the engine, add it there.**
+
+A settings replay is also refused when any trace row wasn't made by the browser's engine. With the hub's camera
+stream (`backend-stream`), the hub can compute gestures itself; those rows would keep their recorded controls
+under any setting. Recordings and sim-live always run the browser engine.
 
 ## What "exact" covers, and what it can't
 
@@ -157,3 +168,16 @@ Offline replay disagreed with live; sim-live agreed. Same recipe for all three r
   **Rule: before an experiment, check that each knob changes the tape replay at all** (`changedUpdates > 0`).
 - The live recorder writes ~50 trace rows a second (one per engine update). The original video holds about
   30 frames a second (MediaRecorder drops frames).
+
+### 2026-12-03: what "exact" may claim
+
+- **The first version accepted every `calibrationOverrides` key except the mirror and model params.** Reading
+  every place the pipeline uses calibration before the engine found 11 more (dark-room boost, operator lock,
+  max subjects, pinned subject, prompts, edge threshold and others). A replay "changing" them would have reported
+  the recorded outputs, or the engine reading a value nothing upstream honoured, as exact. They're refused now.
+  **Rule: a setting is tape-replayable only if nothing before the engine reads it.**
+- `minCutoffHz` and `betaSpeed` are read by the engine and by the pose smoothers before it. The drag clip has no
+  body pose, so they replay exactly there (2,362 and 2,288 of 2,663 outputs changed).
+- With the hub's camera stream, frames can carry the hub's own gesture controls and skip the browser engine.
+  None of the proven recordings had such rows (0 of 2,663 / 3,526 / 1,128).
+
