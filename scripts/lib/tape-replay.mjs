@@ -74,7 +74,7 @@ export async function replayTapeTrace({ tapeText, rows, changes = null, root }) 
     return { ...row, ...f };
   });
   const changedUpdates = hashes.filter((h) => h.recorded !== h.now).length;
-  return { header: lines[0], result: res, rows: out, missing, untapped, changedUpdates, updates: hashes.length };
+  return { header: lines[0], result: res, rows: out, missing, untapped, changedUpdates, updates: hashes.length, outputHashes: hashes.map((h) => h.now) };
 }
 
 /** Byte-for-byte check: does the tape reproduce the recorded trace? */
@@ -109,4 +109,18 @@ export async function checkParity({ tapeText, rows, root }) {
     firstDiff,
     tapeMeta: r.header?.meta ?? null,
   };
+}
+
+/**
+ * Store a replayed trace on a clip as a "tape-replay" run (fidelity exact) through the hub, which grades it
+ * like any run. `spec.config.recipe` should be the full settings the replay stands for: promotion reads it.
+ */
+export async function postTapeRun(hub, clipId, spec, rows) {
+  const text = rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+  const form = new FormData();
+  form.append("run", new Blob([JSON.stringify({ kind: "tape-replay", fidelity: "exact", approach: "engine-tape replay", ...spec })], { type: "application/json" }), "run.json");
+  form.append("trace", new Blob([text], { type: "application/x-ndjson" }), "trace.jsonl");
+  const res = await fetch(`${hub}/api/datasets/${encodeURIComponent(clipId)}/runs`, { method: "POST", body: form }).then((x) => x.json());
+  if (!res?.ok) throw new Error(res?.error || "the hub refused the run");
+  return res;
 }

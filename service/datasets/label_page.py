@@ -351,9 +351,9 @@ function msg(t, cls){ const m = $('msg'); m.textContent = t; m.className = cls |
 if ($('pageLink')) $('pageLink').href = D.pageUrl;
 let locked = D.locked, unlockArmed = false;
 const STATUS_WORDS = {VALID: ['ok', 'Gold'], INCOMPLETE: ['wait', 'Not gold yet'], INVALID: ['bad', 'Trust broken']};
-function showStatus(status, reasons){
+function showStatus(status, reasons, goldBy){
   const [cls, word] = STATUS_WORDS[status] || ['muted', status];
-  $('status').textContent = word; $('status').title = status; $('statusState').className = 'state ' + cls;
+  $('status').textContent = word + (status === 'VALID' && goldBy === 'agent' ? ' (checked by AI)' : ''); $('status').title = status; $('statusState').className = 'state ' + cls;
   $('reasons').innerHTML = (reasons || []).map(r => '<li>' + r.replace(/</g, '&lt;') + '</li>').join('');
   // Promote once the only things missing are the rubric run and promotion itself.
   const onlyPromote = status === 'INCOMPLETE' && (reasons || []).length > 0 &&
@@ -361,7 +361,7 @@ function showStatus(status, reasons){
   $('promote').style.display = onlyPromote ? '' : 'none';
   $('save').textContent = locked ? 'Save edits (unlocks gold)' : 'Save draft';
 }
-showStatus(D.status, D.reasons);
+showStatus(D.status, D.reasons, D.goldBy);
 $('promote').onclick = async () => {
   const res = await fetch(D.promoteUrl, {method: 'POST', headers: {'content-type': 'application/json'}, body: '{}'});
   const body = await res.json().catch(() => ({}));
@@ -370,9 +370,9 @@ $('promote').onclick = async () => {
     msg('Not promoted: ' + (failed.join('; ') || body.error || ('HTTP ' + res.status)), 'bad');
   } else msg('Promoted.', 'ok');
   const st = body.summary && body.summary.clipStatus;
-  if (st) showStatus(st.status, st.reasons);
+  if (st) showStatus(st.status, st.reasons, st.goldBy);
   else { const r = await fetch(D.pageUrl.replace(/page$/, 'record')).then(x => x.json()).catch(() => null);
-         if (r && r.clip) showStatus(r.clip.status.status, r.clip.status.reasons); }
+         if (r && r.clip) showStatus(r.clip.status.status, r.clip.status.reasons, r.clip.status.goldBy); }
 };
 async function save(confirmAll, noEvents = false){
   const who = $('who').value.trim();
@@ -393,7 +393,7 @@ async function save(confirmAll, noEvents = false){
   if (!res.ok || !body.ok) { msg(body.error || ('Save failed (HTTP ' + res.status + ')'), 'bad'); return; }
   const st = body.summary && body.summary.clipStatus;
   locked = Boolean(st && st.labelsLocked);
-  if (st) showStatus(st.status, st.reasons);
+  if (st) showStatus(st.status, st.reasons, st.goldBy);
   msg(confirmAll ? 'Confirmed and locked.' : 'Draft saved (not confirmed).', 'ok');
 }
 // What this footage is for: the study's goal and the person's words about this recording.
@@ -457,6 +457,7 @@ def render_label_page(
     fps: float | None,
     reasons: list[str] | None = None,
     locked: bool = False,
+    gold_by: str | None = None,
     duration_sec: float | None = None,
     expected_counts: dict[str, int] | None = None,
     notice: str | None = None,
@@ -482,6 +483,7 @@ def render_label_page(
         "status": status,
         "reasons": reasons or [],
         "locked": locked,
+        "goldBy": gold_by,
         # Context is not use data: it says what the footage is for, so it shows during the blind pass.
         "context": context or {},
         "asks": {"goal": "What were you trying to do in this recording?", "feelsWrong": "What felt wrong while you did it? (\"nothing\" is a fine answer)"},

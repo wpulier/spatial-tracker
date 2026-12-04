@@ -89,6 +89,14 @@ A settings replay is also refused when any trace row wasn't made by the browser'
 stream (`backend-stream`), the hub can compute gestures itself; those rows would keep their recorded controls
 under any setting. Recordings and sim-live always run the browser engine.
 
+## Experiments use it
+
+`study-experiment.mjs` judges settings and gesture remaps only with exact tape replays (QA_STUDIES.md §4): each
+config's changes are the difference between the reference run's settings and the config's, replayed on the
+reference tape, which is re-proven EXACT first. A config whose outputs equal the baseline's is NO_EFFECT; one
+that needs anything before the engine is NEEDS_SIM_LIVE. The offline replay runs only on request, labelled
+approximate, and never promotes.
+
 ## What "exact" covers, and what it can't
 
 - **Same settings: identical to live**, and proven per recording.

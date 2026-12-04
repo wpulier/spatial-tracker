@@ -438,6 +438,7 @@ class DatasetHttpApi:
             status=st["status"],
             reasons=st["reasons"],
             locked=bool(st["labelsLocked"]),
+            gold_by=st.get("goldBy"),
             fps=float(fps) if fps else None,
             duration_sec=float(duration) if duration else None,
             context=clip_context(d),

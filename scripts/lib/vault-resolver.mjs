@@ -185,10 +185,7 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
   // A person must have checked the labels that are actually scored: the frame spot-check covers
   // timeline.json, and event windows are confirmed one by one.
   let humanVerified = false;
-  const isPerson = (name) => {
-    const rev = String(name || "").trim();
-    return Boolean(rev) && !["agent", "auto", "ai"].includes(rev.toLowerCase());
-  };
+  let goldBy = null;
   if (
     labelMode === "frame_exact" &&
     spotcheck &&
@@ -198,15 +195,10 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
     isPerson(spotcheck.reviewedBy)
   ) {
     humanVerified = true;
-  } else if (labelMode === "event_windows" && eventsDoc && Array.isArray(eventsDoc.windows) && eventsDoc.windows.length === 0) {
-    // A person watched the clip and confirmed nothing happens in it (a negative control).
-    humanVerified = Boolean(eventsDoc.confirmedNoEvents) && isPerson(eventsDoc.confirmedBy);
-  } else if (labelMode === "event_windows" && eventsDoc && Array.isArray(eventsDoc.windows) && eventsDoc.windows.length > 0) {
-    const docRev = String(eventsDoc.confirmedBy || "").trim();
-    humanVerified = eventsDoc.windows.every((w) => {
-      const rev = String(w?.confirmedBy || docRev).trim();
-      return Boolean(w?.confirmed) && Boolean(rev) && !["agent", "auto", "ai"].includes(rev.toLowerCase());
-    });
+    goldBy = "person";
+  } else if (labelMode === "event_windows" && eventsDoc) {
+    goldBy = eventsGoldBy(eventsDoc);
+    humanVerified = goldBy !== null;
   }
 
   return {
@@ -219,10 +211,40 @@ export function resolveDatasetRef(idOrPath, opts = {}) {
     datasetSplit,
     evalDefaults,
     humanVerified,
+    goldBy,
     videoPath: detectVideoInDir(dir),
     timelinePath,
     eventsPath,
   };
+}
+
+/** Same rules as service/datasets/clip_status.py (_is_person, confirmer_kind, events_gold_by). */
+const AGENT_REVIEWERS = ["agent", "auto", "ai", "claude", "codex", "antigravity", "gemini", "gpt", "chatgpt", "copilot", "cursor"];
+const AGENT_PREFIX = "agent:";
+export function isPerson(name) {
+  const rev = String(name ?? "").trim().toLowerCase();
+  return Boolean(rev) && !AGENT_REVIEWERS.includes(rev) && !rev.startsWith(AGENT_PREFIX);
+}
+/** "person"; "agent" for an AI a named person asked to check (confirmedBy "agent:<name>" + delegatedBy); else null. */
+export function confirmerKind(name, delegatedBy) {
+  const rev = String(name ?? "").trim();
+  if (isPerson(rev)) return "person";
+  if (rev.toLowerCase().startsWith(AGENT_PREFIX) && rev.length > AGENT_PREFIX.length && isPerson(delegatedBy)) return "agent";
+  return null;
+}
+/** Who confirmed every event window: "person", "agent" (any window), or null when they aren't all confirmed. */
+export function eventsGoldBy(doc) {
+  if (!doc || typeof doc !== "object") return null;
+  const wins = Array.isArray(doc.windows) ? doc.windows : [];
+  if (!wins.length) return doc.confirmedNoEvents ? confirmerKind(doc.confirmedBy, doc.delegatedBy) : null;
+  const kinds = new Set();
+  for (const w of wins) {
+    if (!w || typeof w !== "object" || !w.confirmed) return null;
+    const k = confirmerKind(w.confirmedBy || doc.confirmedBy, doc.delegatedBy);
+    if (!k) return null;
+    kinds.add(k);
+  }
+  return kinds.has("agent") ? "agent" : "person";
 }
 
 // Fingerprints. `rawSha256` in older manifests is vault.py's sha256 of the first 8 MB, cut to 16 hex.
@@ -312,6 +334,8 @@ export function computeClipStatus(ref) {
     else if (lock.labelsSha256 !== labelsSha256) invalid.push(`${path.basename(labelsFile)} changed after a person confirmed it; confirm it again`);
     else labelsLocked = true;
   }
+  const goldBy = ref.humanVerified ? ref.goldBy || "person" : null;
+  if (goldBy === "agent") notes.push(`gold checked by an AI (${eventsDoc?.confirmedBy || "agent"}) at ${eventsDoc?.delegatedBy}'s request, not by a person`);
 
   const ed = manifest.evalDefaults;
   if (!ed || ed.mirror === undefined || ed.mirror === null) {
@@ -340,8 +364,10 @@ export function computeClipStatus(ref) {
     labelMode: ref.labelMode,
     labelsFile: labelsFile ? path.basename(labelsFile) : null,
     labelsSha256,
-    // Same rule as clip_status.py: a person confirmed these exact labels (the approved benchmark).
+    // Same rule as clip_status.py: someone confirmed these exact labels (the approved benchmark).
     labelsLocked,
+    // "person", or "agent" when an AI checked them at a named person's request (shown wherever results are).
+    goldBy,
   };
 }
 

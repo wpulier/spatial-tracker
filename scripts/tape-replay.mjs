@@ -15,7 +15,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { checkParity, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./lib/tape-replay.mjs";
+import { applyToRecipe as withChanges } from "./lib/exact-experiment.mjs";
+import { checkParity, postTapeRun, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./lib/tape-replay.mjs";
 import { resolveDatasetRef } from "./lib/vault-resolver.mjs";
 
 function parse(argv) {
@@ -79,20 +80,12 @@ async function run(o, clipDir) {
   }
   if (o.post) {
     const runId = o.runId || `tape-${o.changes.map((c) => `${c.path.split(".").pop()}-${c.value}`).join("-")}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 80);
-    const form = new FormData();
-    const spec = {
+    const res = await postTapeRun(o.hub, o.clip, {
       runId,
-      kind: "tape-replay",
       label: o.label || what,
-      approach: "engine-tape replay",
-      fidelity: "exact",
       from: f.run.id,
-      config: { changes: o.changes, recipe: f.run.config?.recipe ?? null, models: f.run.config?.models ?? null, noEffect: r.changedUpdates === 0 },
-    };
-    form.append("run", new Blob([JSON.stringify(spec)], { type: "application/json" }), "run.json");
-    form.append("trace", new Blob([text], { type: "application/x-ndjson" }), "trace.jsonl");
-    const res = await fetch(`${o.hub}/api/datasets/${encodeURIComponent(o.clip)}/runs`, { method: "POST", body: form }).then((x) => x.json());
-    if (!res?.ok) throw new Error(res?.error || "the hub refused the run");
+      config: { changes: o.changes, recipe: withChanges(f.run.config?.recipe, o.changes), models: f.run.config?.models ?? null, noEffect: r.changedUpdates === 0 },
+    }, r.rows);
     console.log(`Stored run ${runId} on ${o.clip} (${res.scoring}).`);
   }
   return r;

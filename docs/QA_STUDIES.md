@@ -80,7 +80,9 @@ Steps:
 
    Then they confirm with their name.
 
-   A study can declare `labels.contiguous: true`. Every second then gets exactly one label, and each OUT is the next window's IN. Moving a boundary moves the neighbouring window too, a new window splits whatever it lands in, and Confirm waits until there are no gaps. Use an `unclear` kind for stretches nobody can call. Declared `labels.attributes` (e.g. `{"hand": ["left", "right"], "nearFace": "boolean"}`) get a control on every row. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm (`agent`, `auto` and `ai` are refused).
+   A study can declare `labels.contiguous: true`. Every second then gets exactly one label, and each OUT is the next window's IN. Moving a boundary moves the neighbouring window too, a new window splits whatever it lands in, and Confirm waits until there are no gaps. Use an `unclear` kind for stretches nobody can call. Declared `labels.attributes` (e.g. `{"hand": ["left", "right"], "nearFace": "boolean"}`) get a control on every row. That locks the exact bytes of `events.json` (`audit/labels_lock.json`). Agents cannot confirm as a person: `agent`, `auto`, `ai` and bare agent names (`claude`, `codex`, `antigravity`, ...) are refused.
+
+   **When the owner asks an agent to check the labels.** The agent checks every window against the original video and confirms as `agent:<name>`, with the events doc's `delegatedBy` naming the person who asked. That locks the labels like any confirmation, but it is never a person's: the clip status carries `goldBy: "agent"`, pages say **Gold (checked by AI)**, and every experiment logged on it records `goldBy` (§4). An `agent:` confirmation without `delegatedBy` doesn't count. Replace it with a person's confirmation whenever one is available.
 4. **Mirror.** Recordings carry the mirror the live session used. Imported footage needs `POST /api/datasets/<clip>/meta {"evalDefaults": {"mirror": 0|1}}`, and only from someone who knows.
 5. **Promote.** The labelling page offers **Promote to gold** once that is all that's left (or `POST /api/datasets/<clip>/promote`). It runs the label rubric, says what failed if anything did, and marks the clip verified. Study clips never move; only their recorded stage changes. Status: VALID.
 
@@ -181,7 +183,6 @@ An experiment tries several configs of the app on the study's **gold** footage a
   "id": "select-gesture",
   "hypothesis": "selectMisses",
   "mode": "one-at-a-time",
-  "engine": "replay",
   "topK": 3,
   "axes": {
     "models":   { "hands": ["backend:mediapipe-hands", "backend:apple-vision-hands"] },
@@ -199,7 +200,16 @@ An experiment tries several configs of the app on the study's **gold** footage a
     --goal ../telescope/qa/motor.goal.json [--sim-live --top-k 3]
   ```
 
-  Every config is replayed on every gold clip and posted as run `exp-<experiment>-<config>`, which the hub grades. Settings and gesture remaps replay from the landmark cache (seconds); a model swap needs the hub once per model. Each config is logged to the study with its runs, verdict and per-clip numbers, and the study page shows them.
+  **Settings and gesture remaps are judged exactly** (the default, `"engine": "tape"`; [REPLAY_FIDELITY.md](REPLAY_FIDELITY.md)):
+  1. Each gold clip needs an exact reference: a run with an engine tape that reproduces its trace byte for byte (the recording's own, else a sim-live run; old clips need one sim-live). It's checked every time, and the experiment stops if it isn't exact.
+  2. The study's plan is logged before any result: the configs, the two halves, the gate.
+  3. Every config is the reference tape replayed with that config's settings, posted as run `exp-<experiment>-<config>` (fidelity `exact`). A config that changes no engine output is **NO_EFFECT** and isn't ranked. One that changes something a tape can't replay (models, mirror, preprocessing, which subject's hands reach the engine) is **NEEDS_SIM_LIVE**.
+  4. The gold windows are split at the boundary that puts half the grabs on each side. Configs are picked on the first half and must pass the same gate on the second, which they weren't picked on: **PROVEN_BETTER** only then (**BETTER_FIRST_HALF_ONLY** otherwise).
+  5. The best single change per setting is also tried combined, since new defaults usually need more than one.
+
+  The gate is the goal file's, or for a study without one (Gym studies) its scorer's `defaultGate`. The drag scorer's: better is fewer missed grabs (at least one) or less hold jitter (at least 15%), and none of missed grabs, drops, false grabs, unintended closes, hold jitter, hold spread or time to take hold gets worse beyond its margin.
+
+  `"engine": "replay"` still runs the offline replay (a model swap needs the hub once per model). It's approximate: its results are labelled so and never promotable. Each config is logged to the study with its runs, verdict, fidelity, who checked the gold, and per-clip numbers, and the study page shows them.
 - **Verdicts.** Configs that run on the same clips go through the goal gate (`compareCandidateAgainstBaseline`), with the experiment's `hypothesis` as the metric to improve. A change is only promotable if the goal declares it in `tunables` (models and bindings included, e.g. `"modelOverrides.hands"`, `"actionBindings.select.primitiveId"`).
 - **Gesture A/B/C is judged on matching footage.** Footage of a push can't judge a pinch, so a binding variant's misses and latency count only on clips where that gesture was **performed** (`manifest.performed`, recorded with the footage or set on "Add footage"; otherwise the binding the app ran when it was recorded). Phantoms are counted on the clips with no deliberate action of that kind, the same for every variant. Variants are compared on pooled rates (miss rate, median latency, phantoms per minute): BETTER only if one is lower and neither is higher. To test a new gesture, first ask for footage of it (a footage request per variant).
 - **Live confirmation.** `--sim-live` (or `"engine": "sim-live"`) drives the baseline and the top K configs through the app itself with the goal file's `simLive` command and stores those as `sim-<experiment>-<config>` runs. Only those keep their screen recordings.

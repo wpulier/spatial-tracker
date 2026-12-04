@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .clip_status import _is_person, confirmer_kind
 from .schemas import derive_hand4_state, get_schema
 
 
@@ -132,12 +133,12 @@ def _evaluate_event_windows_rubric(dataset_dir: Path, events_path: Path) -> dict
             unconfirmed += 1
             continue
         w_rev = str(w.get("confirmedBy") or doc_reviewer).strip()
-        if not bool(w.get("confirmed")) or not w_rev or w_rev.lower() in ("agent", "auto", "ai"):
+        if not bool(w.get("confirmed")) or confirmer_kind(w_rev, doc.get("delegatedBy")) is None:
             unconfirmed += 1
         else:
             reviewers.add(w_rev)
     c3_pass = (len(windows) > 0 and unconfirmed == 0) or (
-        no_events and bool(doc_reviewer) and doc_reviewer.lower() not in ("agent", "auto", "ai")
+        no_events and confirmer_kind(doc_reviewer, doc.get("delegatedBy")) is not None
     )
     checks.append(
         {
@@ -453,7 +454,7 @@ def evaluate_rubric(
             reviewer = str(sc.get("reviewedBy") or "").strip()
             pct = float(sc.get("agreementPct") or 0.0)
             total_checked = int(sc.get("totalChecked") or 0)
-            passed_sc = bool(sc.get("passed")) and bool(reviewer) and reviewer.lower() not in ("agent", "auto", "ai") and pct >= 90.0 and total_checked > 0
+            passed_sc = bool(sc.get("passed")) and _is_person(reviewer) and pct >= 90.0 and total_checked > 0
             human_verified = passed_sc
             human_spotcheck = {
                 "reviewedBy": reviewer,
