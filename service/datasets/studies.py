@@ -1022,7 +1022,8 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     if open_reqs:
         r = open_reqs[0]
         gym = bool(doc.get("defaultsTarget"))
-        put("footage", "you", f"Record {r['id']}", "/studio/?tab=gym" if gym else "#footage", detail=r.get("ask"), short="Open Studio" if gym else "What to record")
+        link = f"/studio/?tab=gym&study={doc['projectId']}/{doc['surface']}/{doc['id']}&request={r['id']}"
+        put("footage", "you", f"Record {r['id']}", link if gym else "#footage", detail=r.get("ask"), short="Open Studio" if gym else "What to record")
     elif not clips:
         put("footage", "you", "Record into this study", short="Record")
     elif bad_replay:

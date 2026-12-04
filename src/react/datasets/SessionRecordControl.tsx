@@ -7,7 +7,7 @@ import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder, requestScreenCapture } from "./dual-session-recorder";
-import { defaultRequestChoice, fetchProjectStudies, saveClipContext, studyPageUrl, type FootageRequest } from "./studies-api";
+import { defaultRequestChoice, fetchProjectStudies, readStudyLink, saveClipContext, studyPageUrl, type FootageRequest } from "./studies-api";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
 export interface SessionRecordControlProps {
@@ -68,7 +68,8 @@ export function SessionRecordControl({
   // Gym: the study's footage requests a new recording can answer, and which one the next take is for.
   // Linking the take to its request is what lets a pre-registered experiment find it (docs/QA_STUDIES.md §4).
   const [requests, setRequests] = useState<FootageRequest[]>([]);
-  const [requestChoice, setRequestChoice] = useState("");
+  // A study link (?request=<id>) preselects the request it was opened for.
+  const [requestChoice, setRequestChoice] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search)?.request || "" : ""));
 
   useEffect(() => {
     if (origin !== "gym-capture" || !scenarioId || recording) return;

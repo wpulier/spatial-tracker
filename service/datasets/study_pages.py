@@ -922,7 +922,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
     gym = bool(doc.get("defaultsTarget"))
     needed = "".join(
         '<div class="needed"><div><b>Record ' + esc(r["id"]) + "</b><p>" + esc(r["ask"]) + "</p></div>"
-        + ('<a class="btn primary" href="/studio/?tab=gym">Open Studio</a>' if gym else "") + "</div>"
+        + ('<a class="btn primary" href="' + esc(f"/studio/?tab=gym&study={doc['projectId']}/{doc['surface']}/{doc['id']}&request={r['id']}") + '">Open Studio</a>' if gym else "") + "</div>"
         for r in rec["requests"]
         if r["state"] == "open"
     )

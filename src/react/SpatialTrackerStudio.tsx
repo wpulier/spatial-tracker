@@ -12,6 +12,7 @@ import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
 import { GymSimLiveRunner, readGymSimLiveRequest } from "./datasets/GymSimLiveRunner";
+import { readStudyLink } from "./datasets/studies-api";
 
 const LazyDatasetsView = lazy(() =>
   import("./datasets/DatasetsView").then((m) => ({ default: m.DatasetsView })),
@@ -107,6 +108,28 @@ export function SpatialTrackerStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  // ?study=<project>/<surface>/<study>&request=<id> (the study page's "Open Studio"): open exactly the test it
+  // wants recorded: the Gym on the study's scenario or stack, the camera on. Rec Test picks up the request.
+  const [studyLink] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search) : null));
+  useEffect(() => {
+    if (!studyLink || simRequest) return;
+    let alive = true;
+    void fetch(`${tracker.serviceUrl.replace(/\/+$/, "")}/api/studies/${studyLink.study}/record.json`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rec: { study?: { defaultsTarget?: { kind?: string; stackId?: string; categoryId?: string; scenarioId?: string } } } | null) => {
+        if (!alive) return;
+        const t = rec?.study?.defaultsTarget;
+        if (t?.kind === "gym-stack" && t.stackId) handleSimEnterGym({ mode: "stack", stackId: t.stackId, scenarioId: t.scenarioId || undefined });
+        else if (t?.kind === "gym-solo" && t.categoryId) handleSimEnterGym({ mode: "solo", categoryId: t.categoryId, scenarioId: t.scenarioId || undefined });
+        if (!tracker.running) void tracker.smartStart();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on load
+  }, [studyLink]);
 
   // Probe untagged dataset count lazily on mount when Hub is live
   useEffect(() => {

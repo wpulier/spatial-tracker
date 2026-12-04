@@ -97,6 +97,19 @@ export interface NewStudy {
 const base = (serviceUrl: string) => serviceUrl.replace(/\/+$/, "");
 
 /**
+ * A link that opens exactly the test a study wants recorded (the study page's "Open Studio"):
+ * `?tab=gym&study=<project>/<surface>/<study>&request=<id>`. Studio enters that study's Gym scenario or stack,
+ * starts the camera, and sets Rec Test to record for that footage request.
+ */
+export function readStudyLink(search: string): { study: string; request: string | null } | null {
+  const q = new URLSearchParams(search);
+  const study = q.get("study") || "";
+  if (!/^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/.test(study)) return null;
+  const request = q.get("request");
+  return { study, request: request && /^[a-z0-9][a-z0-9_-]{0,40}$/.test(request) ? request : null };
+}
+
+/**
  * Which footage request a new recording answers, before Record is pressed: the person's earlier choice
  * while it is still open, else the study's only open request, else none. A recording linked to its request
  * is what a pre-registered experiment (spec `footage.requests`) runs on, so the link must be made here.

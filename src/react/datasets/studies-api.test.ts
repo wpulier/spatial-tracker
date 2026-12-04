@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clipPageUrl, createStudy, fetchStudies, studyPageUrl, toStudyId, defaultRequestChoice } from "./studies-api";
+import { clipPageUrl, createStudy, fetchStudies, studyPageUrl, toStudyId, defaultRequestChoice, readStudyLink } from "./studies-api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -69,5 +69,15 @@ describe("defaultRequestChoice", () => {
     expect(defaultRequestChoice([{ id: "r3" }, { id: "r4" }], "r4")).toBe("r4");
     expect(defaultRequestChoice([{ id: "r4" }], "r2")).toBe("r4");
     expect(defaultRequestChoice([], "r2")).toBe("");
+  });
+});
+
+describe("readStudyLink", () => {
+  it("reads the study and footage request a link asks for, and ignores anything malformed", () => {
+    expect(readStudyLink("?tab=gym&study=tracker/gym/sky-navigation&request=r3")).toEqual({ study: "tracker/gym/sky-navigation", request: "r3" });
+    expect(readStudyLink("?tab=gym&study=tracker/gym/sky-navigation")).toEqual({ study: "tracker/gym/sky-navigation", request: null });
+    expect(readStudyLink("?study=../../etc&request=r3")).toBeNull();
+    expect(readStudyLink("?study=tracker/gym/x&request=<b>")).toEqual({ study: "tracker/gym/x", request: null });
+    expect(readStudyLink("?tab=gym")).toBeNull();
   });
 });
