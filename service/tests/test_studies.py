@@ -102,6 +102,8 @@ class TestQaStudies(unittest.TestCase):
         self.assertEqual(py["reasons"], js["reasons"])
         self.assertEqual(py["labelsSha256"], js["labelsSha256"])
         self.assertEqual(py["labelsLocked"], js["labelsLocked"])
+        self.assertEqual(py["goldBy"], js["goldBy"])
+        self.assertEqual(py["notes"], js["notes"])
         return py
 
     def test_study_clip_walks_from_recording_to_gold_and_back_to_invalid(self) -> None:
@@ -218,6 +220,22 @@ class TestQaStudies(unittest.TestCase):
         st = self.assert_same_status(cid, d, "untagged", "INCOMPLETE")
         self.assertIn("event windows aren't all confirmed by a person yet", st["reasons"])
 
+        # An AI can't pass as a person: not as a bare agent name, and not as agent:<name> without a person's request.
+        for who in ("claude", "agent:claude"):
+            as_agent = {**draft, "confirmedBy": who, "windows": [{**w, "confirmed": True, "confirmedBy": who} for w in windows]}
+            res = self._json(port, "POST", f"/api/datasets/{cid}/events", as_agent)
+            self.assertFalse(res["summary"]["clipStatus"]["labelsLocked"], who)
+            st = self.assert_same_status(cid, d, "untagged", "INCOMPLETE")
+            self.assertIsNone(st["goldBy"])
+        # An AI that checked every window because a named person asked it to: locked, and labelled as such.
+        delegated = {**draft, "confirmedBy": "agent:claude", "delegatedBy": "Will", "windows": [{**w, "confirmed": True, "confirmedBy": "agent:claude"} for w in windows]}
+        res = self._json(port, "POST", f"/api/datasets/{cid}/events", delegated)
+        self.assertTrue(res["summary"]["clipStatus"]["labelsLocked"])
+        st = self.assert_same_status(cid, d, "untagged", "INCOMPLETE")
+        self.assertEqual(st["goldBy"], "agent")
+        self.assertIn("gold checked by an AI (agent:claude) at Will's request, not by a person", st["notes"])
+        self.assertTrue(json.loads((d / "audit" / "labels_lock.json").read_text())["lockedBy"])
+
         # A person confirms every window on the labelling page: locked, then promoted.
         confirmed = {**draft, "confirmedBy": "Will", "windows": [{**w, "confirmed": True, "confirmedBy": "Will"} for w in windows]}
         res = self._json(port, "POST", f"/api/datasets/{cid}/events", confirmed)
@@ -226,6 +244,7 @@ class TestQaStudies(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertTrue(d.is_dir(), "promoting a study clip doesn't move it")
         st = self.assert_same_status(cid, d, "verified", "VALID")
+        self.assertEqual(st["goldBy"], "person")
 
         # A gold-footage experiment and an insight grow the study page.
         self._json(

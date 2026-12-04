@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Any
 
 RAW_NAMES = ("raw.mov", "raw.mp4", "raw.webm", "raw.mkv")
-AGENT_REVIEWERS = ("agent", "auto", "ai")
+# Agents confirm as "agent:<name>"; these bare names never count as a person.
+AGENT_REVIEWERS = ("agent", "auto", "ai", "claude", "codex", "antigravity", "gemini", "gpt", "chatgpt", "copilot", "cursor")
+AGENT_PREFIX = "agent:"
 _TAINTED_SOURCE = re.compile(r"trace|overlay|replay|live|eval", re.IGNORECASE)
 _hash_memo: dict[tuple[str, int, int, int | None], str] = {}
 
@@ -60,8 +62,41 @@ def read_json(path: Path | None) -> Any:
 
 
 def _is_person(name: Any) -> bool:
+    rev = str(name or "").strip().lower()
+    return bool(rev) and rev not in AGENT_REVIEWERS and not rev.startswith(AGENT_PREFIX)
+
+
+def confirmer_kind(name: Any, delegated_by: Any = None) -> str | None:
+    """Who confirmed: "person"; "agent" for an AI that checked the labels because a named person asked it to
+    (recorded as confirmedBy "agent:<name>" with the doc's delegatedBy naming that person); else None."""
     rev = str(name or "").strip()
-    return bool(rev) and rev.lower() not in AGENT_REVIEWERS
+    if _is_person(rev):
+        return "person"
+    if rev.lower().startswith(AGENT_PREFIX) and len(rev) > len(AGENT_PREFIX) and _is_person(delegated_by):
+        return "agent"
+    return None
+
+
+def events_gold_by(doc: Any) -> str | None:
+    """Who confirmed every event window: "person", "agent" (any window an agent checked at a person's
+    request), or None when they aren't all confirmed. Gold either way; pages and results say which."""
+    if not isinstance(doc, dict):
+        return None
+    wins = doc.get("windows") if isinstance(doc.get("windows"), list) else []
+    doc_rev = doc.get("confirmedBy")
+    delegated = doc.get("delegatedBy")
+    if not wins:
+        # Someone watched the clip and confirmed nothing happens in it (a negative control).
+        return confirmer_kind(doc_rev, delegated) if doc.get("confirmedNoEvents") else None
+    kinds = set()
+    for w in wins:
+        if not isinstance(w, dict) or not w.get("confirmed"):
+            return None
+        k = confirmer_kind(w.get("confirmedBy") or doc_rev, delegated)
+        if k is None:
+            return None
+        kinds.add(k)
+    return "agent" if "agent" in kinds else "person"
 
 
 def labels_of(d: Path) -> tuple[str, Path | None]:
@@ -75,7 +110,8 @@ def labels_of(d: Path) -> tuple[str, Path | None]:
 
 
 def human_verified(d: Path, label_mode: str, events_doc: Any = None) -> bool:
-    """A person checked the labels that get scored: a passed spot-check, or every window confirmed."""
+    """The labels that get scored were checked: a person's passed spot-check, or every window confirmed (by a
+    person, or by an agent a named person asked; see events_gold_by)."""
     if label_mode == "frame_exact":
         sc = read_json(d / "audit" / "human_spotcheck.json")
         if not isinstance(sc, dict):
@@ -88,15 +124,7 @@ def human_verified(d: Path, label_mode: str, events_doc: Any = None) -> bool:
         return bool(sc.get("passed")) and _is_person(sc.get("reviewedBy")) and pct >= 90 and total > 0
     if label_mode == "event_windows":
         doc = events_doc if isinstance(events_doc, dict) else read_json(d / "events.json")
-        wins = doc.get("windows") if isinstance(doc, dict) and isinstance(doc.get("windows"), list) else []
-        doc_rev = (doc or {}).get("confirmedBy") if isinstance(doc, dict) else None
-        if not wins:
-            # A person watched the clip and confirmed nothing happens in it (a negative control).
-            return isinstance(doc, dict) and bool(doc.get("confirmedNoEvents")) and _is_person(doc_rev)
-        return bool(wins) and all(
-            isinstance(w, dict) and bool(w.get("confirmed")) and _is_person(w.get("confirmedBy") or doc_rev)
-            for w in wins
-        )
+        return events_gold_by(doc) is not None
     return False
 
 
@@ -146,6 +174,9 @@ def clip_status(d: Path, stage: str) -> dict[str, Any]:
 
     labels_sha = file_hash(labels_file) if labels_file is not None else None
     verified = human_verified(d, label_mode, events_doc)
+    gold_by = (events_gold_by(events_doc) if label_mode == "event_windows" else "person") if verified else None
+    if gold_by == "agent":
+        notes.append(f"gold checked by an AI ({events_doc.get('confirmedBy') or 'agent'}) at {events_doc.get('delegatedBy')}'s request, not by a person")
     locked = False
     if labels_file is None:
         incomplete.append(("no_labels", "no labels yet"))
@@ -216,6 +247,7 @@ def clip_status(d: Path, stage: str) -> dict[str, Any]:
         "labelsFile": labels_file.name if labels_file is not None else None,
         "labelsSha256": labels_sha,
         "labelsLocked": locked,
+        "goldBy": gold_by,
     }
 
 

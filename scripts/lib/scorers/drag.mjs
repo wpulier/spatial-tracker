@@ -308,9 +308,16 @@ export function diagnose(result) {
 
 export function pool(results) {
   const sum = (k) => results.reduce((a, r) => a + Number(r?.metrics?.[k] ?? 0), 0);
+  const mean = (k) => {
+    const xs = results.map((r) => r?.metrics?.[k]).filter((x) => typeof x === "number");
+    return xs.length ? round(xs.reduce((a, b) => a + b, 0) / xs.length, 3) : null;
+  };
   const grabs = sum("grabsExpected");
   const jit = results.map((r) => r?.metrics?.holdJitterMilli).filter((x) => typeof x === "number");
   return {
+    unintendedCloses: sum("unintendedCloses"),
+    holdSpreadMilli: mean("holdSpreadMilli"),
+    medianTakeHoldMs: mean("medianTakeHoldMs"),
     clipCount: results.length,
     grabsExpected: grabs,
     grabsTaken: sum("grabsTaken"),
@@ -349,3 +356,33 @@ export function toWorkstation(result, traceRows) {
     rows: result?.rows || [],
   };
 }
+
+/**
+ * The gate a drag study uses when it has no goal file (Gym studies). Written before any results, from what
+ * the person said was wrong: pinches not taking hold first, then jitter while placing.
+ * - A config is better if it improves a target by its minimum gain on the footage it's judged on:
+ *   missedGrabs by at least one grab, or holdJitterMilli by at least 15% (and 0.05).
+ * - Guards, none may get worse: missed grabs, drops, false grabs, unintended closes (by any amount);
+ *   hold jitter (> 10%), hold spread (> 15%), median time to take hold (> 60 ms, about two frames).
+ */
+export const defaultGate = {
+  targets: ["missedGrabs", "holdJitterMilli"],
+  goal: (base) => {
+    const rel = (k, f, floor = 0) => Math.max(floor, Number(base?.[k] ?? 0) * f);
+    return {
+      hypothesisMetrics: {
+        missedGrabs: { direction: "lower", minGain: 1, requiresCoverage: ["grab"] },
+        holdJitterMilli: { direction: "lower", minGain: rel("holdJitterMilli", 0.15, 0.05), requiresCoverage: ["hold"] },
+      },
+      hardChecks: [
+        { id: "missed-grabs", metric: "missedGrabs", op: "<=", minRegressionMargin: 0 },
+        { id: "drops", metric: "drops", op: "<=", minRegressionMargin: 0 },
+        { id: "false-grabs", metric: "falseGrabs", op: "<=", minRegressionMargin: 0 },
+        { id: "unintended-closes", metric: "unintendedCloses", op: "<=", minRegressionMargin: 0 },
+        { id: "hold-jitter", metric: "holdJitterMilli", op: "<=", minRegressionMargin: rel("holdJitterMilli", 0.1) },
+        { id: "hold-spread", metric: "holdSpreadMilli", op: "<=", minRegressionMargin: rel("holdSpreadMilli", 0.15) },
+        { id: "take-hold-time", metric: "medianTakeHoldMs", op: "<=", minRegressionMargin: 60 },
+      ],
+    };
+  },
+};

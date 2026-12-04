@@ -339,6 +339,12 @@ EXPERIMENT_FIELDS = (
     "by",
     # Fingerprint of the defaults the experiment compared against (Gym studies): promotion checks it.
     "baselineSha",
+    # How close to live the runs were (exact | as-if-live | approximate; docs/REPLAY_FIDELITY.md).
+    "fidelity",
+    # Who checked the gold it was judged on: "person", or "agent" (an AI, at a named person's request).
+    "goldBy",
+    # Exact experiments: picked on the first half of the gold, confirmed on the second (verdict per half).
+    "halves",
 )
 
 
@@ -360,6 +366,7 @@ def log_experiment(d: Path, run: dict[str, Any]) -> dict[str, Any]:
                 "labelsSha256": c.get("labelsSha256"),
                 "metrics": c.get("metrics") if isinstance(c.get("metrics"), dict) else {},
                 "baselineMetrics": c.get("baselineMetrics") if isinstance(c.get("baselineMetrics"), dict) else None,
+                "goldBy": c.get("goldBy") if c.get("goldBy") in ("person", "agent") else None,
             }
         )
     fields = {k: run.get(k) for k in EXPERIMENT_FIELDS if k != "clips"}

@@ -24,7 +24,7 @@ from typing import Any
 
 from router.engine_router import resolve_tracker_data_dir
 
-from .clip_status import clip_status
+from .clip_status import _is_person, clip_status, events_gold_by
 from .rubric import evaluate_rubric
 from .context import CLIP_FIELDS, clip_context, save_clip_context
 from .runs import ensure_as_recorded_run
@@ -117,18 +117,8 @@ def labels_locked(d: Path, label_mode: str) -> bool:
 
 
 def events_confirmed_by_person(ev_doc: dict[str, Any]) -> bool:
-    wins = ev_doc.get("windows") if isinstance(ev_doc.get("windows"), list) else []
-    doc_rev = str(ev_doc.get("confirmedBy") or "").strip()
-    if not wins:
-        # A person watched it and confirmed nothing happens (empty room, bystander only, negative control).
-        return bool(ev_doc.get("confirmedNoEvents")) and bool(doc_rev) and doc_rev.lower() not in ("agent", "auto", "ai")
-    return bool(wins) and all(
-        isinstance(w, dict)
-        and bool(w.get("confirmed"))
-        and bool(str(w.get("confirmedBy") or doc_rev).strip())
-        and str(w.get("confirmedBy") or doc_rev).strip().lower() not in ("agent", "auto", "ai")
-        for w in wins
-    )
+    """Every window confirmed: by a person, or by an agent a named person asked (clip_status.events_gold_by)."""
+    return events_gold_by(ev_doc) is not None
 
 
 def sha256_file(path: Path, max_bytes: int = 8_000_000) -> str:
@@ -366,14 +356,7 @@ class DatasetVault:
                 wins = ev_doc.get("windows") if isinstance(ev_doc.get("windows"), list) else []
                 event_window_count = len(wins)
                 segment_count = event_window_count
-                doc_rev = str(ev_doc.get("confirmedBy") or "").strip()
-                event_windows_confirmed = bool(wins) and all(
-                    isinstance(w, dict)
-                    and bool(w.get("confirmed"))
-                    and bool(str(w.get("confirmedBy") or doc_rev).strip())
-                    and str(w.get("confirmedBy") or doc_rev).strip().lower() not in ("agent", "auto", "ai")
-                    for w in wins
-                )
+                event_windows_confirmed = bool(wins) and events_gold_by(ev_doc) is not None
             except Exception:
                 pass
 
@@ -401,7 +384,7 @@ class DatasetVault:
                 rev = str(sc.get("reviewedBy") or "").strip()
                 pct = float(sc.get("agreementPct") or 0.0)
                 tot = int(sc.get("totalChecked") or 0)
-                ok_sc = bool(sc.get("passed")) and bool(rev) and rev.lower() not in ("agent", "auto", "ai") and pct >= 90.0 and tot > 0
+                ok_sc = bool(sc.get("passed")) and bool(rev) and _is_person(rev) and pct >= 90.0 and tot > 0
                 human_spotcheck = {
                     "reviewedBy": rev,
                     "reviewedAt": sc.get("reviewedAt"),
@@ -1341,6 +1324,8 @@ class DatasetVault:
                             "labelsSha256": sha256_full(d / "events.json"),
                             "lockedAt": utc_now_iso(),
                             "lockedBy": [r for r in reviewers if r],
+                            "goldBy": events_gold_by(doc),
+                            "delegatedBy": doc.get("delegatedBy") or None,
                         },
                         indent=2,
                     ),

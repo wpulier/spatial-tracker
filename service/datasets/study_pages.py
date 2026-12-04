@@ -92,8 +92,11 @@ def state(cls: str, text: str) -> str:
     return '<span class="state ' + esc(cls) + '">' + esc(text) + "</span>"
 
 
-def badge(status: str) -> str:
-    return state(STATUS_CLASS.get(status, "muted"), STATUS_SHORT.get(status, status))
+def badge(status: str, gold_by: str | None = None) -> str:
+    text = STATUS_SHORT.get(status, status)
+    if status == "VALID" and gold_by == "agent":
+        text += " (checked by AI)"
+    return state(STATUS_CLASS.get(status, "muted"), text)
 
 
 def readiness_pill(r: dict[str, Any] | None) -> str:
@@ -448,7 +451,7 @@ def render_clip_page(
     top += '<div class="page"><header class="hero compact"><h1>' + esc(rec["title"]) + "</h1>"
     if rec.get("request"):
         top += '<p class="lead">Recorded for: ' + esc(rec["request"]) + "</p>"
-    top += '<div class="next">' + badge(st["status"]) + '<span class="muted">' + esc(explain) + "</span>" + action + "</div></header></div>"
+    top += '<div class="next">' + badge(st["status"], st.get("goldBy")) + '<span class="muted">' + esc(explain) + "</span>" + action + "</div></header></div>"
 
     parts: list[str] = [context_section(rec.get("context"), cid)]
 
@@ -630,7 +633,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
             '<div class="recording"><a class="title" href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a>"
             + '<div class="actions"><a class="btn" href="footage/' + c["id"] + '/clip.html">Recording</a>'
             + '<a class="btn" href="' + esc(label_url(doc, c["id"])) + '">Labelling</a></div>'
-            + "<div>" + badge(c["status"]["status"]) + ' <span class="muted">' + why + "</span>" + said + "</div></div>"
+            + "<div>" + badge(c["status"]["status"], c["status"].get("goldBy")) + ' <span class="muted">' + why + "</span>" + said + "</div></div>"
         )
     recordings = (
         '<section class="section"><h2>Recordings</h2>'

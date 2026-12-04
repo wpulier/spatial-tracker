@@ -36,7 +36,9 @@ import {
   gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
+import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves } from "./lib/exact-experiment.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
+import { postTapeRun } from "./lib/tape-replay.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
 import { computeClipStatus, getGitRepoState, listVaultDatasets, studyDirFor } from "./lib/vault-resolver.mjs";
 
@@ -200,6 +202,11 @@ async function runExperiment(o) {
   if (!clips.length) throw new Error(`Study ${o.study} has no gold (VALID) footage yet; experiments only run on gold.`);
 
   const configs = expandExperiment(spec, baselineRecipe);
+  // Settings experiments replay each clip's engine tape exactly (docs/REPLAY_FIDELITY.md). The offline
+  // replay only runs when an experiment asks for it ("engine": "replay"), and it never promotes.
+  if (!spec.engine || spec.engine === "tape") {
+    return runExactExperiment({ o, spec, study, clips, configs, baselineRecipe, baselineSha, goal, reproducibility, repoState, consumerState });
+  }
   const ctx = { trackerUrl: o.trackerUrl, study: o.study, goal, allowDirty: o.allowDirty, studyReplay: study.replay || null };
   const scores = {}; // configId -> clipId -> score.json
   for (const config of configs) {
@@ -217,6 +224,7 @@ async function runExperiment(o) {
           label: config.label,
           approach: config.label,
           experimentId: spec.id,
+          fidelity: "approximate",
           config: { changes: config.changes.map(({ path: p, value }) => ({ path: p, value })), recipe: config.recipe, models: config.recipe.modelOverrides || {} },
           commits: { tracker: repoState.commit, project: consumerState?.commit || null },
           trace,
@@ -285,6 +293,10 @@ async function runExperiment(o) {
       row.summary = goal ? "Name a hypothesis metric in the experiment to get a gate verdict." : "No goal file: ranked by grade only.";
     }
     rows.push(row);
+  }
+  for (const r of rows.slice(1)) {
+    if (r.promotable) r.summary = [r.summary, "offline replay is approximate (docs/REPLAY_FIDELITY.md): confirm with an exact tape replay or sim-live before promoting"].filter(Boolean).join(" · ");
+    r.promotable = false;
   }
   const ranked = [rows[0], ...rows.slice(1).sort((a, b) => {
     const ka = rankKey(a);
@@ -372,6 +384,217 @@ async function runExperiment(o) {
     console.log(`\nLogged to the study; page: ${o.trackerUrl}/api/studies/${o.study}/`);
     const winner = ranked.slice(1).find((r) => r.promotable);
     if (winner) console.log(`Promote with: node scripts/study-experiment.mjs --study ${o.study} --promote-run ${winner.runId} --goal ${o.goalPath}`);
+  }
+  return result;
+}
+
+/**
+ * Exact settings experiment (docs/REPLAY_FIDELITY.md › Experiments). Every config is each gold clip's engine
+ * tape replayed with that config's settings: what the app would have done live for the same hand motion.
+ * Picked on the first half of the gold, and only "proven" if it also passes the gate on the second half.
+ * The plan (halves, gate, configs) is logged to the study before any result exists.
+ */
+async function runExactExperiment({ o, spec, study, clips, configs, baselineRecipe, baselineSha, goal, reproducibility, repoState, consumerState }) {
+  const scorer = getScorer(study.scorer);
+  const targets = Array.isArray(spec.targets) && spec.targets.length ? spec.targets : goal ? [spec.hypothesis].filter(Boolean) : scorer.defaultGate?.targets;
+  const gateGoal = goal ? goal.goal : scorer.defaultGate?.goal;
+  if (!targets?.length || !gateGoal) {
+    throw new Error(`No gate for study ${o.study}: pass --goal <goal.json> with a hypothesis metric, or give the '${scorer.id}' scorer a defaultGate.`);
+  }
+  const gate = { targets, goal: gateGoal };
+  const guards = (typeof gateGoal === "function" ? gateGoal({}) : gateGoal).hardChecks?.map((c) => c.metric) || [];
+  const fmt = ([a, b]) => `${a.toFixed(2)}–${b.toFixed(2)} s`;
+
+  const prepared = [];
+  for (const clip of clips) {
+    const ref = await exactReference(clip.dir);
+    if (!ref.runId) {
+      throw new Error(`${clip.id}: ${ref.reason}. Settings experiments replay an exact engine tape; sim-live the clip once (Studio › Gym) to make one.`);
+    }
+    const events = readJson(path.join(clip.dir, "events.json")) || { windows: [] };
+    const halves = splitHalves(events.windows, clip.durationSec);
+    if (!halves) throw new Error(`${clip.id}: too few gold windows to split into two halves.`);
+    prepared.push({ clip, ref, events, halves, goldBy: clip.status.goldBy || null });
+  }
+  const goldBy = prepared.some((p) => p.goldBy === "agent") ? "agent" : "person";
+  const logUrl = `${o.trackerUrl}/api/studies/${o.study}/log`;
+  const post = (body) => hubJson(logUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  await post({
+    event: "note",
+    by: "study-experiment",
+    text:
+      `Plan for experiment ${spec.id}, written before any result: ${configs.length - 1} config(s) against the current defaults, each an exact replay of the clip's engine tape. ` +
+      prepared.map((p) => `${p.clip.id}: reference run ${p.ref.runId} (tape EXACT, ${p.ref.parity.rowsIdentical}/${p.ref.parity.rowsFromEngine} rows), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`).join("; ") +
+      `. Better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin. A config is proven only if it is better on the first half and again on the second.` +
+      (goldBy === "agent" ? " Gold was checked by an AI at the owner's request." : ""),
+  });
+
+  // Replay every config on every clip.
+  const results = [];
+  const baseRep = {};
+  for (const config of configs) {
+    const r = { config, perClip: {}, status: "scored", needsSimLive: null, changedOutputs: 0 };
+    for (const p of prepared) {
+      process.stderr.write(`[study-experiment] ${config.id} on ${p.clip.id} (tape replay)\n`);
+      const rep = await replayConfig(p.ref, config.recipe);
+      if (rep.needsSimLive) {
+        r.status = "needs-sim-live";
+        r.needsSimLive = rep.needsSimLive;
+        break;
+      }
+      if (config === configs[0]) baseRep[p.clip.id] = rep;
+      const differs = config === configs[0] ? 0 : outputsDiffer(rep.outputHashes, baseRep[p.clip.id].outputHashes);
+      r.changedOutputs += differs;
+      r.perClip[p.clip.id] = {
+        rep,
+        full: scorer.score({ traceRows: rep.rows, eventsJson: p.events }),
+        tune: scoreHalf(scorer, rep.rows, p.events, p.halves.tune),
+        check: scoreHalf(scorer, rep.rows, p.events, p.halves.check),
+      };
+    }
+    if (config === configs[0] && r.status !== "scored") {
+      throw new Error(`The current defaults differ from what the clips' tapes recorded in ways a tape can't replay (${r.needsSimLive.join(", ")}). Sim-live the clip with the current defaults to make a new reference.`);
+    }
+    if (r.status === "scored" && config !== configs[0] && r.changedOutputs === 0) r.status = "no-effect";
+    results.push(r);
+  }
+
+  const poolHalf = (r, half) => scorer.pool(prepared.map((p) => r.perClip[p.clip.id]?.[half]).filter(Boolean));
+  const base = results[0];
+  const judgeBoth = (r) => {
+    r.tune = judge(gate, poolHalf(base, "tune"), poolHalf(r, "tune"), reproducibility);
+    r.check = judge(gate, poolHalf(base, "check"), poolHalf(r, "check"), reproducibility);
+    r.proven = r.tune.eligible && r.check.eligible;
+  };
+  for (const r of results.slice(1)) if (r.status === "scored") judgeBoth(r);
+
+  // The best single change per setting (first half only), combined: new defaults usually need more than one.
+  const rank = (a, b) => targets.indexOf(a.tune.target) - targets.indexOf(b.tune.target) || (b.tune.improvement ?? 0) - (a.tune.improvement ?? 0);
+  const bestByPath = new Map();
+  for (const r of results.slice(1).filter((x) => x.tune?.eligible && x.config.changes.length === 1).sort(rank)) {
+    if (!bestByPath.has(r.config.changes[0].path)) bestByPath.set(r.config.changes[0].path, r);
+  }
+  if (bestByPath.size >= 2) {
+    const parts = [...bestByPath.values()];
+    const changes = parts.map((x) => x.config.changes[0]);
+    const recipe = JSON.parse(JSON.stringify(baselineRecipe));
+    for (const c of changes) {
+      const keys = c.path.split(".");
+      let cur = recipe;
+      for (const k of keys.slice(0, -1)) cur = cur[k] && typeof cur[k] === "object" ? cur[k] : (cur[k] = {});
+      cur[keys[keys.length - 1]] = c.value;
+    }
+    const config = { id: `combined-${parts.map((x) => x.config.id).join("+")}`.slice(0, 60), label: `Combined: ${parts.map((x) => x.config.label).join(" + ")}`, changes, recipe, bindingChanges: {}, combined: true };
+    const r = { config, perClip: {}, status: "scored", changedOutputs: 0, combined: true };
+    for (const p of prepared) {
+      const rep = await replayConfig(p.ref, recipe);
+      r.changedOutputs += outputsDiffer(rep.outputHashes, baseRep[p.clip.id].outputHashes);
+      r.perClip[p.clip.id] = { rep, full: scorer.score({ traceRows: rep.rows, eventsJson: p.events }), tune: scoreHalf(scorer, rep.rows, p.events, p.halves.tune), check: scoreHalf(scorer, rep.rows, p.events, p.halves.check) };
+    }
+    judgeBoth(r);
+    results.push(r);
+  }
+  const proven = results.slice(1).filter((r) => r.proven);
+  const pick = proven.find((r) => r.combined) || [...proven].sort(rank)[0] || null;
+  const allValid = clips.every((c) => c.status.status === "VALID");
+
+  // Store the replays as runs (the hub grades them like any run) and log every config to the study.
+  for (const r of results) {
+    const runId = r === base ? runIdFor(spec.id, "baseline") : runIdFor(spec.id, r.config.id);
+    r.runId = r.status === "scored" ? runId : null;
+    if (r.status === "scored") {
+      for (const p of prepared) {
+        await postTapeRun(o.trackerUrl, p.clip.id, {
+          runId,
+          label: r.config.label,
+          experimentId: spec.id,
+          from: p.ref.runId,
+          config: { changes: recipeDiff(p.ref.run.config?.recipe || {}, r.config.recipe).map(({ path: q, value }) => ({ path: q, value })), recipe: r.config.recipe, models: r.config.recipe.modelOverrides || {} },
+          commits: { tracker: repoState.commit, project: consumerState?.commit || null },
+        }, r.perClip[p.clip.id].rep.rows);
+      }
+    }
+    r.verdict =
+      r === base ? "BASELINE"
+      : r.status === "no-effect" ? "NO_EFFECT"
+      : r.status === "needs-sim-live" ? "NEEDS_SIM_LIVE"
+      : r.proven ? "PROVEN_BETTER"
+      : r.tune.eligible ? "BETTER_FIRST_HALF_ONLY"
+      : r.tune.verdict === "WORSE" || r.check.verdict === "WORSE" ? "WORSE"
+      : "NOT_BETTER";
+    r.promotable = Boolean(r.proven && allValid && reproducibility === "CLEAN_COMMIT");
+    r.summary =
+      r === base ? `Current defaults, replayed from ${prepared.map((p) => p.ref.runId).join(", ")}.`
+      : r.status === "no-effect" ? "Changed no engine output on this footage: it can't win or lose here."
+      : r.status === "needs-sim-live" ? `Acts before the gesture engine (${r.needsSimLive.join("; ")}); a tape can't replay it. Run it with sim-live.`
+      : `First half: ${r.tune.reason} Second half: ${r.check.reason}`;
+    await post({
+      event: "experiment",
+      approach: r.config.label,
+      change: [...new Set(r.config.changes.map((c) => c.axis || c.path.split(".")[0]))].join(" + ") || "none (baseline)",
+      candidate: { desc: r.config.label, changes: r.config.changes.map(({ path: q, value }) => ({ path: q, value })), runId: r.runId },
+      experimentId: spec.id,
+      verdict: r.verdict,
+      promotable: r.promotable,
+      summary: r.summary,
+      hypothesis: `${targets.join(" or ")} better on both halves, no guard worse`,
+      baselineSha,
+      reproducibility,
+      scorerVersion: SCORER_VERSION,
+      tool: "study-experiment (exact tape replay)",
+      fidelity: "exact",
+      goldBy,
+      halves: r.tune ? { tune: { verdict: r.tune.verdict, target: r.tune.target, improvement: r.tune.improvement, byTarget: r.tune.byTarget }, check: { verdict: r.check.verdict, target: r.check.target, improvement: r.check.improvement, byTarget: r.check.byTarget } } : null,
+      commits: { tracker: repoState.commit, project: consumerState?.commit || null },
+      clips: prepared.map((p) => {
+        const pc = r.perClip[p.clip.id];
+        const bc = base.perClip[p.clip.id];
+        return {
+          id: p.clip.id,
+          runId: r.runId,
+          status: p.clip.status.status,
+          labelsSha256: p.clip.status.labelsSha256,
+          goldBy: p.goldBy,
+          metrics: pc ? { composite: pc.full.composite, grade: pc.full.grade, ...pc.full.metrics } : {},
+          baselineMetrics: r === base || !bc ? null : { composite: bc.full.composite, ...bc.full.metrics },
+        };
+      }),
+    });
+  }
+
+  const order = { PROVEN_BETTER: 0, BETTER_FIRST_HALF_ONLY: 1, NOT_BETTER: 2, WORSE: 3, NO_EFFECT: 4, NEEDS_SIM_LIVE: 5 };
+  const ranked = [base, ...results.slice(1).sort((a, b) => (a === pick ? -1 : b === pick ? 1 : 0) || order[a.verdict] - order[b.verdict] || (a.tune && b.tune ? rank(a, b) : 0))];
+  const result = {
+    study: o.study,
+    experiment: spec.id,
+    fidelity: "exact",
+    goldBy,
+    reproducibility,
+    clips: prepared.map((p) => ({ id: p.clip.id, reference: p.ref.runId, halves: p.halves })),
+    pick: pick ? { config: pick.config.id, runId: pick.runId, promotable: pick.promotable } : null,
+    leaderboard: ranked.map((r) => ({
+      config: r.config.id,
+      label: r.config.label,
+      runId: r.runId,
+      verdict: r.verdict,
+      promotable: Boolean(r.promotable),
+      changedOutputs: r.changedOutputs,
+      firstHalf: r.tune ? { verdict: r.tune.verdict, target: r.tune.target, improvement: r.tune.improvement } : null,
+      secondHalf: r.check ? { verdict: r.check.verdict, target: r.check.target, improvement: r.check.improvement } : null,
+      summary: r.summary,
+    })),
+  };
+  if (o.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`# Experiment ${spec.id} on ${o.study}: exact tape replay, ${clips.length} gold clip(s)${goldBy === "agent" ? " (gold checked by an AI)" : ""}, ${configs.length - 1} configs, ${reproducibility}\n`);
+    console.log("| Config | Verdict | First half | Second half | Outputs changed |\n| --- | --- | --- | --- | ---: |");
+    for (const r of ranked) {
+      const h = (x) => (x ? `${x.verdict}${x.target ? ` (${x.target} ${x.improvement})` : ""}` : "—");
+      console.log(`| ${r.config.label} | ${r.verdict}${r.promotable ? " · PROMOTABLE" : ""} | ${h(r.tune)} | ${h(r.check)} | ${r === base ? "—" : r.changedOutputs} |`);
+    }
+    if (pick) console.log(`\nPick: ${pick.config.label} (run ${pick.runId}).${pick.promotable ? ` Promote with: node scripts/study-experiment.mjs --study ${o.study} --promote-run ${pick.runId}` : " Not promotable yet (needs gold on every clip and a clean commit)."}`);
+    else console.log("\nNo config is proven better on both halves.");
   }
   return result;
 }

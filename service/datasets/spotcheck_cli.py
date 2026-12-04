@@ -24,6 +24,7 @@ SERVICE_DIR = Path(__file__).resolve().parent.parent
 if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
+from datasets.clip_status import _is_person
 from datasets.rubric import evaluate_rubric
 from datasets.vault import DatasetVault, fmt_tc, sha256_full, utc_now_iso
 
@@ -155,8 +156,8 @@ def score_spotcheck_answers(
 ) -> dict[str, Any]:
     """Score blind human answers against `timeline.json` with +/-1f boundary tolerance."""
     reviewer = (reviewed_by or "").strip()
-    if not reviewer or reviewer.lower() in ("agent", "auto", "ai"):
-        raise ValueError("reviewedBy must be a named human reviewer (not 'agent'/'auto'/'ai').")
+    if not _is_person(reviewer):
+        raise ValueError("reviewedBy must be a named human reviewer (not 'agent'/'auto'/'ai' or 'agent:<name>').")
 
     tl_path = dataset_dir / "timeline.json"
     if not tl_path.is_file():
