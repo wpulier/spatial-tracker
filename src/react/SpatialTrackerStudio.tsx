@@ -7,11 +7,12 @@ import { DefaultsHubView } from "./DefaultsHubView";
 import { GymView } from "./GymView";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
-import { useSpatialTracker } from "./provider";
+import { useSpatialTracker, useSpatialTrackerActions } from "./provider";
 import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
 import { GymSimLiveRunner, readGymSimLiveRequest } from "./datasets/GymSimLiveRunner";
+import { readStudyLink } from "./datasets/studies-api";
 
 const LazyDatasetsView = lazy(() =>
   import("./datasets/DatasetsView").then((m) => ({ default: m.DatasetsView })),
@@ -40,7 +41,9 @@ const VALID_TABS: ReadonlySet<StudioTabId> = new Set([
 function resolveInitialTab(propTab?: StudioTabId): StudioTabId {
   if (propTab && VALID_TABS.has(propTab)) return propTab;
   if (typeof window !== "undefined") {
-    const q = new URLSearchParams(window.location.search).get("tab") as StudioTabId | null;
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    // "studies" is the Studies tab's name (its id is still "datasets").
+    const q = (raw === "studies" ? "datasets" : raw) as StudioTabId | null;
     if (q && VALID_TABS.has(q)) return q;
   }
   return "gym";
@@ -68,6 +71,7 @@ export function SpatialTrackerStudio({
   initialProjectId,
 }: SpatialTrackerStudioProps) {
   const tracker = useSpatialTracker();
+  const actions = useSpatialTrackerActions();
   const [activeTab, setActiveTab] = useState<StudioTabId>(() => resolveInitialTab(initialTab));
   const [focusedProjectId] = useState<string | undefined>(() =>
     resolveInitialProjectId(initialProjectId),
@@ -107,6 +111,32 @@ export function SpatialTrackerStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  // ?study=<project>/<surface>/<study>&request=<id> (the study page's "Open Studio"): open exactly the test it
+  // wants recorded: the Gym on the study's scenario or stack, the camera on. Rec Test picks up the request.
+  const [studyLink] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search) : null));
+  useEffect(() => {
+    if (!studyLink || simRequest) return;
+    let alive = true;
+    void fetch(`${tracker.serviceUrl.replace(/\/+$/, "")}/api/studies/${studyLink.study}/record.json`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rec: { study?: { defaultsTarget?: { kind?: string; stackId?: string; categoryId?: string; scenarioId?: string } } } | null) => {
+        if (!alive) return;
+        const t = rec?.study?.defaultsTarget;
+        if (t?.kind === "gym-stack" && t.stackId) handleSimEnterGym({ mode: "stack", stackId: t.stackId, scenarioId: t.scenarioId || undefined });
+        else if (t?.kind === "gym-solo" && t.categoryId) handleSimEnterGym({ mode: "solo", categoryId: t.categoryId, scenarioId: t.scenarioId || undefined });
+        // Recording needs a live camera: a demo or recorded clip as the source switches to the webcam.
+        const live = !["recorded-video", "synthetic"].includes(String(tracker.config.sourceKind));
+        void (live ? Promise.resolve() : actions.setSourceKind("webcam")).then(() => {
+          if (!tracker.running || !live) void tracker.smartStart();
+        });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on load
+  }, [studyLink]);
 
   // Probe untagged dataset count lazily on mount when Hub is live
   useEffect(() => {

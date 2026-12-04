@@ -54,6 +54,19 @@ export interface StudyClipSummary {
   contextMissing?: string[];
 }
 
+/** One step of a study's QA loop (service/datasets/studies.py loop_steps). */
+export interface LoopStep {
+  id: "goal" | "win" | "footage" | "labels" | "results" | "ship";
+  n: number;
+  label: string;
+  state: "done" | "you" | "agent" | "waiting";
+  current: boolean;
+  todo?: string | null;
+  short?: string | null;
+  href?: string | null;
+  detail?: string | null;
+}
+
 export interface StudySummary {
   projectId: string;
   surface: string;
@@ -66,6 +79,8 @@ export interface StudySummary {
   /** Requests a new recording can still answer (not closed; a request may ask for several takes). */
   activeRequests?: FootageRequest[];
   experimentCount: number;
+  /** Where the study stands, step by step, and whose turn each step is. */
+  loop?: LoopStep[] | null;
   latestInsight?: string | null;
   labelKinds: string[];
   labelMode?: "event_windows" | "frame_exact";
@@ -95,6 +110,19 @@ export interface NewStudy {
 }
 
 const base = (serviceUrl: string) => serviceUrl.replace(/\/+$/, "");
+
+/**
+ * A link that opens exactly the test a study wants recorded (the study page's "Open Studio"):
+ * `?tab=gym&study=<project>/<surface>/<study>&request=<id>`. Studio enters that study's Gym scenario or stack,
+ * starts the camera, and sets Rec Test to record for that footage request.
+ */
+export function readStudyLink(search: string): { study: string; request: string | null } | null {
+  const q = new URLSearchParams(search);
+  const study = q.get("study") || "";
+  if (!/^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/.test(study)) return null;
+  const request = q.get("request");
+  return { study, request: request && /^[a-z0-9][a-z0-9_-]{0,40}$/.test(request) ? request : null };
+}
 
 /**
  * Which footage request a new recording answers, before Record is pressed: the person's earlier choice
@@ -145,6 +173,48 @@ export function clipPageUrl(serviceUrl: string, clipId: string): string {
 }
 
 /** Every study of a project (all its screens). Returns null when the hub predates studies or is unreachable. */
+/** Every study on the hub (projects and the Gym), or null when the hub can't be reached. */
+export async function fetchAllStudies(serviceUrl: string): Promise<StudySummary[] | null> {
+  try {
+    const res = await fetch(`${base(serviceUrl)}/api/studies`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok?: boolean; studies?: StudySummary[] };
+    return body.ok && Array.isArray(body.studies) ? body.studies : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A study's full record (record.json): its goal, the person's words, requests, recordings, loop. */
+export async function fetchStudyRecord(serviceUrl: string, ref: string): Promise<StudyRecord | null> {
+  try {
+    const res = await fetch(`${base(serviceUrl)}/api/studies/${ref}/record.json`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as StudyRecord & { ok?: boolean };
+    return body.ok ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface StudyRecord {
+  study: { projectId: string; surface: string; id: string; title?: string; question: string; defaultsTarget?: Record<string, string> | null };
+  feel?: { pains?: { id: string; text: string }[] } | null;
+  requests: (FootageRequest & { state: string })[];
+  clips: { id: string; title: string; status: { status: string; goldBy?: string | null }; context?: { feelsWrong?: string | null } | null }[];
+  loop?: LoopStep[];
+}
+
+/** The study's "Record" link: Studio opened on exactly the test it wants recorded (see readStudyLink). */
+export function studyRecordLink(ref: string, requestId: string): string {
+  return `/studio/?tab=gym&${new URLSearchParams({ study: ref, request: requestId })}`;
+}
+
+/** A study's key: "<project>/<surface>/<study>". */
+export function studyRef(s: { projectId: string; surface: string; id: string }): string {
+  return `${s.projectId}/${s.surface}/${s.id}`;
+}
+
 export async function fetchProjectStudies(serviceUrl: string, projectId: string): Promise<StudySummary[] | null> {
   try {
     const res = await fetch(`${base(serviceUrl)}/api/studies?${new URLSearchParams({ projectId })}`, { cache: "no-store" });
