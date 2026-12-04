@@ -148,6 +148,26 @@ def grade_text(g: dict[str, Any] | None) -> str:
     return f"{g['grade']} ({g['mean']})" if g and g.get("grade") else "—"
 
 
+def replay_check(rec: dict[str, Any]) -> tuple[str, str] | None:
+    """Does the recording's own engine tape replay to its live trace byte for byte (docs/REPLAY_FIDELITY.md)?
+    (css class, sentence), or None for a clip with no live session (imported footage)."""
+    live = next((r for r in rec.get("runs") or [] if r.get("kind") == "as-recorded"), None)
+    if live is None:
+        return None
+    if not live.get("tape"):
+        return ("muted", "No engine tape: recorded before tapes existed. Sim-live it once (Studio › Gym) to get an exact reference for experiments.")
+    p = live.get("parity")
+    if not p:
+        return ("muted", "Replay = live not checked yet (it runs when a recording lands). Run: node scripts/tape-replay.mjs check --clip " + str(rec["id"]) + " --write")
+    if p.get("status") == "exact":
+        return ("ok", f"Replays exactly like live: {p.get('rowsIdentical')} of {p.get('rowsFromEngine')} trace rows byte-identical (checked {when(p.get('checkedAt'))}).")
+    if p.get("status") == "error":
+        return ("bad", "Couldn't replay this recording's engine tape, so replay = live is unproven: " + str(p.get("error") or "").strip()[-200:] + ". Experiments can't use it until that's fixed.")
+    fd = p.get("firstDiff") or {}
+    where = f" First difference at {fd.get('videoTimeSec')} s, field {fd.get('field')}." if fd else ""
+    return ("bad", f"Replay doesn't match live ({p.get('status')}): {p.get('rowsIdentical')} of {p.get('rowsFromEngine')} rows identical.{where} Experiments can't use this recording until that's fixed.")
+
+
 def page(title: str, body: str, data: Any) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -451,6 +471,9 @@ def render_clip_page(
     top += '<div class="page"><header class="hero compact"><h1>' + esc(rec["title"]) + "</h1>"
     if rec.get("request"):
         top += '<p class="lead">Recorded for: ' + esc(rec["request"]) + "</p>"
+    rc = replay_check(rec)
+    if rc:
+        top += '<p class="' + rc[0] + ' small" style="margin-top:10px">' + esc(rc[1]) + "</p>"
     top += '<div class="next">' + badge(st["status"], st.get("goldBy")) + '<span class="muted">' + esc(explain) + "</span>" + action + "</div></header></div>"
 
     parts: list[str] = [context_section(rec.get("context"), cid)]
@@ -588,7 +611,7 @@ def _redact_clip(rec: dict[str, Any]) -> dict[str, Any]:
         return rec
     out = dict(rec)
     out["evals"] = [{"id": e.get("id"), "source": e.get("source"), "createdAt": e.get("createdAt")} for e in rec.get("evals") or []]
-    out["runs"] = [{"id": r.get("id"), "kind": r.get("kind"), "label": r.get("label")} for r in rec.get("runs") or []]
+    out["runs"] = [{"id": r.get("id"), "kind": r.get("kind"), "label": r.get("label"), "tape": r.get("tape"), "parity": r.get("parity")} for r in rec.get("runs") or []]
     return out
 
 
@@ -633,7 +656,9 @@ def render_study_page(rec: dict[str, Any]) -> str:
             '<div class="recording"><a class="title" href="footage/' + c["id"] + '/clip.html">' + esc(c["title"]) + "</a>"
             + '<div class="actions"><a class="btn" href="footage/' + c["id"] + '/clip.html">Recording</a>'
             + '<a class="btn" href="' + esc(label_url(doc, c["id"])) + '">Labelling</a></div>'
-            + "<div>" + badge(c["status"]["status"], c["status"].get("goldBy")) + ' <span class="muted">' + why + "</span>" + said + "</div></div>"
+            + "<div>" + badge(c["status"]["status"], c["status"].get("goldBy")) + ' <span class="muted">' + why + "</span>" + said
+            + (lambda rc: '<div class="' + rc[0] + ' small">' + esc(rc[1]) + "</div>" if rc else "")(replay_check(c))
+            + "</div></div>"
         )
     recordings = (
         '<section class="section"><h2>Recordings</h2>'
@@ -657,6 +682,13 @@ def render_study_page(rec: dict[str, Any]) -> str:
         if ex.get("thesis"):
             what += '<div class="muted small">Thesis: ' + (esc(_thesis_text(ex)) if is_open else esc(_thesis_id(ex)) + " (hidden)") + "</div>"
         verdict = (esc(ex.get("verdict") or "") if is_open else HIDDEN_VERDICT) + ('<div class="muted small">exploratory</div>' if exploratory else "")
+        if ex.get("withdrawn"):
+            # Withdrawn results stay visible, struck through; the blind rule still hides verdict and reason.
+            reason = esc(ex["withdrawn"].get("reason")) if is_open else "reason hidden until every clip in it is locked"
+            verdict = '<s class="muted">' + (esc(ex.get("verdict") or "") if is_open else HIDDEN_VERDICT) + '</s><div class="bad small">Withdrawn ' + esc(when(ex["withdrawn"].get("at"))) + ": " + reason + "</div>"
+        seen = [f for f in ex.get("footage") or [] if isinstance(f, dict) and not f.get("fresh")]
+        if seen and not ex.get("withdrawn"):
+            verdict += '<div class="muted small">On footage earlier experiments used: suggests, doesn\'t prove.</div>' 
         if ex.get("summary") and is_open:
             verdict += "<div>" + esc(ex["summary"]) + "</div>"
         exp_rows.append("<tr><td>" + esc(when(ex.get("at"))) + "</td><td>" + what + "</td><td>" + verdict + "</td><td>" + cells + "</td></tr>")
@@ -839,6 +871,9 @@ def render_study_readme(rec: dict[str, Any]) -> str:
     for c in rec["clips"]:
         for b in c["status"]["blockers"]:
             lines.append(f"- `{c['id']}`: {b['reason']}. Next: {b['fix']}")
+        rc = replay_check(c)
+        if rc and rc[0] != "ok":
+            lines.append(f"- `{c['id']}`: {rc[1]}")
     rd = rec.get("readiness") or {}
     if rd:
         lines.append(f"- Study: **{rd.get('label')}**. {rd.get('next')}")
@@ -855,9 +890,17 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "- Gold labels come from the original video (`raw.*`) only: never from `overlay.*`, `live_trace.jsonl` or any score.",
         '  Say where they came from in `events.json` (`"draftedFrom": ["raw.webm"]`).',
         "- While labelling a clip, don't open its overlay, trace, scores or experiment results.",
-        "- An agent may draft windows (`confirmed: false`); only a person confirms them, on the labelling page.",
-        "  Confirming locks the exact labels file; editing it afterwards makes the clip INVALID until a person confirms again.",
+        "- An agent may draft windows (`confirmed: false`); a person confirms them on the labelling page, or an agent the",
+        "  person named for that clip (`confirmedBy: agent:<name>`, `delegatedBy`). Confirming locks the exact labels file;",
+        "  editing it afterwards makes the clip INVALID until it is confirmed again.",
         "- Results on a clip that isn't VALID are exploratory. Say so whenever you report them.",
+        "- The full checklist is docs/QA_STUDIES.md › Rules that keep results true. In short:",
+        "  - Replay = live: each recording's tape is checked when it lands (`tape-replay.mjs check`); never use a DIVERGED one.",
+        "  - Write the thesis, the configs, the footage and the gate before any result, and don't change them after.",
+        "  - Before naming a cause, measure what the engine did: `node scripts/tape-replay.mjs probe --clip <clip> --from-sec A --to-sec B`.",
+        "  - Footage an earlier experiment used suggests but can't prove (BETTER_ON_SEEN_FOOTAGE). Proof is a pre-registered",
+        "    experiment on fresh footage (spec `footage`, e.g. the recordings made for a request).",
+        "  - A result that turns out wrong gets a `withdrawal` log event (it stays in the log, marked); never edit the log.",
         "- Need different footage? Ask the person and record the ask as a footage request; it shows next to Record in the app.",
         "- Tuning plateaued? Go down the debugging ladder (docs/QA_STUDIES.md §12): benchmark, perception, signal, limit, logic, approach.",
         "  Code changes go on a branch in a worktree with a thesis written first, and run on this same gold footage.",
@@ -879,6 +922,12 @@ def render_study_readme(rec: dict[str, Any]) -> str:
         "node scripts/draft-gold.mjs strips --clip <clip> --out strips/ && node scripts/draft-gold.mjs check --clip <clip> --window 1 --ok --by <your name>",
         "# score runs against the approved benchmark, or a hypothetical one (draft / your own expectations; never stored)",
         "node scripts/score-clip.mjs --clip <clip> --run as-recorded[,<runId>] [--benchmark gold|draft|expect.json] [--scorer readout] --html out.html",
+        "# does a recording's engine tape replay to its live trace byte for byte? what did the engine decide, frame by frame?",
+        "node scripts/tape-replay.mjs check --clip <clip> --write",
+        "node scripts/tape-replay.mjs probe --clip <clip> --from-sec 80 --to-sec 82 [--changes '[{\"path\":...,\"value\":...}]']",
+        "# withdraw a wrong result (stays in the log, marked; promotion refuses it)",
+        f"curl -s -X POST {api}/log -H 'content-type: application/json' \\",
+        "  -d '{\"event\": \"withdrawal\", \"experimentId\": \"<id>\", \"from\": \"<ISO>\", \"to\": \"<ISO>\", \"reason\": \"...\", \"by\": \"<your name>\"}'",
         "# try configs (models x settings x gesture bindings) on the gold footage; each becomes a graded run",
         f"node scripts/study-experiment.mjs --study {ref} --experiment <experiments/<id>.json> --goal <app>/qa/<surface>.goal.json [--sim-live --top-k 3]",
         "# promote a winning run into the app's defaults (and sync the hub)",

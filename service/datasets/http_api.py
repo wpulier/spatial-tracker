@@ -26,7 +26,7 @@ from .clip_status import read_json
 from .context import clip_context, study_context
 from .label_page import render_label_page
 from .prepare import prepare_frames
-from .runs import add_run, list_runs, score_all_runs, score_run, valid_run_id
+from .runs import add_run, check_tape_parity, list_runs, score_all_runs, score_run, valid_run_id
 from .scenario_defaults import current_defaults, describe, promote_into, valid_target
 from .studies import (
     add_request,
@@ -37,12 +37,14 @@ from .studies import (
     load_study,
     log_experiment,
     log_insight,
+    log_withdrawal,
     update_study_definition,
     projects_root,
     read_log,
     slug,
     study_dir,
     study_of_clip,
+    withdrawal_of,
     study_record,
 )
 from .study_pages import (
@@ -135,6 +137,8 @@ class DatasetHttpApi:
         self._scoring_lock = threading.Lock()
         # Gold locked or promoted: score every run on that clip in the background (node, outside the vault lock).
         self.vault.gold_listeners.append(lambda d, stage: self._schedule_scoring(d, stage))
+        # A recording landed: prove its engine tape replays to its live trace byte for byte (replay = live).
+        self.vault.recording_listeners.append(lambda d, stage: self._schedule_parity(d, stage))
 
     def _emit_event(self, event: str, payload: dict[str, Any]) -> None:
         if self._broadcast is not None:
@@ -336,13 +340,30 @@ class DatasetHttpApi:
         threading.Thread(target=work, name=f"score-runs-{key}", daemon=True).start()
         return "queued"
 
+    def _schedule_parity(self, d: Path, stage: str, run_id: str = "as-recorded") -> str:
+        """Check a run's tape in the background (node, outside the vault lock) and log the verdict to the clip."""
+
+        def work() -> None:
+            res = check_tape_parity(d, run_id)
+            if res.get("status") == "no-tape":
+                return
+            verdict = str(res.get("status") or "error").upper()
+            detail = f"{res.get('rowsIdentical')}/{res.get('rowsFromEngine')} rows" if res.get("rowsFromEngine") else (res.get("error") or "")[-200:]
+            self.vault._changed(d, stage, "tape_checked", run=run_id, parity=verdict, detail=detail)
+            self._emit_event("datasets_updated", {"datasetId": d.name, "action": "tape_checked", "parity": verdict})
+            if verdict != "EXACT":
+                self._emit_log("warning", "tape_parity", f"{d.name} {run_id}: replay doesn't match live ({verdict}: {detail})")
+
+        threading.Thread(target=work, name=f"tape-parity-{d.name}", daemon=True).start()
+        return "queued"
+
     def _runs_get(self, handler: Any, stage: str, d: Path) -> None:
         from .clip_status import clip_status
 
         locked = clip_status(d, stage)["labelsLocked"]
         runs = list_runs(d, stage)
         if not locked:  # blind gold pass: no scores until a person locks the labels
-            runs = [{k: r.get(k) for k in ("id", "kind", "label", "approach", "createdAt")} for r in runs]
+            runs = [{k: r.get(k) for k in ("id", "kind", "label", "approach", "createdAt", "parity")} for r in runs]
         handler._send_json({"ok": True, "labelsLocked": locked, "scoring": self._scoring.get(d.name), "runs": runs})
 
     def _runs_post(self, handler: Any, stage: str, d: Path, parts: list[str], query: dict[str, list[str]]) -> None:
@@ -357,6 +378,16 @@ class DatasetHttpApi:
                 handler._send_json({"ok": True, "results": self._score_clip_now(d, stage)})
             else:
                 handler._send_json({"ok": True, "scoring": self._schedule_scoring(d, stage)})
+            return
+        if len(parts) == 4 and parts[3] == "parity":
+            # Re-check that a run's engine tape replays to its trace (e.g. after an engine change).
+            rid = valid_run_id(parts[2])
+            if wait:
+                res = check_tape_parity(d, rid)
+                self.vault._changed(d, stage, "tape_checked", run=rid, parity=str(res.get("status") or "error").upper())
+                handler._send_json({"ok": True, "parity": res})
+            else:
+                handler._send_json({"ok": True, "parity": self._schedule_parity(d, stage, rid)})
             return
         ctype = (handler.headers.get("Content-Type") or "").lower()
         try:
@@ -379,6 +410,8 @@ class DatasetHttpApi:
             handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         self.vault._changed(d, stage, "run_added", run=doc["id"], kind=doc["kind"], approach=doc.get("approach"))
+        if doc.get("tape"):
+            self._schedule_parity(d, stage, doc["id"])
         if not clip_status(d, stage)["labelsLocked"]:
             scoring = "waiting for gold labels"
         elif wait:
@@ -657,6 +690,8 @@ class DatasetHttpApi:
                 event = str(body.get("event") or "").strip()
                 if event == "experiment":
                     result = {"entry": log_experiment(d, body)}
+                elif event == "withdrawal":
+                    result = {"entry": log_withdrawal(d, {**body, "by": by or body.get("by")})}
                 elif event == "insight":
                     ev = body.get("evidence")
                     result = {
@@ -742,11 +777,15 @@ class DatasetHttpApi:
         recipe = ((run or {}).get("config") or {}).get("recipe")
         if not isinstance(recipe, dict) or not recipe:
             return {"ok": False, "error": f"No run '{run_id}' with settings (a recipe) in this study."}
-        entry = next((e for e in reversed(read_log(d / "log.jsonl")) if e.get("event") == "experiment" and (e.get("candidate") or {}).get("runId") == run_id), None)
+        log = read_log(d / "log.jsonl")
+        entry = next((e for e in reversed(log) if e.get("event") == "experiment" and (e.get("candidate") or {}).get("runId") == run_id), None)
         rec = study_record(d)
         blockers = []
         if not (entry or {}).get("promotable"):
             blockers.append(f"run {run_id} isn't a promotable winner (verdict: {(entry or {}).get('verdict') or 'not logged'})")
+        withdrawn = withdrawal_of(entry, log) if entry else None
+        if withdrawn:
+            blockers.append(f"that result was withdrawn ({withdrawn.get('reason')})")
         if not rec["readiness"].get("arenaReady"):
             blockers.append("the study isn't a good arena yet (" + "; ".join(rec["readiness"].get("missing") or []) + ")")
         # The experiment compared against the defaults as they were then: if they moved since (a Studio
@@ -1059,7 +1098,7 @@ class DatasetHttpApi:
 
         rest = path[len("/api/datasets/"):]
         parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
-        if len(parts) in (2, 3) and parts[1] == "runs":
+        if (len(parts) in (2, 3) or (len(parts) == 4 and parts[3] == "parity")) and parts[1] == "runs":
             try:
                 found = self.vault.find_dataset(parts[0])
             except ValueError as exc:

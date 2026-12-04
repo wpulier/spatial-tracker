@@ -200,11 +200,14 @@ class DatasetVault:
     """Thread-safe manager for ~/.spatial-tracker/datasets/."""
 
     gold_listeners: list[Any]
+    recording_listeners: list[Any]
 
     def __init__(self, root: Path | None = None) -> None:
         self.root = resolve_datasets_dir(root)
         self._lock = threading.RLock()
         self.gold_listeners = []
+        # A recording just landed: whoever checks tapes (the hub's background jobs) replays it against its trace.
+        self.recording_listeners = []
         self.ensure_layout()
 
     @property
@@ -785,7 +788,12 @@ class DatasetVault:
             # What the person was trying to do and what felt wrong, if they said; absent stays absent.
             if isinstance(meta_doc.get("context"), dict):
                 save_clip_context(target, meta_doc["context"], by=str(sm.get("recordedBy") or "recorder"))
-            ensure_as_recorded_run(target)
+            if ensure_as_recorded_run(target):
+                for listener in list(self.recording_listeners):
+                    try:
+                        listener(target, "untagged")
+                    except Exception:
+                        pass
             _start_playback_copy(target, raw_dest, "playback.mp4")
             if ov_dest is not None:
                 _start_playback_copy(target, ov_dest, "overlay_playback.mp4")

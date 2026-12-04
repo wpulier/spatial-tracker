@@ -77,6 +77,48 @@ export async function replayTapeTrace({ tapeText, rows, changes = null, root }) 
   return { header: lines[0], result: res, rows: out, missing, untapped, changedUpdates, updates: hashes.length, outputHashes: hashes.map((h) => h.now) };
 }
 
+/**
+ * What the engine decided on each update in a stretch of the recording, replayed exactly (or with `changes`):
+ * the measuring step before naming a cause (docs/QA_STUDIES.md › Rules). Each record is one engine update with
+ * the video time of the row it made, the pause since the previous update, and the engine's own diagnostics.
+ */
+export async function probeTape({ tapeText, rows, changes = null, root, fromSec = -Infinity, toSec = Infinity }) {
+  const sdk = await loadTapeSdk(root);
+  const lines = sdk.parseEngineTape(tapeText);
+  const timeAt = new Map();
+  for (const r of rows) if (r.engineTick !== undefined && r.engineTick !== null && typeof r.videoTimeSec === "number") timeAt.set(r.engineTick, r.videoTimeSec);
+  const out = [];
+  const patch = changes?.length ? (p) => sdk.applyRecipeChanges(p, changes) : undefined;
+  let prevT = null;
+  const res = sdk.replayEngineTape(lines, {
+    patch,
+    onTick: (t, args) => {
+      const sec = timeAt.get(t.i);
+      if (sec === undefined) return;
+      const gapMs = prevT === null ? null : Math.round((sec - prevT) * 1000);
+      prevT = sec;
+      if (sec < fromSec || sec > toSec) return;
+      const d = t.controls.diagnostics || {};
+      const a = d.primaryHandAnatomy || null;
+      out.push({
+        tick: t.i,
+        t: sec,
+        gapMs,
+        hands: (args?.hands || []).map((h) => h.handedness || "?").join("+") || "-",
+        gesture: t.controls.gesture ?? null,
+        fsm: d.fsmState ?? null,
+        rawPose: d.rawPose ?? null,
+        channel: d.activeChannel ?? null,
+        block: d.blockReason ?? null,
+        pinchRatio: typeof a?.pinchRatio === "number" ? Number(a.pinchRatio.toFixed(3)) : null,
+        palmFacing: typeof a?.palmFacing === "number" ? Number(a.palmFacing.toFixed(2)) : null,
+        same: t.same,
+      });
+    },
+  });
+  return { updates: res.updates, mismatches: res.mismatches, records: out };
+}
+
 /** Byte-for-byte check: does the tape reproduce the recorded trace? */
 export async function checkParity({ tapeText, rows, root }) {
   const r = await replayTapeTrace({ tapeText, rows, root });

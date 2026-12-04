@@ -9,7 +9,11 @@
  * - No effect: a config whose every engine output equals the baseline's can't win or lose; it isn't ranked.
  * - Two halves: the gold windows split at the boundary that puts half the grabs (or windows) on each side.
  *   A config is picked on the first half and must pass the same gate on the second, which it never tuned on.
+ * - Fresh footage: a clip an earlier experiment already used has been looked at (its misses studied, a fix
+ *   built on it). Better on both halves of it is BETTER_ON_SEEN_FOOTAGE, never PROVEN_BETTER: proof needs
+ *   footage no earlier experiment used (docs/QA_STUDIES.md › Rules).
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { RECIPE_SECTIONS } from "./experiment-matrix.mjs";
@@ -19,6 +23,72 @@ import { loadTapeSdk } from "./load-sdk.mjs";
 import { checkParity, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./tape-replay.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * The gold clips an experiment runs on. `spec.footage` names them: `{"requests": ["r2"]}` (every clip recorded
+ * for those footage requests) and/or `{"clips": ["<id>", ...]}`. Without it, every gold clip in the study.
+ * A named clip that isn't gold yet is an error, not a silent skip: the experiment would judge less than it says.
+ */
+export function selectFootage(goldClips, spec, study) {
+  const want = spec?.footage;
+  if (!want) return goldClips;
+  const ids = new Set((want.clips || []).map(String));
+  for (const rid of want.requests || []) {
+    const req = (study?.requests || []).find((r) => r.id === rid);
+    if (!req) throw new Error(`The experiment names footage request ${rid}, which this study doesn't have.`);
+    if (!(req.clips || []).length) throw new Error(`Footage request ${rid} has no recordings yet.`);
+    for (const c of req.clips) ids.add(String(c));
+  }
+  if (!ids.size) throw new Error('The experiment\'s "footage" names no clips or requests.');
+  const byId = new Map(goldClips.map((c) => [c.id, c]));
+  const notGold = [...ids].filter((id) => !byId.has(id));
+  if (notGold.length) throw new Error(`Not gold yet, so the experiment can't run on them: ${notGold.join(", ")}. Lock their labels first.`);
+  return [...ids].map((id) => byId.get(id));
+}
+
+/**
+ * The withdrawal covering an experiment's logged result, if any (service/datasets/studies.py withdrawal_of):
+ * same experiment, logged after it, and the result's time inside its from/to range. A withdrawn result
+ * stays in the log, marked, and never promotes.
+ */
+export function withdrawalOf(entry, log) {
+  if (entry?.event !== "experiment") return null;
+  const at = String(entry.at || "");
+  return (
+    (log || []).find(
+      (w) =>
+        w?.event === "withdrawal" &&
+        w.experimentId === entry.experimentId &&
+        String(w.at || "") >= at &&
+        !(w.from && at < String(w.from)) &&
+        !(w.to && at > String(w.to)),
+    ) || null
+  );
+}
+
+/** A fingerprint of an experiment spec: re-running the same frozen spec doesn't make its own footage "seen". */
+export function specFingerprint(spec) {
+  return crypto.createHash("sha256").update(JSON.stringify(spec)).digest("hex").slice(0, 16);
+}
+
+/**
+ * Clips whose results earlier experiments in this study already logged: someone has looked at them, so they
+ * can suggest but not prove. Earlier runs of this same experiment with the same spec don't count (a re-run
+ * after a crash); any other experiment does, withdrawn ones included (the looking happened).
+ */
+export function seenClips(log, { experimentId, specSha }) {
+  const seen = new Map();
+  for (const e of log || []) {
+    if (e?.event !== "experiment") continue;
+    if (e.experimentId === experimentId && specSha && e.specSha === specSha) continue;
+    for (const c of e.clips || []) {
+      if (!c?.id) continue;
+      if (!seen.has(c.id)) seen.set(c.id, new Set());
+      seen.get(c.id).add(e.experimentId || "an experiment");
+    }
+  }
+  return seen;
+}
 
 /** Leaf paths of a recipe: objects recurse (an empty one holds no settings), arrays and scalars are leaves. */
 export function flattenRecipe(obj, prefix = "", out = {}) {

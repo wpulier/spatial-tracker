@@ -345,7 +345,44 @@ EXPERIMENT_FIELDS = (
     "goldBy",
     # Exact experiments: picked on the first half of the gold, confirmed on the second (verdict per half).
     "halves",
+    # Fingerprint of the spec it ran (a re-run of the same frozen spec doesn't make its own footage "seen").
+    "specSha",
+    # Per clip: fresh (no earlier experiment used it) or seen (development footage, can't prove).
+    "footage",
 )
+
+
+def log_withdrawal(d: Path, body: dict[str, Any]) -> dict[str, Any]:
+    """Withdraw an experiment's logged results (they stay in the log, marked): e.g. its reference turned out not
+    to be like live. Covers that experiment's entries logged between `from` and `to` (ISO UTC, inclusive), or
+    all of its entries before now. The study page shows them withdrawn and promotion refuses them."""
+    exp_id = str(body.get("experimentId") or "").strip()
+    reason = str(body.get("reason") or "").strip()
+    if not exp_id or not reason:
+        raise ValueError("A withdrawal needs experimentId and reason")
+    log = read_log(d / "log.jsonl")
+    lo = str(body.get("from") or "")
+    hi = str(body.get("to") or "")
+    covered = [e for e in log if e.get("event") == "experiment" and e.get("experimentId") == exp_id and (not lo or str(e.get("at")) >= lo) and (not hi or str(e.get("at")) <= hi)]
+    if not covered:
+        raise ValueError(f"No logged results of experiment {exp_id} in that time range")
+    return append_log(d, "withdrawal", experimentId=exp_id, **{"from": lo or None, "to": hi or None}, reason=reason, entries=len(covered), by=str(body.get("by") or "") or None)
+
+
+def withdrawal_of(entry: dict[str, Any], log: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The withdrawal that covers this experiment entry, if any (only withdrawals logged after it count)."""
+    if entry.get("event") != "experiment":
+        return None
+    at = str(entry.get("at") or "")
+    for w in log:
+        if w.get("event") != "withdrawal" or w.get("experimentId") != entry.get("experimentId"):
+            continue
+        if str(w.get("at") or "") < at:
+            continue
+        if (w.get("from") and at < str(w["from"])) or (w.get("to") and at > str(w["to"])):
+            continue
+        return w
+    return None
 
 
 def log_experiment(d: Path, run: dict[str, Any]) -> dict[str, Any]:
@@ -659,7 +696,11 @@ def study_record(d: Path) -> dict[str, Any]:
             else "open"
         )
         requests.append({**r, "state": state})
-    experiments = [e for e in log if e.get("event") == "experiment"]
+    experiments = []
+    for e in log:
+        if e.get("event") == "experiment":
+            w = withdrawal_of(e, log)
+            experiments.append({**e, "withdrawn": {"reason": w.get("reason"), "at": w.get("at"), "by": w.get("by")}} if w else e)
     insights = [e for e in log if e.get("event") == "insight"]
     board = leaderboard(clips)
     arena_items = arena(doc, clips, board)

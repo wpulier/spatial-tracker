@@ -11,12 +11,17 @@
  *        the same hand data with settings changed, as the app would have behaved live. --post stores it on
  *        the clip as a "tape-replay" run (fidelity exact) through the hub, which grades it like any run.
  *
- * --root runs another checkout's engine (e.g. a worktree with a code change) on the same tape.
+ *   node scripts/tape-replay.mjs probe --clip <id> [--run as-recorded] --from-sec 80 --to-sec 82 [--changes '[...]'] [--json]
+ *        what the engine decided on every update in that stretch (pause since the previous update, hands,
+ *        gesture, FSM state, block reason, pinch ratio), replayed exactly. Measure this before naming a cause.
+ *
+ * --clip-dir <path> names the clip folder directly (the hub uses it); --root runs another checkout's engine
+ * (e.g. a worktree with a code change) on the same tape.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { applyToRecipe as withChanges } from "./lib/exact-experiment.mjs";
-import { checkParity, postTapeRun, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./lib/tape-replay.mjs";
+import { checkParity, postTapeRun, probeTape, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./lib/tape-replay.mjs";
 import { resolveDatasetRef } from "./lib/vault-resolver.mjs";
 
 function parse(argv) {
@@ -25,6 +30,10 @@ function parse(argv) {
     const a = argv[i];
     const next = () => argv[++i];
     if (a === "--clip") o.clip = next();
+    else if (a === "--clip-dir") o.clipDir = path.resolve(next());
+    else if (a === "--from-sec") o.fromSec = Number(next());
+    else if (a === "--to-sec") o.toSec = Number(next());
+    else if (a === "--json") o.json = true;
     else if (a === "--run") o.run = next();
     else if (a === "--from") o.from = next();
     else if (a === "--changes") o.changes = JSON.parse(next());
@@ -37,11 +46,11 @@ function parse(argv) {
     else if (a === "--tracker-url") o.hub = next().replace(/\/+$/, "");
     else throw new Error(`Unknown argument ${a}`);
   }
-  if (!["check", "run"].includes(o.cmd)) {
-    console.log(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 16).join("\n"));
+  if (!["check", "run", "probe"].includes(o.cmd)) {
+    console.log(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 21).join("\n"));
     process.exit(o.cmd ? 1 : 0);
   }
-  if (!o.clip) throw new Error("--clip <dataset id> is required");
+  if (!o.clip && !o.clipDir) throw new Error("--clip <dataset id> (or --clip-dir <path>) is required");
   return o;
 }
 
@@ -80,20 +89,34 @@ async function run(o, clipDir) {
   }
   if (o.post) {
     const runId = o.runId || `tape-${o.changes.map((c) => `${c.path.split(".").pop()}-${c.value}`).join("-")}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 80);
-    const res = await postTapeRun(o.hub, o.clip, {
+    const res = await postTapeRun(o.hub, o.clip || path.basename(clipDir), {
       runId,
       label: o.label || what,
       from: f.run.id,
       config: { changes: o.changes, recipe: withChanges(f.run.config?.recipe, o.changes), models: f.run.config?.models ?? null, noEffect: r.changedUpdates === 0 },
     }, r.rows);
-    console.log(`Stored run ${runId} on ${o.clip} (${res.scoring}).`);
+    console.log(`Stored run ${runId} on ${o.clip || path.basename(clipDir)} (${res.scoring}).`);
   }
   return r;
 }
 
+async function probe(o, clipDir) {
+  const f = load(clipDir, o.run);
+  const r = await probeTape({ tapeText: f.tapeText, rows: f.rows, changes: o.changes || null, root: o.root, fromSec: o.fromSec ?? -Infinity, toSec: o.toSec ?? Infinity });
+  if (!o.changes && r.mismatches) console.log(`WARNING: ${r.mismatches} of ${r.updates} outputs differ from the recording: this tape doesn't replay exactly, so nothing below is evidence.`);
+  if (o.json) {
+    console.log(JSON.stringify(r.records));
+    return;
+  }
+  const cols = ["t", "gapMs", "hands", "gesture", "fsm", "rawPose", "channel", "block", "pinchRatio", "palmFacing"];
+  console.log(cols.join("\t"));
+  for (const x of r.records) console.log(cols.map((c) => (x[c] === null || x[c] === undefined ? "-" : c === "t" ? x[c].toFixed(3) : String(x[c]))).join("\t"));
+  console.log(`${r.records.length} engine updates in range${o.changes ? ` (with ${o.changes.map((c) => `${c.path}=${JSON.stringify(c.value)}`).join(", ")})` : ""}; a gap over ~150 ms means the run had no frame there, so read nothing into that stretch.`);
+}
+
 const o = parse(process.argv.slice(2));
-const clipDir = resolveDatasetRef(o.clip).dir;
-(o.cmd === "check" ? check(o, clipDir) : run(o, clipDir)).catch((err) => {
+const clipDir = o.clipDir || resolveDatasetRef(o.clip).dir;
+({ check, run, probe }[o.cmd])(o, clipDir).catch((err) => {
   console.error(err.message);
   process.exit(1);
 });

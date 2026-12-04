@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import zlib from "node:zlib";
-import { applyToRecipe, exactReference, judge, liveFidelity, longestPauseMs, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames } from "./exact-experiment.mjs";
+import { applyToRecipe, exactReference, judge, liveFidelity, longestPauseMs, outputsDiffer, recipeDiff, replayConfig, scoreHalf, seenClips, selectFootage, specFingerprint, splitHalves, windowsInside, windowsWithFrames, withdrawalOf } from "./exact-experiment.mjs";
 import { loadTapeSdk } from "./load-sdk.mjs";
 import * as drag from "./scorers/drag.mjs";
 
@@ -172,4 +172,67 @@ test("a window counts only if the reference ran the engine through it about as o
   // Where live itself paused as long (no camera frames), the reference isn't blamed for it.
   const liveGap = [...at(0, 9.5, 50), ...at(11.2, 20, 50)];
   assert.equal(windowsWithFrames([pinch], starved, liveGap).kept.length, 1);
+});
+
+test("the reference is the sim-live run that can judge the most gold windows, not the newest", async () => {
+  const { clipDir, events } = await recordClip();
+  fs.writeFileSync(path.join(clipDir, "events.json"), JSON.stringify(events));
+  const one = path.join(clipDir, "runs", "sim-live-1");
+  const rows = fs.readFileSync(path.join(one, "trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  fs.writeFileSync(path.join(clipDir, "live_trace.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  // A newer sim-live that has no rows through two pinches (it starved there). Its tape still replays exactly
+  // and it agrees with live on the frames it has, so only the window check tells the two apart.
+  const two = path.join(clipDir, "runs", "sim-live-2");
+  fs.mkdirSync(two, { recursive: true });
+  const thin = rows.filter((r) => !((r.videoTimeSec > 0.6 && r.videoTimeSec < 1.7) || (r.videoTimeSec > 2.6 && r.videoTimeSec < 3.7)));
+  fs.writeFileSync(path.join(two, "trace.jsonl"), thin.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  fs.copyFileSync(path.join(one, "engine_tape.jsonl.gz"), path.join(two, "engine_tape.jsonl.gz"));
+  fs.writeFileSync(path.join(two, "run.json"), JSON.stringify({ id: "sim-live-2", kind: "sim-live", trace: "trace.jsonl", tape: "engine_tape.jsonl.gz", createdAt: "2026-12-04T00:00:00Z", config: { recipe: RECIPE } }));
+  const ref = await exactReference(clipDir);
+  assert.equal(ref.runId, "sim-live-1");
+  const parity2 = JSON.parse(fs.readFileSync(path.join(two, "parity.json"), "utf8"));
+  assert.equal(parity2.status, "exact");
+  assert.ok(parity2.live.coverage >= 0.6, "the starved run passes the block check: only windows tell them apart");
+});
+
+test("an experiment runs on the footage its spec names, and refuses footage that isn't gold", () => {
+  const gold = [{ id: "dev-clip" }, { id: "take-1" }, { id: "take-2" }];
+  const study = { requests: [{ id: "r1", clips: [] }, { id: "r2", clips: ["take-1", "take-2"] }] };
+  assert.deepEqual(selectFootage(gold, {}, study).map((c) => c.id), ["dev-clip", "take-1", "take-2"]);
+  assert.deepEqual(selectFootage(gold, { footage: { requests: ["r2"] } }, study).map((c) => c.id), ["take-1", "take-2"]);
+  assert.deepEqual(selectFootage(gold, { footage: { clips: ["take-2"] } }, study).map((c) => c.id), ["take-2"]);
+  assert.throws(() => selectFootage(gold, { footage: { requests: ["r1"] } }, study), /no recordings yet/);
+  assert.throws(() => selectFootage(gold, { footage: { clips: ["take-3"] } }, study), /Not gold yet.*take-3/);
+  assert.throws(() => selectFootage(gold, { footage: { requests: ["r9"] } }, study), /doesn't have/);
+});
+
+test("footage an earlier experiment used is seen; a re-run of the same frozen spec doesn't count", () => {
+  const spec = { id: "confirm", footage: { requests: ["r2"] } };
+  const sha = specFingerprint(spec);
+  assert.equal(sha, specFingerprint(JSON.parse(JSON.stringify(spec))));
+  assert.notEqual(sha, specFingerprint({ ...spec, targets: ["drops"] }));
+  const log = [
+    { event: "experiment", experimentId: "first-pass", clips: [{ id: "dev-clip" }] },
+    { event: "note", text: "anything" },
+    { event: "experiment", experimentId: "confirm", specSha: sha, clips: [{ id: "take-1" }] },
+  ];
+  const seen = seenClips(log, { experimentId: "confirm", specSha: sha });
+  assert.deepEqual([...seen.keys()], ["dev-clip"]);
+  assert.deepEqual([...seen.get("dev-clip")], ["first-pass"]);
+  // The same experiment id with a changed spec: its earlier results were looked at.
+  assert.deepEqual([...seenClips(log, { experimentId: "confirm", specSha: "changed" }).keys()].sort(), ["dev-clip", "take-1"]);
+});
+
+test("a withdrawal covers that experiment's results in its time range, logged before it", () => {
+  const a = { event: "experiment", experimentId: "vis", at: "2026-12-04T13:53:06Z" };
+  const b = { event: "experiment", experimentId: "vis", at: "2026-12-04T13:57:39Z" };
+  const w = { event: "withdrawal", experimentId: "vis", from: "2026-12-04T13:53:00Z", to: "2026-12-04T13:53:59Z", reason: "starved reference", at: "2026-12-04T15:00:00Z" };
+  const log = [a, b, w];
+  assert.equal(withdrawalOf(a, log)?.reason, "starved reference");
+  assert.equal(withdrawalOf(b, log), null);
+  assert.equal(withdrawalOf({ ...a, experimentId: "other" }, log), null);
+  // A withdrawal can't reach forward to results logged after it.
+  const later = { event: "experiment", experimentId: "vis", at: "2026-12-04T16:00:00Z" };
+  assert.equal(withdrawalOf(later, [...log, later]), null);
+  assert.equal(withdrawalOf(later, [{ ...w, from: null, to: null }, later]), null);
 });

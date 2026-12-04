@@ -36,7 +36,7 @@ import {
   gestureVariantPromotable,
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
-import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames } from "./lib/exact-experiment.mjs";
+import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames, selectFootage, seenClips, specFingerprint, withdrawalOf } from "./lib/exact-experiment.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
 import { postTapeRun } from "./lib/tape-replay.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
@@ -200,6 +200,9 @@ async function runExperiment(o) {
     });
   }
   if (!clips.length) throw new Error(`Study ${o.study} has no gold (VALID) footage yet; experiments only run on gold.`);
+  // The spec says which footage it judges (e.g. only the recordings made for a pre-registered test).
+  const chosen = selectFootage(clips, spec, study);
+  clips.splice(0, clips.length, ...chosen);
 
   const configs = expandExperiment(spec, baselineRecipe);
   // Settings experiments replay each clip's engine tape exactly (docs/REPLAY_FIDELITY.md). The offline
@@ -423,6 +426,13 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     prepared.push({ clip, ref, events, judged, halves, goldBy: clip.status.goldBy || null });
   }
   const goldBy = prepared.some((p) => p.goldBy === "agent") ? "agent" : "person";
+  // Footage an earlier experiment already used has been looked at: it can suggest, not prove.
+  const specSha = specFingerprint(spec);
+  const logFile = path.join(studyDirFor(o.study), "log.jsonl");
+  const priorLog = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : [];
+  const seen = seenClips(priorLog, { experimentId: spec.id, specSha });
+  for (const p of prepared) p.seenBy = seen.has(p.clip.id) ? [...seen.get(p.clip.id)] : [];
+  const allFresh = prepared.every((p) => !p.seenBy.length);
   const logUrl = `${o.trackerUrl}/api/studies/${o.study}/log`;
   const post = (body) => hubJson(logUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
@@ -444,6 +454,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
           : "") +
         `), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`,
       ).join("; ") +
+      `. Footage: ${prepared.map((p) => `${p.clip.id} ${p.seenBy.length ? `(already used by ${p.seenBy.join(", ")}: development footage, can't prove)` : "(fresh: no earlier experiment used it)"}`).join("; ")}` +
       `. Better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin. A config is proven only if it is better on the first half and again on the second.` +
       (goldBy === "agent" ? " Gold was checked by an AI at the owner's request." : ""),
   });
@@ -537,16 +548,16 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       r === base ? "BASELINE"
       : r.status === "no-effect" ? "NO_EFFECT"
       : r.status === "needs-sim-live" ? "NEEDS_SIM_LIVE"
-      : r.proven ? "PROVEN_BETTER"
+      : r.proven ? (allFresh ? "PROVEN_BETTER" : "BETTER_ON_SEEN_FOOTAGE")
       : r.tune.eligible ? "BETTER_FIRST_HALF_ONLY"
       : r.tune.verdict === "WORSE" || r.check.verdict === "WORSE" ? "WORSE"
       : "NOT_BETTER";
-    r.promotable = Boolean(r.proven && allValid && reproducibility === "CLEAN_COMMIT");
+    r.promotable = Boolean(r.proven && allFresh && allValid && reproducibility === "CLEAN_COMMIT");
     r.summary =
       r === base ? `Current defaults, replayed from ${prepared.map((p) => p.ref.runId).join(", ")}.`
       : r.status === "no-effect" ? "Changed no engine output on this footage: it can't win or lose here."
       : r.status === "needs-sim-live" ? `Acts before the gesture engine (${r.needsSimLive.join("; ")}); a tape can't replay it. Run it with sim-live.`
-      : `First half: ${r.tune.reason} Second half: ${r.check.reason}`;
+      : `First half: ${r.tune.reason} Second half: ${r.check.reason}` + (r.proven && !allFresh ? " Better on both halves, but on footage earlier experiments already used: it suggests, it doesn't prove. Record fresh footage and run a pre-registered experiment on it." : "");
     await post({
       event: "experiment",
       approach: r.config.label,
@@ -563,6 +574,8 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       tool: "study-experiment (exact tape replay)",
       fidelity: "exact",
       goldBy,
+      specSha,
+      footage: prepared.map((p) => ({ id: p.clip.id, fresh: !p.seenBy.length, seenBy: p.seenBy })),
       halves: r.tune ? { tune: { verdict: r.tune.verdict, target: r.tune.target, improvement: r.tune.improvement, byTarget: r.tune.byTarget }, check: { verdict: r.check.verdict, target: r.check.target, improvement: r.check.improvement, byTarget: r.check.byTarget } } : null,
       commits: { tracker: repoState.commit, project: consumerState?.commit || null },
       clips: prepared.map((p) => {
@@ -581,7 +594,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     });
   }
 
-  const order = { PROVEN_BETTER: 0, BETTER_FIRST_HALF_ONLY: 1, NOT_BETTER: 2, WORSE: 3, NO_EFFECT: 4, NEEDS_SIM_LIVE: 5 };
+  const order = { PROVEN_BETTER: 0, BETTER_ON_SEEN_FOOTAGE: 1, BETTER_FIRST_HALF_ONLY: 2, NOT_BETTER: 3, WORSE: 4, NO_EFFECT: 5, NEEDS_SIM_LIVE: 6 };
   const ranked = [base, ...results.slice(1).sort((a, b) => (a === pick ? -1 : b === pick ? 1 : 0) || order[a.verdict] - order[b.verdict] || (a.tune && b.tune ? rank(a, b) : 0))];
   const result = {
     study: o.study,
@@ -589,7 +602,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     fidelity: "exact",
     goldBy,
     reproducibility,
-    clips: prepared.map((p) => ({ id: p.clip.id, reference: p.ref.runId, judged: p.judged, halves: p.halves })),
+    clips: prepared.map((p) => ({ id: p.clip.id, reference: p.ref.runId, judged: p.judged, halves: p.halves, fresh: !p.seenBy.length, seenBy: p.seenBy })),
     pick: pick ? { config: pick.config.id, runId: pick.runId, promotable: pick.promotable } : null,
     leaderboard: ranked.map((r) => ({
       config: r.config.id,
@@ -611,7 +624,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       const h = (x) => (x ? `${x.verdict}${x.target ? ` (${x.target} ${x.improvement})` : ""}` : "—");
       console.log(`| ${r.config.label} | ${r.verdict}${r.promotable ? " · PROMOTABLE" : ""} | ${h(r.tune)} | ${h(r.check)} | ${r === base ? "—" : r.changedOutputs} |`);
     }
-    if (pick) console.log(`\nPick: ${pick.config.label} (run ${pick.runId}).${pick.promotable ? ` Promote with: node scripts/study-experiment.mjs --study ${o.study} --promote-run ${pick.runId}` : " Not promotable yet (needs gold on every clip and a clean commit)."}`);
+    if (pick) console.log(`\nPick: ${pick.config.label} (run ${pick.runId}).${pick.promotable ? ` Promote with: node scripts/study-experiment.mjs --study ${o.study} --promote-run ${pick.runId}` : allFresh ? " Not promotable yet (needs gold on every clip and a clean commit)." : " Not promotable: earlier experiments already used this footage. Prove it on fresh footage."}`);
     else console.log("\nNo config is proven better on both halves.");
   }
   return result;
@@ -646,8 +659,9 @@ async function proposeUpstream(o) {
     ? fs.readFileSync(path.join(studyDirFor(o.study), "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
     : [];
   const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
-  if (!entry?.promotable && !o.force) {
-    throw new Error(`Run ${o.promoteRun} isn't a promotable winner in ${o.study} (verdict: ${entry?.verdict || "not logged"}). Only proven wins are proposed upstream (--force overrides).`);
+  const withdrawn = withdrawalOf(entry, log);
+  if ((!entry?.promotable || withdrawn) && !o.force) {
+    throw new Error(`Run ${o.promoteRun} isn't a promotable winner in ${o.study} (verdict: ${entry?.verdict || "not logged"}${withdrawn ? `; withdrawn: ${withdrawn.reason}` : ""}). Only proven wins are proposed upstream (--force overrides).`);
   }
   const stackId = o.upstreamStack || run.config.recipe.activeStackId || goal.baselineRecipe.activeStackId;
   if (!stackId) throw new Error("Which Gym stack is this app built on? Its defaults name no activeStackId; pass --stack <stackId>.");
@@ -733,9 +747,10 @@ async function promoteRun(o) {
     ? fs.readFileSync(path.join(studyDirFor(o.study), "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
     : [];
   const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
-  const promotable = Boolean(entry?.promotable);
+  const withdrawn = withdrawalOf(entry, log);
+  const promotable = Boolean(entry?.promotable) && !withdrawn;
   if (!promotable && !o.force) {
-    throw new Error(`Run ${o.promoteRun} isn't a promotable winner (verdict: ${entry?.verdict || "not logged"}). Pass --force to promote anyway.`);
+    throw new Error(`Run ${o.promoteRun} isn't a promotable winner (verdict: ${entry?.verdict || "not logged"}${withdrawn ? `; withdrawn: ${withdrawn.reason}` : ""}). Pass --force to promote anyway.`);
   }
   const current = JSON.parse(fs.readFileSync(goal.baselineRecipePath, "utf8"));
   const { changes, defaults, hubPatch } = promotedDefaults(current, run.config.recipe);
