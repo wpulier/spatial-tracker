@@ -259,8 +259,30 @@ def update_study_definition(d: Path, spec: dict[str, Any], *, by: str = "") -> d
     return {"changed": changed, "notesAdded": len(added)}
 
 
+def exclude_from_request(d: Path, request_id: str, clip_id: str, *, reason: str, by: str = "") -> dict[str, Any]:
+    """Leave a take out of a request (a false start, a take that didn't replay exactly): it stays in the study,
+    marked, and no longer counts toward the request or a pre-registered experiment that names it. Logged."""
+    reason = str(reason or "").strip()
+    if not reason:
+        raise ValueError("Say why the take is left out")
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    for r in doc.get("requests") or []:
+        if r.get("id") == request_id:
+            if clip_id not in (r.get("clips") or []):
+                raise KeyError(f"{clip_id} isn't a take for {request_id}")
+            r["clips"] = [c for c in r["clips"] if c != clip_id]
+            r.setdefault("excluded", []).append({"clip": clip_id, "reason": reason, "by": by or None, "at": utc_now()})
+            _write_study_doc(d, doc)
+            append_log(d, "footage_excluded", request=request_id, clip=clip_id, reason=reason, by=by or None)
+            return r
+    raise KeyError(f"No request {request_id}")
+
+
 def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
-    """Tighten an open request's wording (`ask`, `why`). What it asks for shouldn't change; the log keeps both."""
+    """Tighten an open request's wording (`ask`, `why`) or say how many takes it wants (`takes`). What it asks
+    for shouldn't change; the log keeps both."""
     doc = load_study(d)
     if doc is None:
         raise KeyError("No such study")
@@ -268,12 +290,17 @@ def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = ""
         if r.get("id") == request_id:
             if r.get("closed"):
                 raise ValueError(f"Request {request_id} is closed")
-            before = {k: r.get(k) for k in ("ask", "why")}
+            before = {k: r.get(k) for k in ("ask", "why", "takes")}
             for k in ("ask", "why"):
                 if k in body and str(body.get(k) or "").strip():
                     r[k] = str(body[k]).strip()
+            if "takes" in body:
+                n = int(body["takes"])
+                if n < 1 or n > 20:
+                    raise ValueError("takes must be 1 to 20")
+                r["takes"] = n
             _write_study_doc(d, doc)
-            append_log(d, "request_edited", request=request_id, before=before, after={k: r.get(k) for k in ("ask", "why")}, by=by or None)
+            append_log(d, "request_edited", request=request_id, before=before, after={k: r.get(k) for k in ("ask", "why", "takes")}, by=by or None)
             return r
     raise KeyError(f"No request {request_id}")
 
@@ -1087,7 +1114,8 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     else:
         put("win", "agent", "Lock the measurements before any result")
     # 3. Footage
-    open_reqs = rec.get("openRequests") or []
+    # A request stays the person's turn until it has the takes it asks for (`takes`, default 1).
+    open_reqs = [r for r in rec.get("activeRequests") or [] if len(r.get("clips") or []) < int(r.get("takes") or 1)]
     bad_replay = [
         c for c in clips
         for r in c.get("runs") or []
@@ -1097,7 +1125,9 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
         r = open_reqs[0]
         gym = bool(doc.get("defaultsTarget"))
         link = f"/studio/?tab=gym&study={doc['projectId']}/{doc['surface']}/{doc['id']}&request={r['id']}"
-        put("footage", "you", f"Record {r['id']}", link if gym else "#footage", detail=r.get("ask"), short="Open Studio" if gym else "What to record")
+        done_n, want_n = len(r.get("clips") or []), int(r.get("takes") or 1)
+        what = f"Record {r['id']}" + (f": take {done_n + 1} of {want_n}" if want_n > 1 else "")
+        put("footage", "you", what, link if gym else "#footage", detail=r.get("ask"), short="Open Studio" if gym else "What to record")
     elif not clips:
         put("footage", "you", "Record into this study", short="Record")
     elif bad_replay:
@@ -1105,7 +1135,8 @@ def loop_steps(rec: dict[str, Any]) -> list[dict[str, Any]]:
     else:
         put("footage", "done", detail=f"{len(clips)} recording{'s' if len(clips) != 1 else ''}")
     # 4. Labels
-    pending = [c for c in clips if c["status"]["status"] != "VALID"]
+    left_out = {x.get("clip") for r in rec.get("requests") or [] for x in r.get("excluded") or []}
+    pending = [c for c in clips if c["status"]["status"] != "VALID" and c["id"] not in left_out]
     if pending:
         c = pending[0]
         w = c.get("windows") or {}
