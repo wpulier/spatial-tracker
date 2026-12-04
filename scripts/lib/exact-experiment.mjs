@@ -21,6 +21,7 @@ import { compareCandidateAgainstBaseline } from "./goal-evaluator.mjs";
 import { extractTraceTimeSec } from "./in-out-matcher.mjs";
 import { loadTapeSdk } from "./load-sdk.mjs";
 import { checkParity, readTapeText, readTraceRows, replayTapeTrace, runFiles } from "./tape-replay.mjs";
+import { scoreJudged, usableRange } from "./usable.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -291,7 +292,7 @@ export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) 
 }
 
 /** Split gold windows into two halves at a window boundary: half the grabs (else half the windows) on each side. */
-export function splitHalves(windows, durationSec) {
+export function splitHalves(windows, durationSec, usable = null) {
   const ws = [...(windows || [])].filter((w) => typeof w?.startSec === "number").sort((a, b) => a.startSec - b.startSec);
   if (ws.length < 2) return null;
   const key = ws.some((w) => w.kind === "grab") ? (w) => w.kind === "grab" : () => true;
@@ -306,7 +307,8 @@ export function splitHalves(windows, durationSec) {
     }
   }
   if (cut === null) return null;
-  const end = Math.max(Number(durationSec) || 0, ...ws.map((w) => w.endSec || 0));
+  // The second half ends where the judged footage does (the usable range's end, when the labels trim it).
+  const end = usable ? usable[1] : Math.max(Number(durationSec) || 0, ...ws.map((w) => w.endSec || 0));
   return { tune: [ws[0].startSec, cut], check: [cut, end], cutSec: cut };
 }
 
@@ -317,7 +319,7 @@ export function scoreHalf(scorer, rows, eventsDoc, [t0, t1]) {
     const t = extractTraceTimeSec(r);
     return typeof t === "number" && t >= t0 - 0.5 && t <= t1 + 0.8;
   });
-  return scorer.score({ traceRows, eventsJson: { ...eventsDoc, windows } });
+  return scoreJudged(scorer, { traceRows, eventsJson: { ...eventsDoc, windows } });
 }
 
 /**

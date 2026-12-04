@@ -379,7 +379,60 @@ EXPERIMENT_FIELDS = (
     "specSha",
     # Per clip: fresh (no earlier experiment used it) or seen (development footage, can't prove).
     "footage",
+    # What counts as a win when it ran: the study's win fingerprint, and whether a person had confirmed it.
+    "winSha",
+    "winConfirmed",
+    "winPlain",
 )
+
+
+def save_win(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
+    """Draft (or redraft) what counts as a win (service/datasets/win.py). Any change needs a person's
+    confirmation again; the old and new sentences are both logged."""
+    from . import win as W
+
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    cat = W.catalog(doc.get("scorer"))
+    content = W.normalize(body, cat)
+    before = doc.get("win") if isinstance(doc.get("win"), dict) else None
+    new = {
+        **content,
+        "why": str(body.get("why") or "").strip() or None,
+        "draftedBy": by or None,
+        "draftedAt": utc_now(),
+        "sha": W.win_sha(content),
+        "confirmed": None,
+    }
+    # Same targets and guards, already confirmed: keep the confirmation (only the wording changed).
+    if before and W.status(before) == "confirmed" and W.win_sha(before) == new["sha"]:
+        new["confirmed"] = before.get("confirmed")
+    doc["win"] = new
+    _write_study_doc(d, doc)
+    append_log(d, "win_drafted", sha=new["sha"], plain=W.plain(new, cat), previousSha=W.win_sha(before) if before and before.get("targets") else None, by=by or None)
+    return new
+
+
+def confirm_win(d: Path, *, by: str, sha: str) -> dict[str, Any]:
+    """A person confirms the win they were shown (its fingerprint must still be the current one)."""
+    from . import win as W
+    from .clip_status import _is_person
+
+    doc = load_study(d)
+    if doc is None:
+        raise KeyError("No such study")
+    cur = doc.get("win")
+    if W.status(cur) == "none":
+        raise ValueError("There's no win to confirm yet: draft one first")
+    if not _is_person(by):
+        raise ValueError("Only a person can confirm what counts as a win (give your name; agents draft it)")
+    if str(sha or "") != W.win_sha(cur):
+        raise ValueError("The win changed since this page was loaded: reload and read it again before confirming")
+    cur["confirmed"] = {"by": str(by).strip(), "at": utc_now(), "sha": W.win_sha(cur)}
+    _write_study_doc(d, doc)
+    append_log(d, "win_confirmed", sha=cur["confirmed"]["sha"], plain=W.plain(cur, W.catalog(doc.get("scorer"))), by=cur["confirmed"]["by"])
+    return cur
 
 
 def log_withdrawal(d: Path, body: dict[str, Any]) -> dict[str, Any]:
@@ -573,7 +626,10 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
     """
     from .context import study_context
 
+    from .win import status as win_status
+
     sc = study_context(doc)
+    win_state = win_status(doc.get("win"))
     valid = [c for c in clips if c["status"]["status"] == "VALID"]
     drafts = [c for c in clips if c["status"]["status"] != "VALID" and c["status"]["labelMode"] != "unlabeled"]
     unlabeled = [c for c in clips if c["status"]["labelMode"] == "unlabeled"]
@@ -646,6 +702,19 @@ def arena(doc: dict[str, Any], clips: list[dict[str, Any]], board: list[dict[str
             + ", ".join(uncovered + ([] if has_negative or not wants_negatives else ["a stretch where nothing should happen"]))
             if valid
             else None,
+        },
+        {
+            "id": "win",
+            "required": True,
+            "ok": win_state == "confirmed",
+            "label": "What counts as a win is stated and confirmed by a person",
+            "next": None
+            if win_state == "confirmed"
+            else "An agent drafts it from the goal (POST .../win); the person reads and confirms it on the study page."
+            if win_state == "none"
+            else "The person reads and confirms it on the study page."
+            if win_state == "draft"
+            else "It changed since it was confirmed: the person confirms it again on the study page.",
         },
         {
             "id": "baseline",
@@ -726,6 +795,8 @@ def study_record(d: Path) -> dict[str, Any]:
             else "open"
         )
         requests.append({**r, "state": state})
+    from .win import summary as win_summary
+
     experiments = []
     for e in log:
         if e.get("event") == "experiment":
@@ -736,6 +807,7 @@ def study_record(d: Path) -> dict[str, Any]:
     arena_items = arena(doc, clips, board)
     return {
         "readiness": readiness(clips, board, doc, arena_items),
+        "win": {k: v for k, v in win_summary(doc.get("win"), doc.get("scorer")).items() if k != "catalog"},
         "arena": arena_items,
         "leaderboard": board,
         "study": doc,

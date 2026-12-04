@@ -1,0 +1,59 @@
+{
+  "scorer": "readout",
+  "about": "The app's own per-frame verdict (readout) says what the benchmark says should happen.",
+  "facts": [
+    "Measured on frames inside benchmark windows, one per readout evaluation."
+  ],
+  "metrics": {
+    "agreementPct": {
+      "label": "readout agrees",
+      "means": "frames whose readout matches the window's expectation",
+      "better": "higher",
+      "unit": "%",
+      "suggest": {
+        "minGain": 3,
+        "margin": 1
+      }
+    },
+    "falseOkPct": {
+      "label": "bad data let through",
+      "means": "frames the readout called ok where it shouldn't be ok",
+      "better": "lower",
+      "unit": "%",
+      "suggest": {
+        "minGain": 2,
+        "margin": 1
+      }
+    },
+    "falseBlockPct": {
+      "label": "good takes stopped",
+      "means": "frames the readout blocked inside an ok window",
+      "better": "lower",
+      "unit": "%",
+      "suggest": {
+        "minGain": 2,
+        "margin": 1
+      }
+    },
+    "flipsPerMin": {
+      "label": "verdict flicker",
+      "means": "verdict or reason changes inside windows, per minute",
+      "better": "lower",
+      "unit": "per minute",
+      "suggest": {
+        "minGainPct": 25,
+        "marginPct": 20
+      }
+    },
+    "medianSettleMs": {
+      "label": "time to agree",
+      "means": "from a window's start to the readout first agreeing",
+      "better": "lower",
+      "unit": "ms",
+      "suggest": {
+        "minGain": 100,
+        "margin": 150
+      }
+    }
+  }
+}

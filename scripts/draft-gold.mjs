@@ -6,7 +6,8 @@
  *
  *   node scripts/draft-gold.mjs brief  --clip <id>                         what the footage is for; stops if the goal is missing
  *   node scripts/draft-gold.mjs sheet  --clip <id> [--from 0] [--to 12] [--fps 2] [--cols 6] [--width 240] --out sheet.jpg
- *   node scripts/draft-gold.mjs save   --clip <id> --windows draft.json --by <agent name>
+ *   node scripts/draft-gold.mjs save   --clip <id> --windows draft.json --by <agent name> [--usable 2.4,118.9]
+ *        --usable: the judged part of the recording (lead-in and lead-out trimmed; nothing is cut). Windows must lie inside it.
  *   node scripts/draft-gold.mjs strips --clip <id> --out <dir> [--pad 0.5] [--fps 10] [--width 320]   IN/OUT frames per drafted window
  *   node scripts/draft-gold.mjs check  --clip <id> --window <n> (--ok | --unsure) [--note "..."] [--start s] [--end s] --by <agent>
  *
@@ -35,6 +36,7 @@ function parse(argv) {
     else if (a === "--windows") o.windows = next();
     else if (a === "--window") o.window = Number(next());
     else if (a === "--by") o.by = next();
+    else if (a === "--usable") o.usable = next();
     else if (a === "--note") o.note = next();
     else if (a === "--start") o.start = Number(next());
     else if (a === "--end") o.end = Number(next());
@@ -157,6 +159,13 @@ async function save(o) {
   };
   delete doc.confirmedBy;
   delete doc.confirmedNoEvents;
+  if (o.usable) {
+    const [a, b] = String(o.usable).split(",").map(Number);
+    if (!(b > a && a >= 0)) throw new Error("--usable takes start,end in seconds (start < end)");
+    doc.usable = { startSec: a, endSec: b };
+    const out = doc.windows.filter((w) => w.startSec < a - 0.02 || w.endSec > b + 0.02);
+    if (out.length) throw new Error(`${out.length} drafted window(s) lie outside the usable footage ${a}–${b} s (first at ${out[0].startSec} s)`);
+  }
   const res = await getJson(ds(o, "/events"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(doc) });
   console.log(`Saved ${doc.windows.length} drafted window(s) on ${o.clip} (unconfirmed). Status: ${res.summary?.clipStatus?.status || "?"}.`);
   console.log(`Next: check each boundary (draft-gold.mjs strips), then a person reviews them: ${o.hub}/api/datasets/${o.clip}/label`);

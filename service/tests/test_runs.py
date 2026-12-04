@@ -278,6 +278,35 @@ class TestRuns(unittest.TestCase):
         log = (self.vault_dir / "projects" / "telescope" / "motor" / "select-dismiss" / "log.jsonl").read_text()
         self.assertIn('"attached": true', log)
 
+    def test_labels_may_trim_the_recording_to_its_usable_footage(self) -> None:
+        port = self._serve()
+        self._study(port)
+        cid = self._record(port)
+        d = self.vault.find_dataset(cid)[1]
+        doc = {
+            "draftedFrom": ["raw.mp4"],
+            "durationSec": 3.0,
+            "scriptedCounts": {"select": 1, "dismiss": 0},
+            "confirmedBy": "Will",
+            "usable": {"startSec": 0.3, "endSec": 2.6},
+            "windows": [{"kind": "select", "startSec": 0.5, "endSec": 0.9, "confirmed": True, "confirmedBy": "Will"}],
+        }
+        self.assertTrue(self._call(port, "POST", f"/api/datasets/{cid}/events", doc)["ok"])
+        checks = {c["id"]: c for c in json.loads((d / "audit" / "rubric_report.json").read_text())["checks"]}
+        self.assertTrue(checks["events_valid"]["passed"], checks["events_valid"])
+        self.assertIn("judged 0.30–2.60s (usable footage)", checks["events_valid"]["detail"])
+        # A window outside the usable footage, or a range that isn't one, fails the rubric.
+        doc["windows"][0].update(startSec=0.1, endSec=0.4)
+        self.assertTrue(self._call(port, "POST", f"/api/datasets/{cid}/events", doc)["ok"])
+        checks = {c["id"]: c for c in json.loads((d / "audit" / "rubric_report.json").read_text())["checks"]}
+        self.assertFalse(checks["events_valid"]["passed"])
+        self.assertIn("1 outside the usable footage", checks["events_valid"]["detail"])
+        doc["windows"][0].update(startSec=0.5, endSec=0.9)
+        doc["usable"] = {"startSec": 2.0, "endSec": 1.0}
+        self.assertTrue(self._call(port, "POST", f"/api/datasets/{cid}/events", doc)["ok"])
+        checks = {c["id"]: c for c in json.loads((d / "audit" / "rubric_report.json").read_text())["checks"]}
+        self.assertIn("usable range isn't a valid", checks["events_valid"]["detail"])
+
     def test_readiness_moves_from_empty_to_ready(self) -> None:
         port = self._serve()
         self._study(port)

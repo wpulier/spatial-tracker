@@ -37,10 +37,12 @@ import {
   promotedDefaults,
 } from "./lib/experiment-matrix.mjs";
 import { exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside, windowsWithFrames, selectFootage, seenClips, specFingerprint, withdrawalOf } from "./lib/exact-experiment.mjs";
+import { gateFromWin, loadCatalog } from "./lib/win.mjs";
 import { getScorer } from "./lib/scorers/index.mjs";
 import { postTapeRun } from "./lib/tape-replay.mjs";
 import { simLiveInvocation } from "./lib/sim-live.mjs";
 import { computeClipStatus, getGitRepoState, listVaultDatasets, studyDirFor } from "./lib/vault-resolver.mjs";
+import { scoreJudged, usableRange } from "./lib/usable.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -399,11 +401,20 @@ async function runExperiment(o) {
  */
 async function runExactExperiment({ o, spec, study, clips, configs, baselineRecipe, baselineSha, goal, reproducibility, repoState, consumerState }) {
   const scorer = getScorer(study.scorer);
-  const targets = Array.isArray(spec.targets) && spec.targets.length ? spec.targets : goal ? [spec.hypothesis].filter(Boolean) : scorer.defaultGate?.targets;
-  const gateGoal = goal ? goal.goal : scorer.defaultGate?.goal;
-  if (!targets?.length || !gateGoal) {
-    throw new Error(`No gate for study ${o.study}: pass --goal <goal.json> with a hypothesis metric, or give the '${scorer.id}' scorer a defaultGate.`);
+  // What counts as a win: the study's own, confirmed by a person (docs/QA_STUDIES.md › What counts as a win).
+  // Without one, the scorer's default (or the goal file) still judges, but the result is exploratory.
+  const winInfo = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/win`).catch(() => null);
+  const winConfirmed = winInfo?.status === "confirmed";
+  if (winConfirmed && Array.isArray(spec.targets) && spec.targets.length) {
+    throw new Error(`The study's confirmed win decides what must improve; remove "targets" from experiment ${spec.id}.`);
   }
+  const fromWin = winConfirmed ? gateFromWin(winInfo.win, winInfo.catalog || loadCatalog(scorer.id)) : null;
+  const targets = fromWin ? fromWin.targets : Array.isArray(spec.targets) && spec.targets.length ? spec.targets : goal ? [spec.hypothesis].filter(Boolean) : scorer.defaultGate?.targets;
+  const gateGoal = fromWin ? fromWin.goal : goal ? goal.goal : scorer.defaultGate?.goal;
+  if (!targets?.length || !gateGoal) {
+    throw new Error(`No gate for study ${o.study}: draft its win (POST /api/studies/${o.study}/win) and have the person confirm it, or pass --goal <goal.json>.`);
+  }
+  const winSha = winInfo?.sha || null;
   const gate = { targets, goal: gateGoal };
   const guards = (typeof gateGoal === "function" ? gateGoal({}) : gateGoal).hardChecks?.map((c) => c.metric) || [];
   const fmt = ([a, b]) => `${a.toFixed(2)}–${b.toFixed(2)} s`;
@@ -421,7 +432,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     const { kept, dropped } = ref.liveRows ? windowsWithFrames(inside, ref.rows, ref.liveRows) : { kept: inside, dropped: [] };
     const events = { ...allEvents, windows: kept };
     const judged = { windows: kept.length, of: allEvents.windows.length, faithful: ref.faithful, dropped };
-    const halves = splitHalves(events.windows, clip.durationSec);
+    const halves = splitHalves(events.windows, clip.durationSec, usableRange(allEvents));
     if (!halves) throw new Error(`${clip.id}: too few gold windows to split into two halves.`);
     prepared.push({ clip, ref, events, judged, halves, goldBy: clip.status.goldBy || null });
   }
@@ -455,7 +466,10 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
         `), first half ${fmt(p.halves.tune)}, second half ${fmt(p.halves.check)}`,
       ).join("; ") +
       `. Footage: ${prepared.map((p) => `${p.clip.id} ${p.seenBy.length ? `(already used by ${p.seenBy.join(", ")}: development footage, can't prove)` : "(fresh: no earlier experiment used it)"}`).join("; ")}` +
-      `. Better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin. A config is proven only if it is better on the first half and again on the second.` +
+      (winConfirmed
+        ? `. What counts as a win (confirmed by ${winInfo.confirmed?.by}, fingerprint ${winSha}): ${winInfo.plain}`
+        : `. No win confirmed by a person (${winInfo?.status || "unknown"}): judged by ${goal ? "the goal file" : `the ${scorer.id} scorer's default`} (better = ${targets.join(" or ")} improves by its minimum gain, and none of ${[...new Set(guards)].join(", ")} gets worse beyond its margin), so every result is exploratory and none promotes`) +
+      `. A config is proven only if it is better on the first half and again on the second.` +
       (goldBy === "agent" ? " Gold was checked by an AI at the owner's request." : ""),
   });
 
@@ -477,7 +491,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       r.changedOutputs += differs;
       r.perClip[p.clip.id] = {
         rep,
-        full: scorer.score({ traceRows: rep.rows, eventsJson: p.events }),
+        full: scoreJudged(scorer, { traceRows: rep.rows, eventsJson: p.events }),
         tune: scoreHalf(scorer, rep.rows, p.events, p.halves.tune),
         check: scoreHalf(scorer, rep.rows, p.events, p.halves.check),
       };
@@ -519,7 +533,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
     for (const p of prepared) {
       const rep = await replayConfig(p.ref, recipe);
       r.changedOutputs += outputsDiffer(rep.outputHashes, baseRep[p.clip.id].outputHashes);
-      r.perClip[p.clip.id] = { rep, full: scorer.score({ traceRows: rep.rows, eventsJson: p.events }), tune: scoreHalf(scorer, rep.rows, p.events, p.halves.tune), check: scoreHalf(scorer, rep.rows, p.events, p.halves.check) };
+      r.perClip[p.clip.id] = { rep, full: scoreJudged(scorer, { traceRows: rep.rows, eventsJson: p.events }), tune: scoreHalf(scorer, rep.rows, p.events, p.halves.tune), check: scoreHalf(scorer, rep.rows, p.events, p.halves.check) };
     }
     judgeBoth(r);
     results.push(r);
@@ -552,12 +566,14 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       : r.tune.eligible ? "BETTER_FIRST_HALF_ONLY"
       : r.tune.verdict === "WORSE" || r.check.verdict === "WORSE" ? "WORSE"
       : "NOT_BETTER";
-    r.promotable = Boolean(r.proven && allFresh && allValid && reproducibility === "CLEAN_COMMIT");
+    r.promotable = Boolean(r.proven && allFresh && winConfirmed && allValid && reproducibility === "CLEAN_COMMIT");
     r.summary =
       r === base ? `Current defaults, replayed from ${prepared.map((p) => p.ref.runId).join(", ")}.`
       : r.status === "no-effect" ? "Changed no engine output on this footage: it can't win or lose here."
       : r.status === "needs-sim-live" ? `Acts before the gesture engine (${r.needsSimLive.join("; ")}); a tape can't replay it. Run it with sim-live.`
-      : `First half: ${r.tune.reason} Second half: ${r.check.reason}` + (r.proven && !allFresh ? " Better on both halves, but on footage earlier experiments already used: it suggests, it doesn't prove. Record fresh footage and run a pre-registered experiment on it." : "");
+      : `First half: ${r.tune.reason} Second half: ${r.check.reason}` +
+        (r.proven && !allFresh ? " Better on both halves, but on footage earlier experiments already used: it suggests, it doesn't prove. Record fresh footage and run a pre-registered experiment on it." : "") +
+        (r.proven && !winConfirmed ? " Judged without a win confirmed by a person, so it can't be promoted." : "");
     await post({
       event: "experiment",
       approach: r.config.label,
@@ -567,7 +583,7 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       verdict: r.verdict,
       promotable: r.promotable,
       summary: r.summary,
-      hypothesis: `${targets.join(" or ")} better on both halves, no guard worse`,
+      hypothesis: winConfirmed ? winInfo.plain : `${targets.join(" or ")} better on both halves, no guard worse`,
       baselineSha,
       reproducibility,
       scorerVersion: SCORER_VERSION,
@@ -575,6 +591,9 @@ async function runExactExperiment({ o, spec, study, clips, configs, baselineReci
       fidelity: "exact",
       goldBy,
       specSha,
+      winSha,
+      winConfirmed,
+      winPlain: winInfo?.plain || null,
       footage: prepared.map((p) => ({ id: p.clip.id, fresh: !p.seenBy.length, seenBy: p.seenBy })),
       halves: r.tune ? { tune: { verdict: r.tune.verdict, target: r.tune.target, improvement: r.tune.improvement, byTarget: r.tune.byTarget }, check: { verdict: r.check.verdict, target: r.check.target, improvement: r.check.improvement, byTarget: r.check.byTarget } } : null,
       commits: { tracker: repoState.commit, project: consumerState?.commit || null },
@@ -748,9 +767,13 @@ async function promoteRun(o) {
     : [];
   const entry = [...log].reverse().find((e) => e.event === "experiment" && e.candidate?.runId === o.promoteRun);
   const withdrawn = withdrawalOf(entry, log);
-  const promotable = Boolean(entry?.promotable) && !withdrawn;
+  const curWin = await hubJson(`${o.trackerUrl}/api/studies/${o.study}/win`).catch(() => null);
+  const winStands = curWin?.status === "confirmed" && entry?.winConfirmed && entry?.winSha === curWin.sha;
+  const promotable = Boolean(entry?.promotable) && !withdrawn && winStands;
   if (!promotable && !o.force) {
-    throw new Error(`Run ${o.promoteRun} isn't a promotable winner (verdict: ${entry?.verdict || "not logged"}${withdrawn ? `; withdrawn: ${withdrawn.reason}` : ""}). Pass --force to promote anyway.`);
+    throw new Error(
+      `Run ${o.promoteRun} isn't a promotable winner (verdict: ${entry?.verdict || "not logged"}${withdrawn ? `; withdrawn: ${withdrawn.reason}` : ""}${winStands ? "" : "; not judged by the study's current, confirmed win"}). Pass --force to promote anyway.`,
+    );
   }
   const current = JSON.parse(fs.readFileSync(goal.baselineRecipePath, "utf8"));
   const { changes, defaults, hubPatch } = promotedDefaults(current, run.config.recipe);

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { evaluateDatasetTraceCanonical, SCORER_VERSION } from "./in-out-matcher.mjs";
 import { getScorer } from "./scorers/index.mjs";
+import { scoreJudged } from "./usable.mjs";
 
 function parseTraceText(text) {
   const trimmed = String(text || "").trim();
@@ -97,7 +98,7 @@ function main() {
   // Study runs (docs/QA_STUDIES.md): the study's scorer, plus what the review workstation draws.
   if (scorerName) {
     const scorer = getScorer(scorerName);
-    const result = scorer.score({ traceRows, eventsJson, timelineJson, sourceLabel, modelsUsed, runId, mirror, options });
+    const result = scoreJudged(scorer, { traceRows, eventsJson, timelineJson, sourceLabel, modelsUsed, runId, mirror, options });
     const workstation = scorer.toWorkstation(result, traceRows, { eventsJson, options });
     process.stdout.write(JSON.stringify({ ...result, workstation }));
     return;

@@ -309,6 +309,63 @@ class TestArena(unittest.TestCase):
         fresh = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-a"})
         self.assertNotIn("changed since", fresh["error"], "same defaults as the experiment saw: only the arena blocks it")
 
+    def test_what_counts_as_a_win_is_drafted_by_an_agent_confirmed_by_a_person_and_gates_promotion(self) -> None:
+        port = self._serve()
+        cid = self._record_gym(port)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual((w["status"], w["plain"]), ("none", "Not stated yet."))
+        arena = {i["id"]: i for i in self._call(port, "GET", f"{GYM}/record.json")["arena"]}
+        self.assertFalse(arena["win"]["ok"])
+        self.assertTrue(arena["win"]["required"])
+
+        bad = self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "notAMetric"}], "by": "agent:test"})
+        self.assertEqual(bad["_status"], 400)
+        self.assertIn("unknown metric", bad["error"])
+        self.assertEqual(self._call(port, "POST", f"{GYM}/win", {"targets": [], "guards": [{"metric": "selectMisses"}]})["_status"], 400)
+        drafted = self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "guards": [{"metric": "selectMisses"}], "why": "the person said resting hands click", "by": "agent:test"})
+        self.assertTrue(drafted["ok"], drafted)
+        self.assertEqual(drafted["win"]["targets"], [{"metric": "phantomSelects", "minGain": 1, "margin": 0}], "amounts come from the scorer's suggestions")
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual(w["status"], "draft")
+        self.assertIn("selects you didn't make: at least 1 selects fewer", w["plain"])
+        self.assertIn("missed selects: no worse", w["plain"])
+        page = (sd / "index.html").read_text()
+        self.assertIn("What counts as a win", page)
+        self.assertIn("Confirm this win", page)
+
+        # Only a person confirms, and only the win they were shown.
+        self.assertEqual(self._call(port, "POST", f"{GYM}/win/confirm", {"by": "agent:test", "sha": w["sha"]})["_status"], 400)
+        self.assertIn("changed since", self._call(port, "POST", f"{GYM}/win/confirm", {"by": "Will", "sha": "0" * 16})["error"])
+        ok = self._call(port, "POST", f"{GYM}/win/confirm", {"by": "Will", "sha": w["sha"]})
+        self.assertTrue(ok["ok"], ok)
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual((w["status"], w["confirmed"]["by"]), ("confirmed", "Will"))
+        arena = {i["id"]: i for i in self._call(port, "GET", f"{GYM}/record.json")["arena"]}
+        self.assertTrue(arena["win"]["ok"])
+        self.assertNotIn("Confirm this win", (sd / "index.html").read_text())
+        # New wording, same targets and guards: still confirmed. Different targets: a person confirms again.
+        self.assertEqual(self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects"}], "guards": [{"metric": "selectMisses"}], "why": "reworded", "by": "agent:test"})["win"]["confirmed"]["by"], "Will")
+        self._call(port, "POST", f"{GYM}/win", {"targets": [{"metric": "phantomSelects", "minGain": 2}], "guards": [{"metric": "selectMisses"}], "by": "agent:test"})
+        self.assertEqual(self._call(port, "GET", f"{GYM}/win")["status"], "draft")
+        log = (sd / "log.jsonl").read_text()
+        self.assertIn('"event": "win_confirmed"', log)
+        self.assertIn('"previousSha"', log)
+
+        # Promotion: only a result judged by the current confirmed win.
+        w = self._call(port, "GET", f"{GYM}/win")
+        self._call(port, "POST", f"{GYM}/win/confirm", {"by": "Will", "sha": w["sha"]})
+        cur = self._call(port, "GET", f"{GYM}/defaults")
+        run = copy.deepcopy(cur["recipe"])
+        run["actionBindings"]["select"]["primitiveId"] = "pinch-release"
+        self._call(port, "POST", f"/api/datasets/{cid}/runs", {"runId": "exp-w", "kind": "replay", "config": {"recipe": run}, "trace": [json.loads(x) for x in trace_rows().decode().splitlines()]})
+        append_log(sd, "experiment", experimentId="x", candidate={"runId": "exp-w"}, verdict="PROVEN_BETTER", promotable=True, baselineSha=cur["sha"], winSha="0" * 16, winConfirmed=True)
+        refused = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-w"})
+        self.assertIn("wasn't judged by the study's current confirmed win", refused["error"])
+        append_log(sd, "experiment", experimentId="x", candidate={"runId": "exp-w"}, verdict="PROVEN_BETTER", promotable=True, baselineSha=cur["sha"], winSha=w["sha"], winConfirmed=True)
+        refused = self._call(port, "POST", f"{GYM}/promote", {"runId": "exp-w"})
+        self.assertNotIn("confirmed win", refused.get("error") or "", "judged by the current win: only the arena can block it now")
+
     def test_a_withdrawn_result_is_marked_on_the_page_and_never_promotes(self) -> None:
         port = self._serve()
         cid = self._record_gym(port)

@@ -1,0 +1,111 @@
+{
+  "scorer": "drag",
+  "about": "Pinch-and-drag: every pinch takes hold, nothing drops mid-drag, and the dragged thing sits still while the hand does.",
+  "facts": [
+    "A pinch counts as taken if the app grabs between 0.15 s before the labelled touch and 0.6 s after it.",
+    "A drop is the app letting go for at least 100 ms while the fingers are still pinched.",
+    "A grab that starts in the last 0.3 s before a labelled pinch and is held into it counts as that pinch taken early, not as a grab you didn't make (scorer +drag.2).",
+    "Numbers are pooled across both hands and near/away from the face; the per-hand and near-face breakdown is reported next to them but not judged unless a target names it."
+  ],
+  "metrics": {
+    "missedGrabs": {
+      "label": "missed pinches",
+      "means": "labelled pinches the app never took hold of",
+      "better": "lower",
+      "unit": "pinches",
+      "needs": [
+        "grab"
+      ],
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "drops": {
+      "label": "drops mid-drag",
+      "means": "times the app let go by itself while the fingers were still pinched",
+      "better": "lower",
+      "unit": "drops",
+      "needs": [
+        "grab"
+      ],
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "falseGrabs": {
+      "label": "grabs you didn't make",
+      "means": "grabs that started while you were aiming or resting",
+      "better": "lower",
+      "unit": "grabs",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "unintendedCloses": {
+      "label": "unwanted closes",
+      "means": "close or dismiss actions fired while you were dragging, aiming or resting (nothing in a drag study asks for one)",
+      "better": "lower",
+      "unit": "closes",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "holdJitterMilli": {
+      "label": "jitter while held still",
+      "means": "how much the dragged thing shakes from frame to frame while your hand is held still (median across holds, thousandths of the screen)",
+      "better": "lower",
+      "unit": "‰ of the screen",
+      "needs": [
+        "hold"
+      ],
+      "suggest": {
+        "minGainPct": 15,
+        "minGainFloor": 0.05,
+        "marginPct": 10
+      }
+    },
+    "holdSpreadMilli": {
+      "label": "wander while held still",
+      "means": "how far the dragged thing drifts from where it rests while your hand is held still (median across holds)",
+      "better": "lower",
+      "unit": "‰ of the screen",
+      "needs": [
+        "hold"
+      ],
+      "suggest": {
+        "minGainPct": 15,
+        "marginPct": 15
+      }
+    },
+    "medianTakeHoldMs": {
+      "label": "time to take hold",
+      "means": "median time from your fingers touching to the app grabbing",
+      "better": "lower",
+      "unit": "ms",
+      "needs": [
+        "grab"
+      ],
+      "suggest": {
+        "minGain": 30,
+        "margin": 60
+      }
+    },
+    "takeHoldRate": {
+      "label": "share of pinches taken",
+      "means": "labelled pinches the app took hold of, as a percentage",
+      "better": "higher",
+      "unit": "%",
+      "needs": [
+        "grab"
+      ],
+      "suggest": {
+        "minGain": 5,
+        "margin": 0
+      }
+    }
+  }
+}

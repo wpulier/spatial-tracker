@@ -57,6 +57,7 @@ import {
 } from "./lib/goal-evaluator.mjs";
 import { judgeThesis, slimTraceRows } from "./lib/thesis-check.mjs";
 import { buildInferSpec } from "./lib/infer-spec.mjs";
+import { judgedRows } from "./lib/usable.mjs";
 
 const REPLAYABLE_PURE_TS_FILES = new Set([
   "src/processors/gesture-engine.ts",
@@ -1626,7 +1627,8 @@ async function runSingleDataset(datasetInput, opts, sdk, baseline = null, extra 
       continue;
     }
     report.canonicalEval = evaluateDatasetTraceCanonical({
-      traceRows: report.trace,
+      // Only the usable footage is judged (events.json "usable"; lib/usable.mjs).
+      traceRows: eventWindowTruth ? judgedRows(report.trace, eventsDoc) : report.trace,
       timelineJson: truthTimeline,
       eventsJson: eventWindowTruth ? eventsDoc : null,
       sourceLabel: `offline:${engineId}`,

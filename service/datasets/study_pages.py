@@ -168,6 +168,64 @@ def replay_check(rec: dict[str, Any]) -> tuple[str, str] | None:
     return ("bad", f"Replay doesn't match live ({p.get('status')}): {p.get('rowsIdentical')} of {p.get('rowsFromEngine')} rows identical.{where} Experiments can't use this recording until that's fixed.")
 
 
+WIN_STATE = {
+    "none": ("wait", "Not stated yet"),
+    "draft": ("wait", "Drafted, not confirmed yet"),
+    "confirmed": ("ok", "Confirmed"),
+    "changed": ("bad", "Changed since it was confirmed"),
+}
+
+
+def win_section(doc: dict[str, Any], w: dict[str, Any] | None) -> str:
+    """What counts as a win: the sentence, each measurement's role, how it's judged, and Confirm for a person."""
+    w = w or {"status": "none", "plain": "Not stated yet.", "rows": [], "judging": [], "facts": [], "notJudged": []}
+    cls, label = WIN_STATE.get(w["status"], ("wait", w["status"]))
+    who = ""
+    if w.get("confirmed") and w["status"] == "confirmed":
+        who = f"by {w['confirmed'].get('by')} on {when(w['confirmed'].get('at'))}"
+    elif w.get("draftedBy"):
+        who = f"drafted by {w['draftedBy']} on {when(w.get('draftedAt'))}"
+    head = (
+        '<section class="section" id="win"><div class="section-head"><h2>What counts as a win</h2>'
+        + '<span class="muted small">Every experiment here is judged by this, and only a person can confirm it.</span></div>'
+    )
+    if w["status"] == "none":
+        return head + '<p class="muted">Not stated yet. An agent drafts it from the goal above; you confirm it here before any result counts.</p></section>'
+    rows = "".join(
+        "<tr><td>" + ("Must get better" if r["role"] == "target" else "Must not get worse") + "</td><td><b>" + esc(r["label"]) + "</b>"
+        + ('<div class="muted small">' + esc(r.get("means") or "") + "</div>" if r.get("means") else "")
+        + "</td><td>" + esc(r["rule"].split(": ", 1)[-1]) + ('<div class="muted small">and no worse than: ' + esc(r["alsoGuard"].split(": ", 1)[-1]) + "</div>" if r.get("alsoGuard") else "")
+        + "</td></tr>"
+        for r in w["rows"]
+    )
+    judging = "".join("<li>" + esc(x) + "</li>" for x in (w.get("judging") or []) + (w.get("facts") or []))
+    not_judged = ", ".join(w.get("notJudged") or [])
+    out = head + '<p class="lead" style="font-size:18px">' + esc(w["plain"]) + "</p>"
+    out += '<p class="small"><span class="state ' + cls + '">' + esc(label) + '</span> <span class="muted">' + esc(who) + "</span>"
+    out += (' <span class="muted">· fingerprint ' + esc(w.get("sha")) + "</span>") if w.get("sha") else ""
+    out += "</p>"
+    if w.get("why"):
+        out += '<p class="muted small">Why: ' + esc(w["why"]) + "</p>"
+    out += "<table><tr><th>Role</th><th>Measurement</th><th>Counts as</th></tr>" + rows + "</table>"
+    out += '<details style="margin-top:14px"><summary>How it is judged</summary><ul class="plain">' + judging + "</ul>"
+    out += ('<p class="muted small">Measured but not judged: ' + esc(not_judged) + ".</p>" if not_judged else "") + "</details>"
+    if w["status"] != "confirmed":
+        ref = doc["projectId"] + "/" + doc["surface"] + "/" + doc["id"]
+        out += (
+            '<div class="row" style="margin-top:16px;gap:10px;align-items:center"><input id="winWho" placeholder="Your name" style="max-width:14rem">'
+            + '<button class="btn primary" id="winConfirm">Confirm this win</button><span class="muted small" id="winMsg">'
+            + "Want something changed? Say so to your agent: it redrafts, and you confirm again.</span></div>"
+            + "<script>(function(){var b=document.getElementById('winConfirm');if(!b)return;"
+            + "try{document.getElementById('winWho').value=localStorage.getItem('gold-labeller')||'';}catch(e){}"
+            + "b.onclick=async function(){var who=document.getElementById('winWho').value.trim();var m=document.getElementById('winMsg');"
+            + "if(!who){m.textContent='Type your name first.';return;}"
+            + "try{var r=await fetch(" + json.dumps(HUB + "/api/studies/" + ref + "/win/confirm") + ",{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({by:who,sha:" + json.dumps(w.get("sha")) + "})});"
+            + "var j=await r.json();if(j.ok){try{localStorage.setItem('gold-labeller',who);}catch(e){}location.reload();}else{m.textContent=j.error||'Not confirmed.';}}"
+            + "catch(e){m.textContent='The hub is not answering: '+e;}};})();</script>"
+        )
+    return out + "</section>"
+
+
 def page(title: str, body: str, data: Any) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -665,7 +723,7 @@ def render_study_page(rec: dict[str, Any]) -> str:
         + ("".join(rows) or '<p class="muted">No recordings yet. Record into this study from the app, or answer a footage request below.</p>')
         + "</section>"
     )
-    top += '<div class="page">' + hero + recordings + arena_section(rec.get("arena")) + "</div>"
+    top += '<div class="page">' + hero + win_section(doc, rec.get("win")) + recordings + arena_section(rec.get("arena")) + "</div>"
 
     # Below the footage: what was tried, what was learned, how it's judged.
     parts: list[str] = []
@@ -686,6 +744,12 @@ def render_study_page(rec: dict[str, Any]) -> str:
             # Withdrawn results stay visible, struck through; the blind rule still hides verdict and reason.
             reason = esc(ex["withdrawn"].get("reason")) if is_open else "reason hidden until every clip in it is locked"
             verdict = '<s class="muted">' + (esc(ex.get("verdict") or "") if is_open else HIDDEN_VERDICT) + '</s><div class="bad small">Withdrawn ' + esc(when(ex["withdrawn"].get("at"))) + ": " + reason + "</div>"
+        cur_win = (rec.get("win") or {})
+        if ex.get("fidelity") == "exact" and ex.get("verdict") != "BASELINE":
+            if not ex.get("winSha") or not ex.get("winConfirmed"):
+                verdict += '<div class="muted small">Judged without a confirmed win: exploratory.</div>'
+            elif not (cur_win.get("status") == "confirmed" and cur_win.get("sha") == ex.get("winSha")):
+                verdict += '<div class="muted small">Judged under an earlier win (' + esc(str(ex["winSha"])[:8]) + ").</div>"
         seen = [f for f in ex.get("footage") or [] if isinstance(f, dict) and not f.get("fresh")]
         if seen and not ex.get("withdrawn"):
             verdict += '<div class="muted small">On footage earlier experiments used: suggests, doesn\'t prove.</div>' 
@@ -884,6 +948,14 @@ def render_study_readme(rec: dict[str, Any]) -> str:
     else:
         lines.append("- Score each approach on the gold footage and log it as an experiment, then write an insight once the numbers say something.")
     lines += [
+        "",
+        "## What counts as a win",
+        "",
+        f"**{WIN_STATE.get((rec.get('win') or {}).get('status', 'none'), ('', 'Not stated yet'))[1]}.** " + str((rec.get("win") or {}).get("plain") or "Not stated yet."),
+        "",
+        "Experiments are judged by the confirmed win (fingerprint logged as `winSha`). Draft or redraft it with",
+        f"`curl -s -X POST {api}/win -H 'content-type: application/json' -d '{{\"targets\": [...], \"guards\": [...], \"why\": \"...\", \"by\": \"agent:<name>\"}}'`;",
+        "only the person confirms it, on the study page. Metric meanings: `scripts/lib/scorers/metrics/<scorer>.json`.",
         "",
         "## Rules",
         "",
