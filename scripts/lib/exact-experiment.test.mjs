@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import zlib from "node:zlib";
-import { applyToRecipe, exactReference, judge, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves } from "./exact-experiment.mjs";
+import { applyToRecipe, exactReference, judge, liveFidelity, outputsDiffer, recipeDiff, replayConfig, scoreHalf, splitHalves, windowsInside } from "./exact-experiment.mjs";
 import { loadTapeSdk } from "./load-sdk.mjs";
 import * as drag from "./scorers/drag.mjs";
 
@@ -119,5 +119,40 @@ test("no exact reference, no experiment: a tape that doesn't reproduce its trace
   fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
   const ref = await exactReference(clipDir);
   assert.equal(ref.runId, null);
-  assert.match(ref.reason, /no run's tape is exact \(sim-live-1: diverged\)/);
+  assert.match(ref.reason, /no run is an exact, live-like reference \(sim-live-1: diverged\)/);
+});
+
+test("a sim-live run is like live where it grabs when live grabbed and sees the hand as often", () => {
+  const rows = (rate, from, to, { hand = 1, grab = () => false } = {}) =>
+    Array.from({ length: Math.round((to - from) * rate) }, (_, i) => {
+      const t = from + i / rate;
+      return { videoTimeSec: t, handsCount: i % 10 < hand * 10 ? 1 : 0, controls: { pinchActive: grab(t) } };
+    });
+  const grabs = (t) => t % 4 < 1;
+  const live = rows(50, 0, 40, { grab: grabs });
+  const slow = liveFidelity(live, rows(12, 0, 40, { grab: grabs }));
+  assert.equal(slow.ok, true, "slow but agreeing is like live");
+  assert.deepEqual(slow.faithful, [[0, 40]]);
+  const drifts = liveFidelity(live, [...rows(28, 0, 30, { grab: grabs }), ...rows(28, 30, 40)]);
+  assert.match(drifts.problems[0], /^30–40 s grabs agree with live 80% of the time/);
+  assert.deepEqual(drifts.faithful, [[0, 30]]);
+  assert.equal(drifts.coverage, 0.75);
+  const lost = liveFidelity(live, [...rows(28, 0, 30, { grab: grabs }), ...rows(28, 30, 40, { hand: 0.5, grab: grabs })]);
+  assert.match(lost.problems[0], /30–40 s sees a hand 50% of the time vs 100% live/);
+  assert.deepEqual(windowsInside([{ startSec: 1, endSec: 2 }, { startSec: 29, endSec: 31 }, { startSec: 35, endSec: 36 }], drifts.faithful), [{ startSec: 1, endSec: 2 }]);
+});
+
+test("an exact sim-live reference is refused when it doesn't behave like the live trace", async () => {
+  const { clipDir } = await recordClip();
+  const sim = fs.readFileSync(path.join(clipDir, "runs", "sim-live-1", "trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  // Live grabbed at other moments than this run did: not a stand-in for live.
+  const live = sim.map((r) => ({ ...r, controls: { ...r.controls, pinchActive: !r.controls.pinchActive } }));
+  fs.writeFileSync(path.join(clipDir, "live_trace.jsonl"), live.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const ref = await exactReference(clipDir);
+  assert.equal(ref.runId, null);
+  assert.match(ref.reason, /like live in only 0% of the session/);
+  fs.writeFileSync(path.join(clipDir, "live_trace.jsonl"), sim.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const ok = await exactReference(clipDir);
+  assert.equal(ok.runId, "sim-live-1");
+  assert.deepEqual(ok.faithful, [[0, 10]]);
 });
