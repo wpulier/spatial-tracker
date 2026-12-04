@@ -26,7 +26,7 @@ import time
 from typing import Any
 
 from router.builtin_plugins import register_builtin_plugins
-from router.field_codec import pack_stfd_packet, strip_dense_base64
+from router.field_codec import STFD_MAGIC, pack_stfd_packet, strip_dense_base64, unpack_stfd_packet
 from router.hand_geometry import enrich_hands_list
 from router.hub_logs import get_hub_logs
 from router.manifest_loader import MANIFEST_MODALITIES
@@ -131,7 +131,7 @@ def _has_module(name: str) -> bool:
         return False
 
 
-def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: str = "stderr") -> None:
+def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[Any], source: str, event: str = "stderr") -> None:
     """Drain a subprocess stderr stream in a daemon thread into the bounded HubLogRing."""
     stream = proc.stderr
     if stream is None:
@@ -140,7 +140,10 @@ def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: st
     def _drain() -> None:
         try:
             for raw_line in stream:
-                line = raw_line.strip()
+                if isinstance(raw_line, (bytes, bytearray)):
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                else:
+                    line = str(raw_line).strip()
                 if line:
                     get_hub_logs().record("warn", source, event, line)
         except Exception:
@@ -153,36 +156,55 @@ def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: st
     ).start()
 
 
+def _read_exact(stream: Any, n: int) -> bytes:
+    """Read exactly `n` bytes from a binary stream, returning shorter only on EOF."""
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 class _AppleVisionBridge:
-    """Persistent stdin/stdout JSON-lines wrapper around compiled Swift Apple Vision ANE + CoreML worker."""
+    """Persistent stdin/stdout wrapper around compiled Swift Apple Vision ANE + CoreML worker.
+
+    Launches with `--binary-stdout` so high-res GPU planes (`256x144` `r16u` depth,
+    `256x144` `rgb8` normals, `384x216` `r8` person/foreground alpha, `128x72` `rg16f` flow)
+    return over `STFD/1` framing with zero base64 overhead, while transparently falling back
+    to legacy JSON-lines stdout if an older un-recompiled binary answers with `{...}`.
+    """
 
     def __init__(self, binary_path: Path, models_dir: Path) -> None:
         self.binary_path = binary_path
         self.models_dir = models_dir
         self._lock = threading.Lock()
-        self._proc: subprocess.Popen[str] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
 
     def available(self) -> bool:
         return self.binary_path.is_file() and os.access(self.binary_path, os.X_OK)
 
-    def _ensure_started(self) -> subprocess.Popen[str] | None:
+    def _ensure_started(self) -> subprocess.Popen[bytes] | None:
         if not self.available():
             return None
         if self._proc is None or self._proc.poll() is not None:
             self._proc = subprocess.Popen(
-                [str(self.binary_path)],
+                [str(self.binary_path), "--binary-stdout"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
+                text=False,
+                bufsize=0,
             )
             _pipe_stderr_to_hub_logs(self._proc, "ane", "ane_stderr")
             get_hub_logs().record(
                 "info",
                 "ane",
                 "ane_spawn",
-                f"Started Apple Vision ANE worker (pid={self._proc.pid})",
+                f"Started Apple Vision ANE worker (pid={self._proc.pid}, binary-stdout)",
             )
         return self._proc
 
@@ -202,6 +224,7 @@ class _AppleVisionBridge:
         depth_temporal_alpha: float | None = None,
         depth_near_percentile: float | None = None,
         depth_far_percentile: float | None = None,
+        field_profile: str = "legacy",
     ) -> dict[str, Any] | None:
         with self._lock:
             proc = self._ensure_started()
@@ -212,6 +235,8 @@ class _AppleVisionBridge:
                 "tasks": tasks,
                 "mirrorX": mirror_x,
                 "modelsDir": str(self.models_dir),
+                "fieldProfile": str(field_profile or "legacy"),
+                "binaryMode": True,
             }
             if max_hands is not None:
                 payload["maxHands"] = int(max(1, min(6, max_hands)))
@@ -233,15 +258,35 @@ class _AppleVisionBridge:
                 payload["depthNearPercentile"] = float(depth_near_percentile)
             if depth_far_percentile is not None:
                 payload["depthFarPercentile"] = float(depth_far_percentile)
-            req = json.dumps(payload)
+            req_bytes = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
             try:
-                proc.stdin.write(req + "\n")
+                proc.stdin.write(req_bytes)
                 proc.stdin.flush()
-                line = proc.stdout.readline()
-                if not line:
+                lead = _read_exact(proc.stdout, 4)
+                if len(lead) < 4:
                     get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE worker closed stdout unexpectedly")
                     return None
-                parsed = json.loads(line)
+                if lead == STFD_MAGIC:
+                    lens = _read_exact(proc.stdout, 8)
+                    if len(lens) < 8:
+                        get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE STFD prefix truncated")
+                        return None
+                    header_len, payload_len = struct.unpack(">II", lens)
+                    body = _read_exact(proc.stdout, header_len + payload_len)
+                    if len(body) < header_len + payload_len:
+                        get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE STFD body truncated")
+                        return None
+                    header, planes = unpack_stfd_packet(lead + lens + body)
+                    patch_obj = header.get("patch")
+                    if not isinstance(patch_obj, dict):
+                        return None
+                    if planes:
+                        patch_obj["_binaryPlanes"] = planes
+                    return patch_obj
+                # Legacy JSON-lines fallback (e.g. un-recompiled binary)
+                rest = proc.stdout.readline()
+                line_bytes = lead + (rest or b"")
+                parsed = json.loads(line_bytes.decode("utf-8"))
                 return parsed if isinstance(parsed, dict) else None
             except Exception as exc:
                 get_hub_logs().record(
@@ -1376,6 +1421,8 @@ class PerceptionRouter:
         mirror_x: bool = True,
     ) -> None:
         tasks_set = set(av_tasks or [])
+        if isinstance(av_res.get("_binaryPlanes"), list) and av_res["_binaryPlanes"]:
+            patch.setdefault("_binaryPlanes", []).extend(av_res["_binaryPlanes"])
         if "hands" in av_res:
             patch["hands"] = av_res["hands"]
             patch["activeEngines"]["hands"] = "backend:apple-vision-hands"
@@ -2690,6 +2737,7 @@ class PerceptionRouter:
                 depth_far_percentile=(
                     float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
                 ),
+                field_profile=ctx.field_profile,
             )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             if av_res:

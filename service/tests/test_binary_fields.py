@@ -226,6 +226,98 @@ class TestBinaryFieldsCodecAndTransport(unittest.TestCase):
                 server.server_close()
                 shutdown()
 
+    def test_apple_vision_bridge_stfd_and_legacy_fallback(self) -> None:
+        import os
+        import stat
+        import subprocess
+        from router.engine_router import APPLE_VISION_BIN, MODELS_DIR, _AppleVisionBridge
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # 1) Mock STFD worker (platform-independent CI test)
+            stfd_script = td_path / "mock_ane_stfd.py"
+            stfd_script.write_text(
+                f"#!{sys.executable}\n"
+                "import sys, json, struct\n"
+                "for line in sys.stdin:\n"
+                "    req = json.loads(line)\n"
+                "    raw = bytes([i % 256 for i in range(384 * 216)])\n"
+                "    hdr = json.dumps({'v': 1, 'frameSeq': 0, 'sourceFrameId': 0, 'captureTsMs': 0, "
+                "'patch': {'ok': True, 'fieldProfileSeen': req.get('fieldProfile')}, "
+                "'fields': [{'kind': 'segAlpha', 'width': 384, 'height': 216, 'format': 'r8', 'offset': 0, 'byteLength': len(raw)}]}).encode('utf-8')\n"
+                "    sys.stdout.buffer.write(b'STFD' + struct.pack('>II', len(hdr), len(raw)) + hdr + raw)\n"
+                "    sys.stdout.buffer.flush()\n",
+                encoding="utf-8",
+            )
+            stfd_script.chmod(stfd_script.stat().st_mode | stat.S_IEXEC)
+            bridge = _AppleVisionBridge(stfd_script, td_path)
+            try:
+                res = bridge.infer(b"\xff\xd8\xff\xd9", ["seg"], True, field_profile="gpu-hq")
+                self.assertIsNotNone(res)
+                self.assertEqual(res.get("fieldProfileSeen"), "gpu-hq")
+                planes = res.get("_binaryPlanes")
+                self.assertIsInstance(planes, list)
+                self.assertEqual(len(planes), 1)
+                self.assertEqual(planes[0][0]["kind"], "segAlpha")
+                self.assertEqual(planes[0][0]["width"], 384)
+                self.assertEqual(planes[0][0]["height"], 216)
+                self.assertEqual(len(planes[0][1]), 384 * 216)
+            finally:
+                bridge.stop()
+
+            # 2) Mock legacy JSON-line worker fallback
+            legacy_script = td_path / "mock_ane_legacy.py"
+            legacy_script.write_text(
+                f"#!{sys.executable}\n"
+                "import sys, json\n"
+                "for line in sys.stdin:\n"
+                "    sys.stdout.write(json.dumps({'ok': True, 'legacy': True}) + '\\n')\n"
+                "    sys.stdout.flush()\n",
+                encoding="utf-8",
+            )
+            legacy_script.chmod(legacy_script.stat().st_mode | stat.S_IEXEC)
+            legacy_bridge = _AppleVisionBridge(legacy_script, td_path)
+            try:
+                res2 = legacy_bridge.infer(b"\xff\xd8\xff\xd9", ["hands"], True, field_profile="legacy")
+                self.assertIsNotNone(res2)
+                self.assertTrue(res2.get("legacy"))
+                self.assertNotIn("_binaryPlanes", res2)
+            finally:
+                legacy_bridge.stop()
+
+        # 3) Real compiled macOS Swift ANE worker round-trip (both legacy JSON & --binary-stdout STFD)
+        if sys.platform == "darwin" and APPLE_VISION_BIN.is_file() and os.access(APPLE_VISION_BIN, os.X_OK):
+            # Create a tiny valid 64x64 JPEG via PIL or fallback if cv2/PIL available
+            try:
+                import cv2  # type: ignore
+                import numpy as np  # type: ignore
+                img = np.full((64, 64, 3), 120, dtype=np.uint8)
+                ok_enc, buf = cv2.imencode(".jpg", img)
+                jpeg = buf.tobytes() if ok_enc else b""
+            except Exception:
+                jpeg = b""
+            if jpeg:
+                # Verify default CLI (no --binary-stdout) still outputs legacy JSON line
+                p = subprocess.run(
+                    [str(APPLE_VISION_BIN)],
+                    input=(json.dumps({"jpegBase64": base64.b64encode(jpeg).decode("ascii"), "tasks": ["hands"]}) + "\n").encode("utf-8"),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=10,
+                )
+                self.assertEqual(p.returncode, 0)
+                legacy_obj = json.loads(p.stdout.decode("utf-8").strip().splitlines()[0])
+                self.assertTrue(legacy_obj.get("ok"))
+
+                # Verify _AppleVisionBridge (--binary-stdout) STFD round-trip on real binary
+                real_bridge = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
+                try:
+                    ane_res = real_bridge.infer(jpeg, ["hands", "seg"], True, field_profile="gpu-hq")
+                    self.assertIsNotNone(ane_res)
+                    self.assertTrue(ane_res.get("ok"))
+                finally:
+                    real_bridge.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

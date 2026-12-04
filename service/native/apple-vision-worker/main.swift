@@ -47,6 +47,55 @@ struct WorkerRequest: Decodable {
     let depthTemporalAlpha: Double?
     let depthNearPercentile: Double?
     let depthFarPercentile: Double?
+    let fieldProfile: String?
+    let binaryMode: Bool?
+}
+
+struct BinaryPlaneEntry {
+    let kind: String
+    let width: Int
+    let height: Int
+    let format: String
+    let engineId: String?
+    let meta: [String: Any]?
+    let data: Data
+}
+
+func downsampleUint8Grid(_ src: [UInt8], sw: Int, sh: Int, dw: Int, dh: Int) -> [UInt8] {
+    if sw == dw && sh == dh { return src }
+    var dst = [UInt8](repeating: 0, count: dw * dh)
+    for y in 0..<dh {
+        let sy0 = (y * sh) / dh
+        let sy1 = max(sy0 + 1, min(sh, ((y + 1) * sh) / dh))
+        for x in 0..<dw {
+            let sx0 = (x * sw) / dw
+            let sx1 = max(sx0 + 1, min(sw, ((x + 1) * sw) / dw))
+            var sum = 0
+            var cnt = 0
+            for sy in sy0..<sy1 {
+                let rowOff = sy * sw
+                for sx in sx0..<sx1 {
+                    sum += Int(src[rowOff + sx])
+                    cnt += 1
+                }
+            }
+            dst[y * dw + x] = UInt8(max(0, min(255, cnt > 0 ? (sum / cnt) : 0)))
+        }
+    }
+    return dst
+}
+
+func downsampleInstanceIdGrid(_ src: [UInt8], sw: Int, sh: Int, dw: Int, dh: Int) -> [UInt8] {
+    if sw == dw && sh == dh { return src }
+    var dst = [UInt8](repeating: 0, count: dw * dh)
+    for y in 0..<dh {
+        let sy = min(sh - 1, (y * sh + sh / 2) / dh)
+        for x in 0..<dw {
+            let sx = min(sw - 1, (x * sw + sw / 2) / dw)
+            dst[y * dw + x] = src[sy * sw + sx]
+        }
+    }
+    return dst
 }
 
 func normPt(_ p: CGPoint, mirrorX: Bool) -> [String: Any] {
@@ -246,8 +295,9 @@ func stabilizeCoremlDepthGrid(
     farPercentile: Double,
     isMetric: Bool,
     rawMetricZ: [Double]? = nil,
-    includeNormals: Bool = false
-) -> (depth: [String: Any], normals: [String: Any]?) {
+    includeNormals: Bool = false,
+    emitBinaryPlanes: Bool = false
+) -> (depth: [String: Any], normals: [String: Any]?, planes: [BinaryPlaneEntry]) {
     let n = mw * mh
     let st: CoreMLDepthTemporalState
     if let existing = globalVisionState.coremlDepthStates[engineId] {
@@ -358,6 +408,8 @@ func stabilizeCoremlDepthGrid(
         }
     }
 
+    var binaryPlanes: [BinaryPlaneEntry] = []
+
     var normalsOut: [String: Any]? = nil
     if includeNormals {
         var rgb = [UInt8](repeating: 128, count: n * 3)
@@ -377,31 +429,96 @@ func stabilizeCoremlDepthGrid(
                 rgb[o + 2] = UInt8(max(0.0, min(255.0, (((nz / mag) * 0.5 + 0.5) * 255.0).rounded())))
             }
         }
+        if emitBinaryPlanes {
+            binaryPlanes.append(BinaryPlaneEntry(
+                kind: "normals",
+                width: mw,
+                height: mh,
+                format: "rgb8",
+                engineId: engineId,
+                meta: nil,
+                data: Data(rgb)
+            ))
+        }
+        let legW = min(mw, 96)
+        let legH = min(mh, 54)
+        let legRgb: [UInt8]
+        if legW == mw && legH == mh {
+            legRgb = rgb
+        } else {
+            var tmp = [UInt8](repeating: 128, count: legW * legH * 3)
+            for y in 0..<legH {
+                let sy = min(mh - 1, (y * mh + mh / 2) / legH)
+                for x in 0..<legW {
+                    let sx = min(mw - 1, (x * mw + mw / 2) / legW)
+                    let si = (sy * mw + sx) * 3
+                    let di = (y * legW + x) * 3
+                    tmp[di] = rgb[si]
+                    tmp[di + 1] = rgb[si + 1]
+                    tmp[di + 2] = rgb[si + 2]
+                }
+            }
+            legRgb = tmp
+        }
         normalsOut = [
-            "width": mw,
-            "height": mh,
-            "rgbBase64": Data(rgb).base64EncodedString(),
+            "width": legW,
+            "height": legH,
+            "rgbBase64": Data(legRgb).base64EncodedString(),
             "engineId": engineId,
         ]
     }
 
+    let legDW = min(mw, 96)
+    let legDH = min(mh, 54)
+    let legDepthBytes = (legDW == mw && legDH == mh) ? bytes : downsampleUint8Grid(bytes, sw: mw, sh: mh, dw: legDW, dh: legDH)
+    let subjNorm = centerCnt > 0 ? round((centerSum / Double(centerCnt)) * 10000.0) / 10000.0 : 0.5
     var depthDict: [String: Any] = [
-        "width": mw,
-        "height": mh,
-        "gridBase64": Data(bytes).base64EncodedString(),
+        "width": legDW,
+        "height": legDH,
+        "gridBase64": Data(legDepthBytes).base64EncodedString(),
         "mode": isMetric ? "metric" : "relative",
-        "subjectDepthNorm": centerCnt > 0 ? round((centerSum / Double(centerCnt)) * 10000.0) / 10000.0 : 0.5,
+        "subjectDepthNorm": subjNorm,
         "engineId": engineId,
+    ]
+    var depthMeta: [String: Any] = [
+        "mode": isMetric ? "metric" : "relative",
+        "subjectDepthNorm": subjNorm,
     ]
     if isMetric, let mz = rawMetricZ, mz.count == n {
         let sortedZ = mz.sorted()
-        depthDict["nearM"] = round(sortedZ[min(n - 1, Int(Double(n) * 0.05))] * 100.0) / 100.0
-        depthDict["farM"] = round(sortedZ[min(n - 1, Int(Double(n) * 0.95))] * 100.0) / 100.0
+        let nearM = round(sortedZ[min(n - 1, Int(Double(n) * 0.05))] * 100.0) / 100.0
+        let farM = round(sortedZ[min(n - 1, Int(Double(n) * 0.95))] * 100.0) / 100.0
+        depthDict["nearM"] = nearM
+        depthDict["farM"] = farM
+        depthMeta["nearM"] = nearM
+        depthMeta["farM"] = farM
         var cZ = 0.0, cN = 0
         for y in cy0..<cy1 { for x in cx0..<cx1 { cZ += mz[y * mw + x]; cN += 1 } }
-        depthDict["subjectDepthM"] = cN > 0 ? round((cZ / Double(cN)) * 100.0) / 100.0 : 1.5
+        let subjM = cN > 0 ? round((cZ / Double(cN)) * 100.0) / 100.0 : 1.5
+        depthDict["subjectDepthM"] = subjM
+        depthMeta["subjectDepthM"] = subjM
     }
-    return (depthDict, normalsOut)
+    if emitBinaryPlanes {
+        var u16Bytes = Data(count: n * 2)
+        u16Bytes.withUnsafeMutableBytes { rawBuf in
+            let dst = rawBuf.bindMemory(to: UInt8.self)
+            for i in 0..<n {
+                let q = UInt16(max(0.0, min(65535.0, (smooth[i] * 65535.0).rounded())))
+                dst[i * 2] = UInt8(q & 0xFF)
+                dst[i * 2 + 1] = UInt8((q >> 8) & 0xFF)
+            }
+        }
+        binaryPlanes.insert(BinaryPlaneEntry(
+            kind: "depth",
+            width: mw,
+            height: mh,
+            format: "r16u",
+            engineId: engineId,
+            meta: depthMeta,
+            data: u16Bytes
+        ), at: 0)
+    }
+    return (depthDict, normalsOut, binaryPlanes)
 }
 
 let globalVisionState = VisionRuntimeState()
@@ -489,8 +606,11 @@ func runVisionRequests(
     requestedSignals: Set<String> = [],
     depthTemporalAlpha: Double = 0.36,
     depthNearPercentile: Double = 2.0,
-    depthFarPercentile: Double = 98.0
-) -> [String: Any] {
+    depthFarPercentile: Double = 98.0,
+    fieldProfile: String = "legacy"
+) -> (out: [String: Any], planes: [BinaryPlaneEntry]) {
+    let wantGpuHq = fieldProfile.lowercased() == "gpu-hq"
+    var binaryPlanes: [BinaryPlaneEntry] = []
     var requests: [VNRequest] = []
 
     // 1. Multi-Hand Pose (configurable 2 solo fast -> up to 6 multi-person!)
@@ -672,7 +792,7 @@ func runVisionRequests(
         } catch {
             out["ok"] = false
             out["error"] = error.localizedDescription
-            return out
+            return (out, [])
         }
     }
 
@@ -1165,8 +1285,8 @@ func runVisionRequests(
     // --- macOS 15+ 4-PERSON INSTANCE MASK (Zero-Download ANE!) ---
     if #available(macOS 15.0, *), let pReq = personInstReq as? VNGeneratePersonInstanceMaskRequest {
         if let obs = pReq.results?.first {
-            let mw = 64
-            let mh = 36
+            let mw = wantGpuHq ? 384 : 64
+            let mh = wantGpuHq ? 216 : 36
             var idMap = [UInt8](repeating: 0, count: mw * mh)
             var alphaMap = [UInt8](repeating: 0, count: mw * mh)
             var instEntries: [[String: Any]] = []
@@ -1196,18 +1316,41 @@ func runVisionRequests(
                     slotId += 1
                 }
             }
+            if wantGpuHq {
+                binaryPlanes.append(BinaryPlaneEntry(
+                    kind: "segAlpha",
+                    width: mw,
+                    height: mh,
+                    format: "r8",
+                    engineId: "backend:apple-vision-person-instances",
+                    meta: ["isAlphaMatte": true, "instanceCount": instEntries.count],
+                    data: Data(alphaMap)
+                ))
+                binaryPlanes.append(BinaryPlaneEntry(
+                    kind: "instanceIds",
+                    width: mw,
+                    height: mh,
+                    format: "r8",
+                    engineId: "backend:apple-vision-person-instances",
+                    meta: ["instanceCount": instEntries.count],
+                    data: Data(idMap)
+                ))
+            }
+            let legW = 64, legH = 36
+            let legAlpha = wantGpuHq ? downsampleUint8Grid(alphaMap, sw: mw, sh: mh, dw: legW, dh: legH) : alphaMap
+            let legIds = wantGpuHq ? downsampleInstanceIdGrid(idMap, sw: mw, sh: mh, dw: legW, dh: legH) : idMap
             out["instanceMasks"] = [
-                "width": mw,
-                "height": mh,
-                "idMapBase64": Data(idMap).base64EncodedString(),
-                "alphaBase64": Data(alphaMap).base64EncodedString(),
+                "width": legW,
+                "height": legH,
+                "idMapBase64": Data(legIds).base64EncodedString(),
+                "alphaBase64": Data(legAlpha).base64EncodedString(),
                 "instances": instEntries,
                 "engineId": "backend:apple-vision-person-instances",
             ]
             out["segmentation"] = [
-                "width": mw,
-                "height": mh,
-                "gridBase64": Data(alphaMap).base64EncodedString(),
+                "width": legW,
+                "height": legH,
+                "gridBase64": Data(legAlpha).base64EncodedString(),
                 "instanceCount": instEntries.count,
                 "coverage": min(1.0, Double(totalFg) / Double(mw * mh)),
                 "isAlphaMatte": true,
@@ -1219,8 +1362,8 @@ func runVisionRequests(
     // --- macOS 14+ FOREGROUND OBJECT / SUBJECT LIFT (Zero-Download ANE!) ---
     if #available(macOS 14.0, *), let fReq = fgInstReq as? VNGenerateForegroundInstanceMaskRequest, out["instanceMasks"] == nil {
         if let obs = fReq.results?.first {
-            let mw = 64
-            let mh = 36
+            let mw = wantGpuHq ? 384 : 64
+            let mh = wantGpuHq ? 216 : 36
             var idMap = [UInt8](repeating: 0, count: mw * mh)
             var alphaMap = [UInt8](repeating: 0, count: mw * mh)
             var instEntries: [[String: Any]] = []
@@ -1247,18 +1390,41 @@ func runVisionRequests(
                     slotId += 1
                 }
             }
+            if wantGpuHq {
+                binaryPlanes.append(BinaryPlaneEntry(
+                    kind: "segAlpha",
+                    width: mw,
+                    height: mh,
+                    format: "r8",
+                    engineId: "backend:apple-vision-foreground-lift",
+                    meta: ["isAlphaMatte": true, "instanceCount": instEntries.count],
+                    data: Data(alphaMap)
+                ))
+                binaryPlanes.append(BinaryPlaneEntry(
+                    kind: "instanceIds",
+                    width: mw,
+                    height: mh,
+                    format: "r8",
+                    engineId: "backend:apple-vision-foreground-lift",
+                    meta: ["instanceCount": instEntries.count],
+                    data: Data(idMap)
+                ))
+            }
+            let legW = 64, legH = 36
+            let legAlpha = wantGpuHq ? downsampleUint8Grid(alphaMap, sw: mw, sh: mh, dw: legW, dh: legH) : alphaMap
+            let legIds = wantGpuHq ? downsampleInstanceIdGrid(idMap, sw: mw, sh: mh, dw: legW, dh: legH) : idMap
             out["instanceMasks"] = [
-                "width": mw,
-                "height": mh,
-                "idMapBase64": Data(idMap).base64EncodedString(),
-                "alphaBase64": Data(alphaMap).base64EncodedString(),
+                "width": legW,
+                "height": legH,
+                "idMapBase64": Data(legIds).base64EncodedString(),
+                "alphaBase64": Data(legAlpha).base64EncodedString(),
                 "instances": instEntries,
                 "engineId": "backend:apple-vision-foreground-lift",
             ]
             out["segmentation"] = [
-                "width": mw,
-                "height": mh,
-                "gridBase64": Data(alphaMap).base64EncodedString(),
+                "width": legW,
+                "height": legH,
+                "gridBase64": Data(legAlpha).base64EncodedString(),
                 "instanceCount": instEntries.count,
                 "coverage": min(1.0, Double(totalFg) / Double(mw * mh)),
                 "isAlphaMatte": true,
@@ -1270,13 +1436,28 @@ func runVisionRequests(
     // --- LEGACY SINGLE-MASK PERSON SEGMENTATION ---
     if taskSet.contains("seg") && out["segmentation"] == nil {
         if let segObs = segReq.results?.first {
-            let ds = downsampleGrayMaskBuffer(segObs.pixelBuffer, mirrorX: mirrorX, mw: 64, mh: 36)
+            let mw = wantGpuHq ? 384 : 64
+            let mh = wantGpuHq ? 216 : 36
+            let ds = downsampleGrayMaskBuffer(segObs.pixelBuffer, mirrorX: mirrorX, mw: mw, mh: mh)
+            if wantGpuHq {
+                binaryPlanes.append(BinaryPlaneEntry(
+                    kind: "segAlpha",
+                    width: mw,
+                    height: mh,
+                    format: "r8",
+                    engineId: "backend:apple-vision-seg",
+                    meta: ["isAlphaMatte": false],
+                    data: Data(ds.bytes)
+                ))
+            }
+            let legW = 64, legH = 36
+            let legAlpha = wantGpuHq ? downsampleUint8Grid(ds.bytes, sw: mw, sh: mh, dw: legW, dh: legH) : ds.bytes
             out["segmentation"] = [
-                "width": 64,
-                "height": 36,
-                "gridBase64": Data(ds.bytes).base64EncodedString(),
-                "instanceCount": ds.fgCount > 20 ? 1 : 0,
-                "coverage": Double(ds.fgCount) / Double(64 * 36),
+                "width": legW,
+                "height": legH,
+                "gridBase64": Data(legAlpha).base64EncodedString(),
+                "instanceCount": ds.fgCount > (wantGpuHq ? 720 : 20) ? 1 : 0,
+                "coverage": Double(ds.fgCount) / Double(mw * mh),
                 "isAlphaMatte": false,
                 "engineId": "backend:apple-vision-seg",
             ]
@@ -1380,6 +1561,41 @@ func runVisionRequests(
                         "vectors": vectors,
                         "engineId": "backend:apple-vision-flow",
                     ]
+                    if wantGpuHq {
+                        let fw = 128, fh = 72
+                        var flowBytes = Data(count: fw * fh * 4)
+                        flowBytes.withUnsafeMutableBytes { rawBuf in
+                            let dst = rawBuf.bindMemory(to: UInt8.self)
+                            for r in 0..<fh {
+                                let sy = min(bh - 1, Int((Double(r) + 0.5) / Double(fh) * Double(bh)))
+                                for c in 0..<fw {
+                                    let sxRaw = min(bw - 1, Int((Double(c) + 0.5) / Double(fw) * Double(bw)))
+                                    let sx = mirrorX ? (bw - 1 - sxRaw) : sxRaw
+                                    let off = sy * strideF + sx * 2
+                                    let rawVx = Double(base[off]) / Double(bw)
+                                    let rawVy = Double(base[off + 1]) / Double(bh)
+                                    let vx = Float16(mirrorX ? -rawVx : rawVx)
+                                    let vy = Float16(-rawVy)
+                                    let bx = vx.bitPattern
+                                    let by = vy.bitPattern
+                                    let di = (r * fw + c) * 4
+                                    dst[di] = UInt8(bx & 0xFF)
+                                    dst[di + 1] = UInt8((bx >> 8) & 0xFF)
+                                    dst[di + 2] = UInt8(by & 0xFF)
+                                    dst[di + 3] = UInt8((by >> 8) & 0xFF)
+                                }
+                            }
+                        }
+                        binaryPlanes.append(BinaryPlaneEntry(
+                            kind: "flow",
+                            width: fw,
+                            height: fh,
+                            format: "rg16f",
+                            engineId: "backend:apple-vision-flow",
+                            meta: nil,
+                            data: flowBytes
+                        ))
+                    }
                 }
             }
         }
@@ -1388,7 +1604,8 @@ func runVisionRequests(
 
     // --- OPTIONAL NATIVE COREML DEPTH (.mlpackage directly on ANE!) ---
     if let dReq = coremlDepthReq, let results = dReq.results {
-        let mw = 96, mh = 54
+        let mw = wantGpuHq ? 256 : 96
+        let mh = wantGpuHq ? 144 : 54
         var rawDisp: [Double]? = nil
         var rawMetricZ: [Double]? = nil
 
@@ -1546,11 +1763,15 @@ func runVisionRequests(
                 farPercentile: depthFarPercentile,
                 isMetric: coremlDepthIsMetric,
                 rawMetricZ: rawMetricZ,
-                includeNormals: requestedSignals.contains("depthNormals")
+                includeNormals: requestedSignals.contains("depthNormals"),
+                emitBinaryPlanes: wantGpuHq
             )
             out["depth"] = stabilized.depth
             if let normOut = stabilized.normals {
                 out["normals"] = normOut
+            }
+            if !stabilized.planes.isEmpty {
+                binaryPlanes.append(contentsOf: stabilized.planes)
             }
         }
     }
@@ -1905,7 +2126,23 @@ func runVisionRequests(
         }
     }
 
-    return out
+    return (out, binaryPlanes)
+}
+
+func writeAllStdout(_ data: Data) {
+    data.withUnsafeBytes { rawBuf in
+        guard let base = rawBuf.baseAddress else { return }
+        var written = 0
+        let total = data.count
+        while written < total {
+            let n = Darwin.write(STDOUT_FILENO, base.advanced(by: written), total - written)
+            if n <= 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            written += n
+        }
+    }
 }
 
 func emitJson(_ obj: [String: Any]) {
@@ -1916,6 +2153,55 @@ func emitJson(_ obj: [String: Any]) {
         print("{\"ok\":false}")
     }
     fflush(stdout)
+}
+
+func emitStfd(_ patch: [String: Any], planes: [BinaryPlaneEntry]) {
+    var payload = Data()
+    var descriptors: [[String: Any]] = []
+    for plane in planes {
+        let rem = payload.count & 7
+        if rem != 0 {
+            payload.append(Data(count: 8 - rem))
+        }
+        let offset = payload.count
+        let byteLength = plane.data.count
+        payload.append(plane.data)
+        var desc: [String: Any] = [
+            "kind": plane.kind,
+            "width": plane.width,
+            "height": plane.height,
+            "format": plane.format,
+            "offset": offset,
+            "byteLength": byteLength,
+        ]
+        if let eng = plane.engineId {
+            desc["engineId"] = eng
+        }
+        if let meta = plane.meta, !meta.isEmpty {
+            desc["meta"] = meta
+        }
+        descriptors.append(desc)
+    }
+    let headerObj: [String: Any] = [
+        "v": 1,
+        "frameSeq": 0,
+        "sourceFrameId": 0,
+        "captureTsMs": 0,
+        "patch": patch,
+        "fields": descriptors,
+    ]
+    let headerBytes = (try? JSONSerialization.data(withJSONObject: headerObj, options: [])) ?? Data("{\"v\":1,\"frameSeq\":0,\"sourceFrameId\":0,\"captureTsMs\":0,\"patch\":{\"ok\":false},\"fields\":[]}".utf8)
+    var prefix = Data(capacity: 12)
+    prefix.append(contentsOf: [0x53, 0x54, 0x46, 0x44]) // "STFD"
+    var hLenBE = UInt32(headerBytes.count).bigEndian
+    var pLenBE = UInt32(payload.count).bigEndian
+    withUnsafeBytes(of: &hLenBE) { prefix.append(contentsOf: $0) }
+    withUnsafeBytes(of: &pLenBE) { prefix.append(contentsOf: $0) }
+    writeAllStdout(prefix)
+    writeAllStdout(headerBytes)
+    if !payload.isEmpty {
+        writeAllStdout(payload)
+    }
 }
 
 // =========================================================================
@@ -2037,7 +2323,7 @@ final class NativeAneCameraRunner: NSObject, AVCaptureVideoDataOutputSampleBuffe
         let t0 = CFAbsoluteTimeGetCurrent()
         let ci = CIImage(cvPixelBuffer: pb)
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
-        var out = runVisionRequests(
+        let res = runVisionRequests(
             handler: handler,
             currentCIImage: (taskSet.contains("flow") || taskSet.contains("aesthetics") || taskSet.contains("document") || taskSet.contains("trajectories") || requestedSignals.contains("homography") || requestedSignals.contains("trajectories")) ? ci : nil,
             currentSampleBuffer: (taskSet.contains("trajectories") || requestedSignals.contains("trajectories")) ? sampleBuffer : nil,
@@ -2047,6 +2333,7 @@ final class NativeAneCameraRunner: NSObject, AVCaptureVideoDataOutputSampleBuffe
             maxHands: maxHands,
             requestedSignals: requestedSignals
         )
+        var out = res.out
         let dtMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
         out["latencyMs"] = round(dtMs * 100.0) / 100.0
         out["width"] = CVPixelBufferGetWidth(pb)
@@ -2110,6 +2397,7 @@ if args.contains("--camera") {
 // =========================================================================
 // MODE 1: DEFAULT STDIN/STDOUT JPEG WORKER (Blackmagic SRT + POST /api/infer)
 // =========================================================================
+let defaultBinaryStdout = args.contains("--binary-stdout")
 let decoder = JSONDecoder()
 
 while let line = readLine() {
@@ -2118,7 +2406,11 @@ while let line = readLine() {
               let req = try? decoder.decode(WorkerRequest.self, from: lineData),
               let imgData = Data(base64Encoded: req.jpegBase64),
               let ciImage = CIImage(data: imgData) else {
-            emitJson(["ok": false])
+            if defaultBinaryStdout {
+                emitStfd(["ok": false], planes: [])
+            } else {
+                emitJson(["ok": false])
+            }
             return
         }
 
@@ -2127,7 +2419,9 @@ while let line = readLine() {
         let reqSigSet = Set(req.requestedSignals ?? [])
         let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
         let needsCI = taskSet.contains("flow") || taskSet.contains("aesthetics") || taskSet.contains("track-object") || taskSet.contains("document") || taskSet.contains("trajectories") || reqSigSet.contains("homography") || reqSigSet.contains("trajectories")
-        let out = runVisionRequests(
+        let useBinary = defaultBinaryStdout || (req.binaryMode ?? false)
+        let fieldProfile = req.fieldProfile ?? "legacy"
+        let res = runVisionRequests(
             handler: handler,
             currentCIImage: needsCI ? ciImage : nil,
             taskSet: taskSet,
@@ -2142,8 +2436,13 @@ while let line = readLine() {
             requestedSignals: reqSigSet,
             depthTemporalAlpha: req.depthTemporalAlpha ?? 0.36,
             depthNearPercentile: req.depthNearPercentile ?? 2.0,
-            depthFarPercentile: req.depthFarPercentile ?? 98.0
+            depthFarPercentile: req.depthFarPercentile ?? 98.0,
+            fieldProfile: fieldProfile
         )
-        emitJson(out)
+        if useBinary {
+            emitStfd(res.out, planes: res.planes)
+        } else {
+            emitJson(res.out)
+        }
     }
 }
