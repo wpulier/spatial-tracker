@@ -74,6 +74,8 @@ test("recipe diffs are leaf paths, and applying them gives the target recipe", (
     { path: "interactionConfig.deadzone", value: 0.1, removed: false },
   ]);
   assert.deepEqual(recipeDiff(RECIPE, RECIPE), []);
+  // An experiment config's recipe carries its id and label: names, not settings.
+  assert.deepEqual(recipeDiff(RECIPE, { ...RECIPE, id: "exp:baseline", label: "Current defaults" }), []);
 });
 
 test("halves split at the window boundary that puts half the grabs on each side", () => {
