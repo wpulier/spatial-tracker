@@ -50,6 +50,8 @@ export function gateFromWin(win, catalog) {
         metric: it.metric,
         op: better(catalog, it.metric) === "higher" ? ">=" : "<=",
         minRegressionMargin: amount(base?.[it.metric], it.margin, it.marginPct),
+        // An absolute bound (`limit`): if the defaults are within it, the change must stay within it too.
+        ...(it.limit !== undefined && it.limit !== null ? { target: Number(it.limit) } : {}),
       })),
     }),
   };

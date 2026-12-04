@@ -43,3 +43,11 @@ test("a win becomes the gate: targets must improve by their amount, and nothing 
   assert.equal(judge(gate, base, { ...base, missedGrabs: 1, falseGrabs: 1 }, "CLEAN_COMMIT").verdict, "WORSE", "a guard got worse");
   assert.equal(judge(gate, base, { ...base, holdJitterMilli: 3.5 }, "CLEAN_COMMIT").verdict, "NOT_BETTER", "0.5 less jitter is under the 0.6 needed");
 });
+
+test("a guard's absolute limit holds when the defaults are within it", () => {
+  const g = gateFromWin({ targets: [{ metric: "missedGrabs", minGain: 1, margin: 0 }], guards: [{ metric: "medianTakeHoldMs", margin: 200, limit: 300 }] }, cat);
+  const base = { missedGrabs: 3, medianTakeHoldMs: 250, coverage: { grab: true, hold: true } };
+  const gate = { targets: g.targets, goal: g.goal };
+  assert.equal(judge(gate, base, { ...base, missedGrabs: 1, medianTakeHoldMs: 290 }, "CLEAN_COMMIT").verdict, "BETTER");
+  assert.equal(judge(gate, base, { ...base, missedGrabs: 1, medianTakeHoldMs: 320 }, "CLEAN_COMMIT").verdict, "WORSE", "within the 200 ms allowance, but past the 300 ms limit the defaults kept");
+});

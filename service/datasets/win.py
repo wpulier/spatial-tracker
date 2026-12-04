@@ -8,7 +8,7 @@ confirmed, or has changed since, never promotes.
 
     "win": {
       "targets": [{"metric": "missedGrabs", "minGain": 1, "margin": 0}, {"metric": "holdJitterMilli", "minGainPct": 15, "minGainFloor": 0.05, "marginPct": 10}],
-      "guards":  [{"metric": "falseGrabs", "margin": 0}, {"metric": "medianTakeHoldMs", "margin": 60}],
+      "guards":  [{"metric": "falseGrabs", "margin": 0}, {"metric": "medianTakeHoldMs", "margin": 60, "limit": 300}],
       "why": "...", "draftedBy": "agent:claude", "draftedAt": "...", "sha": "<16 hex>",
       "confirmed": {"by": "<person>", "at": "...", "sha": "<the sha they confirmed>"} | null
     }
@@ -32,7 +32,7 @@ JUDGING = [
     "Percentages are of the current defaults' value on that half.",
 ]
 
-_NUM_KEYS = ("minGain", "minGainPct", "minGainFloor", "margin", "marginPct")
+_NUM_KEYS = ("minGain", "minGainPct", "minGainFloor", "margin", "marginPct", "limit")
 
 
 def catalog(scorer: str | None) -> dict[str, Any] | None:
@@ -143,6 +143,10 @@ def guard_text(g: dict[str, Any], cat: dict[str, Any] | None) -> str:
         allow = f"at most {_fmt(g['margin'])} {'more' if better == 'lower' else 'fewer'}"
     else:
         allow = f"at most {_fmt(g['margin'])} {unit} worse"
+    if g.get("limit") is not None:
+        # An absolute bound: if the defaults are within it, the change must stay within it too.
+        bound = f"{_fmt(g['limit'])}{'' if _is_count(unit) else ' ' + unit}"
+        allow += f", and stays at or {'below' if better == 'lower' else 'above'} {bound}"
     return f"{label}: {allow}"
 
 
