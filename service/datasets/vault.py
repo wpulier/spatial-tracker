@@ -24,15 +24,17 @@ from typing import Any
 
 from router.engine_router import resolve_tracker_data_dir
 
-from .clip_status import _is_person, clip_status, events_gold_by
+from .clip_status import _is_person, clip_status, events_gold_by, labels_of
 from .rubric import evaluate_rubric
 from .context import CLIP_FIELDS, clip_context, save_clip_context
 from .runs import ensure_as_recorded_run
 from .studies import (
+    _write_study_doc,
     append_log,
     attach_clip,
     clip_stage,
     create_study,
+    ensure_start,
     find_study_clip,
     iter_study_clip_dirs,
     load_study,
@@ -862,6 +864,121 @@ class DatasetVault:
             attach_clip(study_d, dest.name, by=by)
             self._changed(dest, stage)
             return self._summarize_dir(stage, dest)
+
+    def move_between_studies(
+        self,
+        dataset_id: str,
+        dest_study_d: Path,
+        *,
+        reason: str = "",
+        by: str = "",
+    ) -> dict[str, Any]:
+        """Move an unlabelled clip from one QA study into another, logging both studies and the clip.
+
+        Refuses if the clip already has labels (events.json or timeline.json), because each study
+        defines its own label kinds and rules.
+        """
+        with self._lock:
+            found = self.find_dataset(dataset_id)
+            if not found:
+                raise FileNotFoundError(f"Dataset '{dataset_id}' not found")
+            stage, d = found
+            src_tuple = study_of_clip(d, self.root)
+            if src_tuple is None:
+                raise ValueError(f"'{dataset_id}' doesn't belong to a study yet; use adopt instead")
+            src_study_d = d.parent.parent
+            if src_study_d.resolve() == dest_study_d.resolve():
+                raise ValueError(f"'{dataset_id}' is already in {'/'.join(src_tuple)}")
+            dest_doc = load_study(dest_study_d)
+            if dest_doc is None:
+                raise FileNotFoundError(f"No study at {dest_study_d}")
+            _, labels_file = labels_of(d)
+            if labels_file is not None:
+                raise ValueError(
+                    f"'{dataset_id}' already has labels ({labels_file.name}); moving a labelled clip between studies is refused"
+                )
+            dest = dest_study_d / "footage" / d.name
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(f"{dest} already exists")
+
+            src_ref = "/".join(src_tuple)
+            dest_ref = f"{dest_doc['projectId']}/{dest_doc['surface']}/{dest_doc['id']}"
+            reason_clean = str(reason or "").strip()
+
+            # Remove the clip from any active request in the source study (keep excluded history).
+            src_doc = load_study(src_study_d)
+            if isinstance(src_doc, dict):
+                changed_src = False
+                for r in src_doc.get("requests") or []:
+                    clips = r.get("clips") or []
+                    if d.name in clips:
+                        r["clips"] = [c for c in clips if c != d.name]
+                        changed_src = True
+                if changed_src:
+                    _write_study_doc(src_study_d, src_doc)
+
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            old_resolved = d.resolve()
+            # Move cleanly with no symlink left in src_study_d/footage/ (footage/* listings follow symlinks).
+            shutil.move(str(d), str(dest))
+
+            # If a legacy top-level stage alias pointed at the old location, repoint it.
+            for st in STAGES:
+                alias = self.root / st / dest.name
+                if alias.is_symlink():
+                    try:
+                        if alias.resolve() == old_resolved or os.readlink(alias) == str(d):
+                            alias.unlink()
+                            os.symlink(dest, alias, target_is_directory=True)
+                    except OSError:
+                        pass
+
+            manifest_path = dest / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {"id": dest.name}
+            manifest["stage"] = stage
+            manifest["study"] = {
+                "projectId": dest_doc["projectId"],
+                "surface": dest_doc["surface"],
+                "id": dest_doc["id"],
+            }
+            # Clear stale request binding from the source study so it can attach cleanly to the new study.
+            manifest.pop("studyRequest", None)
+            manifest.pop("studyRequestCounts", None)
+            manifest["updatedAt"] = utc_now_iso()
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+            append_log(
+                src_study_d,
+                "footage_moved_out",
+                clip=dest.name,
+                to=dest_ref,
+                reason=reason_clean or None,
+                by=by or None,
+            )
+            append_log(
+                dest_study_d,
+                "footage_moved_in",
+                clip=dest.name,
+                **{"from": src_ref},
+                reason=reason_clean or None,
+                by=by or None,
+            )
+            append_log(
+                dest,
+                "moved_between_studies",
+                **{"from": src_ref},
+                to=dest_ref,
+                reason=reason_clean or None,
+                by=by or None,
+            )
+            ensure_start(dest_study_d)
+            refresh_study(self.root, src_study_d)
+            self._changed(dest, stage)
+            return {
+                "summary": self._summarize_dir(stage, dest),
+                "from": src_ref,
+                "to": dest_ref,
+            }
 
     def delete_dataset(self, dataset_id: str) -> bool:
         with self._lock:

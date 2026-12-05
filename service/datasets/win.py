@@ -84,10 +84,16 @@ def normalize(body: dict[str, Any], cat: dict[str, Any] | None) -> dict[str, Any
             for k in _NUM_KEYS:
                 if k in item and item[k] is not None:
                     clean[k] = _num(item[k], f"{m}.{k}")
-            # Where it comes from in the person's words: a pain point id, or the study's question / success line.
+            # Where it comes from in the person's words: pain point id(s), or the study's ideal / question / success line.
             if item.get("pain"):
                 clean["pain"] = str(item["pain"]).strip()
-            if item.get("from") in ("question", "success"):
+            if isinstance(item.get("pains"), list):
+                pids = list(dict.fromkeys(str(x).strip() for x in item["pains"] if str(x).strip()))
+                if len(pids) == 1 and "pain" not in clean:
+                    clean["pain"] = pids[0]
+                elif pids:
+                    clean["pains"] = pids
+            if item.get("from") in ("question", "success", "ideal"):
                 clean["from"] = item["from"]
             out[role].append(clean)
     if not out["targets"]:
@@ -177,19 +183,30 @@ def human_text(t: dict[str, Any], cat: dict[str, Any] | None) -> str:
     return f"{label}, at least {_fmt(t.get('minGain', 0))} {unit} {'lower' if better == 'lower' else 'higher'}"
 
 
+def _target_pains(t: dict[str, Any]) -> list[str]:
+    out = [str(x).strip() for x in (t.get("pains") or []) if str(x).strip()]
+    if t.get("pain") and str(t["pain"]).strip() not in out:
+        out.append(str(t["pain"]).strip())
+    return out
+
+
 def by_pain(win: dict[str, Any] | None, cat: dict[str, Any] | None, feel: dict[str, Any] | None, question: str | None = None) -> list[dict[str, Any]]:
-    """The measurements grouped under the person's own words: each pain point (and the question) with what is
+    """The measurements grouped under the person's own words: each pain point (and the ideal / question) with what is
     measured for it. What a person reads; the rules behind it are the agent's."""
     if not isinstance(win, dict):
         return []
+    targets = win.get("targets") or []
     groups: list[dict[str, Any]] = []
     for p in (feel or {}).get("pains") or []:
-        ms = [t for t in win.get("targets") or [] if t.get("pain") == p.get("id")]
+        ms = [t for t in targets if p.get("id") in _target_pains(t)]
         groups.append({"said": p.get("text"), "pain": p.get("id"), "bothers": p.get("bothers"), "source": p.get("source"), "measures": [human_text(t, cat) for t in ms]})
-    from_q = [t for t in win.get("targets") or [] if not t.get("pain") and t.get("from") in ("question", "success")]
+    from_ideal = [t for t in targets if t.get("from") == "ideal"]
+    if from_ideal:
+        groups.append({"said": (feel or {}).get("ideal") or "your ideal interaction", "pain": None, "fromIdeal": True, "measures": [human_text(t, cat) for t in from_ideal]})
+    from_q = [t for t in targets if not _target_pains(t) and t.get("from") in ("question", "success")]
     if from_q:
         groups.append({"said": question or "the study's question", "pain": None, "fromQuestion": True, "measures": [human_text(t, cat) for t in from_q]})
-    loose = [t for t in win.get("targets") or [] if not t.get("pain") and t.get("from") not in ("question", "success")]
+    loose = [t for t in targets if not _target_pains(t) and t.get("from") not in ("question", "success", "ideal")]
     if loose:
         groups.append({"said": None, "pain": None, "unlinked": True, "measures": [human_text(t, cat) for t in loose]})
     return groups

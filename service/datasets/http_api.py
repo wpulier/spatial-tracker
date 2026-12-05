@@ -763,6 +763,19 @@ class DatasetHttpApi:
                 result = {k: v for k, v in res.items() if k not in ("ok", "defaults")}
             elif action == "adopt":
                 result = {"summary": self.vault.adopt_into_study(str(body.get("clipId") or ""), d, by=by)}
+            elif action == "move":
+                clip_id = str(body.get("clipId") or "").strip()
+                moved = self.vault.move_between_studies(
+                    clip_id,
+                    d,
+                    reason=str(body.get("reason") or ""),
+                    by=by,
+                )
+                req_id = str(body.get("requestId") or "").strip()
+                if req_id:
+                    moved["request"] = attach_to_request(d, req_id, clip_id, by=by)
+                self._emit_event("studies_updated", {"study": moved["from"], "action": "move_out"})
+                result = moved
             else:
                 handler._send_json({"ok": False, "error": f"Unknown study action '{action}'"}, HTTPStatus.NOT_FOUND)
                 return True

@@ -416,6 +416,130 @@ class TestQaStudies(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_study(self.vault_dir, {"projectId": "telescope", "surface": "motor", "id": "a"})
 
+    def test_move_clip_between_studies_and_refuse_labelled(self) -> None:
+        clip = Path(self._tmp.name) / "clip.mp4"
+        if not _make_synthetic_mp4(clip, duration_sec=1.0, fps=10):
+            self.skipTest("ffmpeg unavailable")
+        port = self._serve()
+        self._json(
+            port,
+            "POST",
+            "/api/studies",
+            {
+                "projectId": "tracker",
+                "surface": "gym",
+                "id": "sky-navigation",
+                "question": "Does dragging work?",
+                "requests": [{"ask": "Drag 5 times", "expectedCounts": {"grab": 5}}],
+            },
+        )
+        self._json(
+            port,
+            "POST",
+            "/api/studies",
+            {
+                "projectId": "tracker",
+                "surface": "gym",
+                "id": "select-and-drag",
+                "question": "Does one pinch select and drag?",
+                "labels": {"kinds": ["select", "drag", "aim", "rest"], "contiguous": True},
+                "requests": [{"ask": "Mix selects and drags", "expectedCounts": {"select": 7, "drag": 5}}],
+            },
+        )
+        ing = self.vault.ingest_untagged(
+            raw_path=clip,
+            raw_ext=".mp4",
+            session_meta={
+                "mirrorX": True,
+                "projectId": "tracker",
+                "surface": "gym",
+                "study": "sky-navigation",
+                "studyRequest": "r1",
+                "savedRecipe": {"calibrationOverrides": {"pinchThreshold": 0.055}},
+            },
+        )
+        cid = ing["id"]
+        src_d = study_dir(self.vault_dir, "tracker", "gym", "sky-navigation")
+        dest_d = study_dir(self.vault_dir, "tracker", "gym", "select-and-drag")
+
+        # Clearing expectedCounts on r1 logs before/after and drops the count requirement.
+        edited = self._json(
+            port,
+            "POST",
+            "/api/studies/tracker/gym/select-and-drag/requests/r1/edit",
+            {"expectedCounts": None, "by": "test"},
+        )
+        self.assertTrue(edited["ok"], edited)
+        self.assertIsNone(edited["request"]["expectedCounts"])
+
+        # Same-study move is refused.
+        same = self._json(port, "POST", "/api/studies/tracker/gym/sky-navigation/move", {"clipId": cid, "by": "test"})
+        self.assertFalse(same["ok"])
+        self.assertIn("already in", same["error"])
+
+        # Moving an unlabelled clip into select-and-drag works cleanly, logs both studies, and clears stale request info.
+        moved = self._json(
+            port,
+            "POST",
+            "/api/studies/tracker/gym/select-and-drag/move",
+            {"clipId": cid, "reason": "filed under wrong study", "by": "agent:test"},
+        )
+        self.assertTrue(moved["ok"], moved)
+        self.assertEqual((moved["from"], moved["to"]), ("tracker/gym/sky-navigation", "tracker/gym/select-and-drag"))
+        self.assertFalse((src_d / "footage" / cid).exists(), "no folder or symlink left in source study")
+        self.assertFalse((src_d / "footage" / cid).is_symlink(), "no symlink left in source study")
+        self.assertTrue((dest_d / "footage" / cid).is_dir())
+
+        src_rec = self._json(port, "GET", "/api/studies/tracker/gym/sky-navigation/record.json")
+        dest_rec = self._json(port, "GET", "/api/studies/tracker/gym/select-and-drag/record.json")
+        self.assertEqual([c["id"] for c in src_rec["clips"]], [])
+        self.assertEqual([c["id"] for c in dest_rec["clips"]], [cid])
+        self.assertEqual(src_rec["requests"][0]["clips"], [], "removed from source request")
+        self.assertIsNotNone(dest_rec["study"].get("start"), "destination study records start from moved clip")
+        self.assertIn('"event": "footage_moved_out"', (src_d / "log.jsonl").read_text())
+        self.assertIn('"event": "footage_moved_in"', (dest_d / "log.jsonl").read_text())
+        self.assertIn('"event": "moved_between_studies"', (dest_d / "footage" / cid / "audit" / "changelog.jsonl").read_text())
+
+        # Dataset record exposes the updated study and stale request was cleared so attaching to destination r1 works.
+        clip_rec = self._json(port, "GET", f"/api/datasets/{cid}/record")["clip"]
+        self.assertEqual(clip_rec["study"]["id"], "select-and-drag")
+        self.assertIsNone(clip_rec["request"])
+        attached = self._json(
+            port,
+            "POST",
+            "/api/studies/tracker/gym/select-and-drag/requests/r1/attach",
+            {"clipId": cid, "by": "agent:test"},
+        )
+        self.assertTrue(attached["ok"], attached)
+        self.assertIn(cid, attached["request"]["clips"])
+        manifest = json.loads((dest_d / "footage" / cid / "manifest.json").read_text())
+        self.assertNotIn("studyRequestCounts", manifest)
+
+        # Once a clip has any labels (even an unconfirmed draft), moving it between studies is refused.
+        (dest_d / "footage" / cid / "events.json").write_text(
+            json.dumps({"draftedFrom": ["raw.mp4"], "windows": [{"kind": "aim", "startSec": 0.0, "endSec": 1.0, "confirmed": False}]})
+        )
+        refused = self._json(
+            port,
+            "POST",
+            "/api/studies/tracker/gym/sky-navigation/move",
+            {"clipId": cid, "by": "agent:test"},
+        )
+        self.assertFalse(refused["ok"])
+        self.assertIn("already has labels", refused["error"])
+        self.assertTrue((dest_d / "footage" / cid).is_dir(), "refused move leaves clip untouched")
+
+        # A clip outside any study is refused (must use adopt).
+        orphan = self.vault.ingest_untagged(raw_path=clip, raw_ext=".mp4", session_meta={"mirrorX": True})
+        not_in_study = self._json(
+            port,
+            "POST",
+            "/api/studies/tracker/gym/select-and-drag/move",
+            {"clipId": orphan["id"], "by": "agent:test"},
+        )
+        self.assertFalse(not_in_study["ok"])
+        self.assertIn("adopt", not_in_study["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
