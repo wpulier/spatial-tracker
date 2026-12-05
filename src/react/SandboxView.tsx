@@ -48,14 +48,21 @@ import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialO
 import { ZoneDrawOverlay } from "./ZoneDrawOverlay";
 import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
+export interface SandboxLaunchIntent {
+  kind: "teach-object" | "spatial-recipe";
+  seq: number;
+}
+
 export interface SandboxViewProps {
   activeProjectId?: string | null;
   activeProjectName?: string | null;
+  launchIntent?: SandboxLaunchIntent | null;
   onTestStackInGym: () => void;
   onCompareStack: () => void;
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
   onForkToProject?: (seed: ForkToProjectSeed) => void;
+  onOpenTrainingStudio?: () => void;
 }
 
 const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: string }> = [
@@ -85,11 +92,13 @@ const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: s
 export function SandboxView({
   activeProjectId = null,
   activeProjectName = null,
+  launchIntent = null,
   onTestStackInGym,
   onCompareStack,
   onOpenHardwareModal,
   onOpenDataset,
   onForkToProject,
+  onOpenTrainingStudio,
 }: SandboxViewProps) {
   const tracker = useSpatialTracker();
   const overlayCaptureRefs = useRef<SpatialOverlayCaptureRefs | null>(null);
@@ -100,7 +109,24 @@ export function SandboxView({
   const [stackName, setStackName] = useState("");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [drawingZones, setDrawingZones] = useState(false);
-  const [teachingExemplar, setTeachingExemplar] = useState(false);
+  const [teachingExemplar, setTeachingExemplar] = useState(
+    () => launchIntent?.kind === "teach-object",
+  );
+  const [recipeDefaultOpen, setRecipeDefaultOpen] = useState(
+    () => launchIntent?.kind === "spatial-recipe",
+  );
+  const handledLaunchSeqRef = useRef<number>(launchIntent?.seq ?? 0);
+  useEffect(() => {
+    if (!launchIntent || launchIntent.seq === handledLaunchSeqRef.current) return;
+    handledLaunchSeqRef.current = launchIntent.seq;
+    if (launchIntent.kind === "teach-object") {
+      setDrawingZones(false);
+      setTeachingExemplar(true);
+    } else if (launchIntent.kind === "spatial-recipe") {
+      setTeachingExemplar(false);
+      setRecipeDefaultOpen(true);
+    }
+  }, [launchIntent]);
   const [exemplarPack, setExemplarPack] = useState<ExemplarPackResponse | null>(null);
   const exemplarProjectId = activeProjectId ?? "studio";
   const prevExemplarProjRef = useRef(exemplarProjectId);
@@ -289,6 +315,7 @@ export function SandboxView({
             />
             <ExemplarTeachOverlay
               active={teachingExemplar}
+              cameraRunning={tracker.running}
               serviceUrl={tracker.serviceUrl ?? ""}
               projectId={exemplarProjectId}
               engineId={isOpenVocabModel ? objectsModelId : preferredYoloeId}
@@ -550,11 +577,13 @@ export function SandboxView({
           )}
         </div>
 
-        {/* Declarative Spatial Recipe Collapsible Drawer (Collapsed by default) */}
+        {/* Declarative Spatial Recipe Collapsible Drawer (Collapsed by default, auto-opens on launch intent) */}
         <RecipeFlowPanel
+          key={recipeDefaultOpen ? "recipe-open" : "recipe-closed"}
           activeProjectId={activeProjectId}
           activeProjectName={activeProjectName}
           drawingZones={drawingZones}
+          defaultOpen={recipeDefaultOpen}
           onToggleDrawZones={() =>
             setDrawingZones((v) => {
               const next = !v;
@@ -628,9 +657,11 @@ export function SandboxView({
                     serviceUrl={tracker.serviceUrl}
                     projectId={exemplarProjectId}
                     engineId={isOpenVocabModel ? objectsModelId : preferredYoloeId}
+                    cameraRunning={tracker.running}
                     teaching={teachingExemplar}
                     pack={exemplarPack}
                     onPackChange={setExemplarPack}
+                    onOpenTrainingStudio={onOpenTrainingStudio}
                     onToggleTeach={() => {
                       setDrawingZones(false);
                       if (!isOpenVocabModel && preferredYoloeId) {

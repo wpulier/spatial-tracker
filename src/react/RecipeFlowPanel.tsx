@@ -200,6 +200,57 @@ export function RecipeFlowPanel({
     });
   };
 
+  const applyPresetDeskWake = () => {
+    commitRecipe({
+      ...recipe,
+      zones: [
+        {
+          id: "desk-zone",
+          label: "Desk Zone",
+          kind: "polygon-2d",
+          points: [
+            { x: 0.22, y: 0.32 },
+            { x: 0.78, y: 0.32 },
+            { x: 0.78, y: 0.84 },
+            { x: 0.22, y: 0.84 },
+          ],
+          targets: ["hand-index", "hand-palm"],
+          color: "#32b877",
+        },
+      ],
+      signalChains: [
+        {
+          outputChannel: "recipe.desk.presence",
+          sourceChannel: "zone.desk-zone.inside",
+          operators: [{ type: "ema", alpha: 0.25 }, { type: "clamp", min: 0, max: 1 }],
+        },
+      ],
+      routerGates: [
+        {
+          id: "wake-objects-desk",
+          label: "Wake Objects in Desk Zone",
+          when: { kind: "zone", zoneId: "desk-zone", trigger: "inside" },
+          then: { enableModalities: ["objects" as CategoryId], keepAliveMs: 3000, cooldownMs: 1500 },
+        },
+      ],
+    });
+  };
+
+  const applyPresetPinchVlm = () => {
+    commitRecipe({
+      ...recipe,
+      routerGates: [
+        ...recipe.routerGates,
+        {
+          id: `pinch-vlm-${Date.now().toString(36).slice(-3)}`,
+          label: "Pinch → Ask Scene AI",
+          when: { kind: "gesture", gesture: "pinch-tap" },
+          then: { triggerOnDemand: "vlm" as OnDemandGateTarget, keepAliveMs: 3000, cooldownMs: 2500 },
+        },
+      ],
+    });
+  };
+
   const totalItems =
     recipe.zones.length + recipe.signalChains.length + recipe.routerGates.length;
 
@@ -241,6 +292,31 @@ export function RecipeFlowPanel({
 
       {isOpen && (
         <div className="border-t border-[#2c2c2c] p-3">
+          {totalItems === 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#2c2c2c] bg-[#202020] px-2.5 py-2 text-[11px]">
+              <span className="text-[#aaaaaa]">
+                <strong className="font-medium text-[#e8e8e8]">Quick start:</strong> Load a working recipe in one click, or draw your own zone on the stage.
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="recipe-preset-desk-wake"
+                  onClick={applyPresetDeskWake}
+                  className="rounded-[4px] border border-[#ff7a2c]/50 bg-[#23201e] px-2 py-1 text-[10.5px] font-medium text-[#ff7a2c] transition hover:bg-[#ff7a2c]/15"
+                >
+                  + Desk Zone → Wake Objects
+                </button>
+                <button
+                  type="button"
+                  onClick={applyPresetPinchVlm}
+                  className="rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] text-[#dddddd] transition hover:border-[#ff7a2c]"
+                >
+                  + Pinch → Ask Scene AI
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="mb-2.5 flex flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"
@@ -287,11 +363,11 @@ export function RecipeFlowPanel({
             <div className="rounded-[4px] border border-[#2c2c2c] bg-[#202020] p-2.5">
               <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[#aaaaaa]">
                 <Zap size={11} className="text-[#ff7a2c]" />
-                1. Models & Gates
+                1. Trigger Rules (Save GPU)
               </div>
               {recipe.routerGates.length === 0 ? (
                 <p className="text-[11px] text-[#777777]">
-                  Add a gate to keep heavy models at 0% GPU until a zone, signal, or gesture fires.
+                  Keep heavy models asleep at 0% GPU until a hand enters a zone, crosses a tripwire, or pinches.
                 </p>
               ) : (
                 <div className="space-y-1.5">
@@ -681,11 +757,11 @@ export function RecipeFlowPanel({
             <div className="rounded-[4px] border border-[#2c2c2c] bg-[#202020] p-2.5">
               <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[#aaaaaa]">
                 <Activity size={11} className="text-[#aaaaaa]" />
-                3. Events & Outputs
+                3. Live Signals
               </div>
               {Object.keys(liveZones).length === 0 && Object.keys(liveSignals).length === 0 ? (
                 <p className="text-[11px] text-[#777777]">
-                  Live zone state (`frame.zones`) and smoothed recipe scalars (`frame.recipeSignals`) stream here identically on Hub & Web.
+                  Live zone enter/dwell states, tripwire counts, and smoothed 0–100% outputs stream here and to your app automatically.
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">

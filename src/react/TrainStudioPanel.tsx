@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   Box,
   Check,
   Cpu,
+  Crosshair,
   Download,
   ExternalLink,
   Loader2,
@@ -18,6 +20,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { TemporalFeatureProfile } from "../core/temporal-features";
+import type { ExemplarPackResponse } from "./ExemplarTeachOverlay";
 import { useSpatialTracker } from "./provider";
 
 export interface TrainStudioPanelProps {
@@ -26,6 +29,7 @@ export interface TrainStudioPanelProps {
   surface: string;
   studyId: string;
   onTestInSandbox?: (modelId?: string, kind?: string) => void;
+  onOpenTeachInSandbox?: (projectId: string) => void;
 }
 
 type TrainGearTab = "gear1-temporal" | "gear2-fewshot" | "gear3-detector";
@@ -89,7 +93,13 @@ interface TrainerJobSummary {
     modelId?: string;
     sizeBytes?: number;
     promotable?: boolean;
-    metrics?: { evalMacroF1?: number; evalAccuracy?: number; map50?: number; msPerFrame?: number; durationSec?: number };
+    metrics?: {
+      evalMacroF1?: number;
+      evalAccuracy?: number;
+      map50?: number;
+      msPerFrame?: number;
+      durationSec?: number;
+    };
   } | null;
 }
 
@@ -115,11 +125,52 @@ interface CustomModelRecord {
   };
 }
 
+const TRAINING_MODES: readonly {
+  id: TrainGearTab;
+  title: string;
+  subtitle: string;
+  meta: string;
+}[] = [
+  {
+    id: "gear1-temporal",
+    title: "Custom Gesture / Action",
+    subtitle: "Learn a movement or pose sequence from this study's clips",
+    meta: "~15s · Browser + Hub",
+  },
+  {
+    id: "gear2-fewshot",
+    title: "Teach an Object",
+    subtitle: "Snap 2+ objects live in Sandbox, then bake a tiny portable classifier",
+    meta: "Instant · No box labeling",
+  },
+  {
+    id: "gear3-detector",
+    title: "Custom Object Detector",
+    subtitle: "Draw boxes on clip frames to train a YOLO / CoreML ANE detector",
+    meta: "Local MPS · COCO/YOLO",
+  },
+];
+
+function shortClipLabel(clipId: string): string {
+  const parts = clipId.split("-");
+  if (parts.length >= 3) {
+    return `${parts[0]} · ${parts.slice(-2).join("-")}`;
+  }
+  return clipId;
+}
+
+function modelKindLabel(kind: string): string {
+  if (kind === "custom-temporal") return "Gesture / Action";
+  if (kind === "custom-fewshot") return "Taught Object";
+  if (kind === "custom-detector") return "Object Detector";
+  return kind;
+}
+
 /**
- * Calm 5-Step Local Custom Training Studio Panel supporting all 3 training gears:
- *   - Gear 1 · Temporal ONNX (5-30s, <200 KB 1D-TCN)
- *   - Gear 2 · Few-Shot ONNX (10-30s, standalone-web crop classifier from project exemplar pack)
- *   - Gear 3 · Object / Mask Detector (local MPS YOLO26n/YOLO11n/RF-DETR, keyframe lock, COCO/YOLO zip & ONNX import)
+ * Guided Local Custom Model Training Studio supporting all 3 training modes:
+ *   - Custom Gesture / Action (Gear 1 · Temporal ONNX, ~15s, <200 KB 1D-TCN)
+ *   - Teach an Object (Gear 2 · Few-Shot ONNX from project exemplar snapshots)
+ *   - Custom Object Detector (Gear 3 · Local MPS YOLO/RF-DETR + CoreML ANE + COCO/YOLO interop)
  *
  * Studio-only component (fenced in `src/boundary.test.ts`).
  */
@@ -129,6 +180,7 @@ export function TrainStudioPanel({
   surface,
   studyId,
   onTestInSandbox,
+  onOpenTeachInSandbox,
 }: TrainStudioPanelProps) {
   const tracker = useSpatialTracker();
   const base = serviceUrl.replace(/\/+$/, "");
@@ -137,6 +189,7 @@ export function TrainStudioPanel({
   const [split, setSplit] = useState<SplitPreview | null>(null);
   const [splitError, setSplitError] = useState<string | null>(null);
   const [boxesSummary, setBoxesSummary] = useState<BoxesSummaryResponse | null>(null);
+  const [exemplarPack, setExemplarPack] = useState<ExemplarPackResponse | null>(null);
   const [engines, setEngines] = useState<DetectorEngineOption[]>([]);
   const [modelName, setModelName] = useState(`${projectId}-${studyId}`);
   const [featureProfile, setFeatureProfile] = useState<TemporalFeatureProfile>("hand-v1");
@@ -162,9 +215,10 @@ export function TrainStudioPanel({
   const refreshData = useCallback(async () => {
     if (!tracker.serviceConnected) return;
     try {
-      const [spRes, boxRes, engRes, modRes, jobsRes] = await Promise.all([
+      const [spRes, boxRes, exRes, engRes, modRes, jobsRes] = await Promise.all([
         fetch(`${base}/api/trainer/studies/${studyPath}/split-preview`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/studies/${studyPath}/boxes-summary`, { cache: "no-store" }),
+        fetch(`${base}/api/projects/${encodeURIComponent(projectId)}/exemplars`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/engines`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/models?projectId=${encodeURIComponent(projectId)}`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/jobs`, { cache: "no-store" }),
@@ -194,6 +248,12 @@ export function TrainStudioPanel({
         setBoxesSummary(bx.ok ? bx : null);
       } else {
         setBoxesSummary(null);
+      }
+      if (exRes.ok) {
+        const ex = (await exRes.json()) as ExemplarPackResponse;
+        setExemplarPack(ex.ok ? ex : null);
+      } else {
+        setExemplarPack(null);
       }
       if (engRes.ok) {
         const eg = (await engRes.json()) as { ok?: boolean; engines?: DetectorEngineOption[] };
@@ -225,6 +285,7 @@ export function TrainStudioPanel({
     setSplit(null);
     setSplitError(null);
     setBoxesSummary(null);
+    setExemplarPack(null);
     void refreshData();
   }, [projectId, studyId, refreshData]);
 
@@ -246,22 +307,31 @@ export function TrainStudioPanel({
         jobId: ev.jobId!,
         kind: ev.kind ?? prev?.kind ?? "temporal",
         status,
-        progress: typeof ev.progress === "number" ? ev.progress : status === "completed" ? 1 : (prev?.progress ?? 0),
+        progress:
+          typeof ev.progress === "number"
+            ? ev.progress
+            : status === "completed"
+              ? 1
+              : (prev?.progress ?? 0),
         epoch: typeof ev.epoch === "number" ? ev.epoch : (prev?.epoch ?? 0),
         totalEpochs: typeof ev.totalEpochs === "number" ? ev.totalEpochs : (prev?.totalEpochs ?? 0),
         loss: ev.loss !== undefined ? ev.loss : (prev?.loss ?? null),
         valF1: ev.valF1 !== undefined ? ev.valF1 : (prev?.valF1 ?? null),
         valAcc: ev.valAcc !== undefined ? ev.valAcc : (prev?.valAcc ?? null),
-        error: ev.error ?? (status === "running" ? null : prev?.error ?? null),
+        error: ev.error ?? (status === "running" ? null : (prev?.error ?? null)),
         result: (ev.result as TrainerJobSummary["result"]) ?? prev?.result ?? null,
       };
     });
-    if (ev.type === "trainer.completed" || ev.type === "trainer.failed" || ev.type === "trainer.cancelled") {
+    if (
+      ev.type === "trainer.completed" ||
+      ev.type === "trainer.failed" ||
+      ev.type === "trainer.cancelled"
+    ) {
       void refreshData();
     }
   }, [tracker.latestTrainerEvent, refreshData]);
 
-  // Calm safety-net fallback poll ONLY while a job is running (keyed on jobId + status, never torn down on ticks)
+  // Calm safety-net fallback poll ONLY while a job is running
   const runningJobId = activeJob?.status === "running" ? activeJob.jobId : null;
   useEffect(() => {
     if (!runningJobId) return;
@@ -284,6 +354,43 @@ export function TrainStudioPanel({
     }, 2000);
     return () => window.clearInterval(timer);
   }, [runningJobId, base, refreshData]);
+
+  const exemplarItems = useMemo(() => exemplarPack?.items ?? [], [exemplarPack]);
+  const uniqueExemplarClasses = useMemo(
+    () => Array.from(new Set(exemplarItems.map((it) => it.label))),
+    [exemplarItems],
+  );
+  const fewShotReady = uniqueExemplarClasses.length >= 2;
+
+  const readinessBadge = useMemo(() => {
+    if (gear === "gear2-fewshot") {
+      return fewShotReady
+        ? { ready: true, label: `${uniqueExemplarClasses.length} Objects Ready` }
+        : {
+            ready: false,
+            label:
+              uniqueExemplarClasses.length === 0
+                ? "Teach 2+ Objects First"
+                : "Teach 1 More Object",
+          };
+    }
+    if (gear === "gear3-detector") {
+      if (boxesSummary?.split?.promotable) {
+        return { ready: true, label: "Gold Boxes Locked" };
+      }
+      if ((boxesSummary?.totalBoxes ?? 0) > 0) {
+        return { ready: false, label: "Lock Gold to Promote" };
+      }
+      return { ready: false, label: "Needs Box Labels" };
+    }
+    if (split?.promotable) {
+      return { ready: true, label: "Gold Split Ready" };
+    }
+    if (split) {
+      return { ready: false, label: "Exploratory Split" };
+    }
+    return { ready: false, label: "Record Clips First" };
+  }, [gear, fewShotReady, uniqueExemplarClasses.length, boxesSummary, split]);
 
   const handleStartTemporalTrain = async () => {
     setError(null);
@@ -388,13 +495,13 @@ export function TrainStudioPanel({
       });
       const body = (await res.json()) as { ok?: boolean; frameCount?: number; error?: string };
       if (!res.ok || !body.ok) {
-        setError(body.error ?? `Assist failed (${res.status})`);
+        setError(body.error ?? `Keyframe extraction failed (${res.status})`);
       } else {
-        setNotice(`Extracted ${body.frameCount ?? 0} diverse keyframes for ${clipId}`);
+        setNotice(`Extracted ${body.frameCount ?? 0} diverse keyframes — click Draw Boxes to label.`);
         void refreshData();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Assist keyframes failed");
+      setError(err instanceof Error ? err.message : "Keyframe extraction failed");
     } finally {
       setBusyAction(null);
     }
@@ -468,7 +575,7 @@ export function TrainStudioPanel({
       if (!res.ok || !body.ok) {
         setError(body.error ?? `Import failed (${res.status})`);
       } else {
-        setNotice(`Imported ${body.modelId} and hot-synced to Hub worker.`);
+        setNotice(`Imported ${body.modelId} and synced to Hub worker.`);
         setImportOpen(false);
         setImportFile(null);
         setImportName("");
@@ -502,7 +609,7 @@ export function TrainStudioPanel({
     setNotice(null);
     if (!model.promotable && !allowExploratoryPromote) {
       setError(
-        "This model is exploratory (missing locked VALID held-out gold). Check 'Allow exploratory promote' below to override.",
+        "This model was trained without a locked held-out gold clip. Check 'Allow exploratory promote' below to ship it anyway.",
       );
       return;
     }
@@ -522,7 +629,7 @@ export function TrainStudioPanel({
       if (!res.ok || !body.ok) {
         setError(body.error ?? `Promote failed (${res.status})`);
       } else {
-        setNotice(`Promoted to ${body.publicUrl ?? "project"}`);
+        setNotice(`Promoted to ${body.publicUrl ?? "project"} — ready in your app!`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Promote failed");
@@ -544,123 +651,173 @@ export function TrainStudioPanel({
     }
   };
 
-  const activeBadgeReady =
-    gear === "gear3-detector" ? Boolean(boxesSummary?.split?.promotable) : Boolean(split?.promotable);
-
   return (
     <section
       data-testid="train-studio-panel"
-      className="mt-4 rounded-2xl border border-white/[0.09] bg-[#242424] p-4 text-white"
+      className="mt-4 rounded-[6px] border border-[#333333] bg-[#242424] p-4 text-[#e8e8e8]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+      {/* Header + Honest Per-Mode Readiness Pill */}
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#2c2c2c] pb-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white">
-            <Cpu size={14} className="text-emerald-300" />
-            Custom Model Training
+          <div className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold tracking-tight text-[#e8e8e8]">
+            <Cpu size={14} className="text-[#ff7a2c]" />
+            Train a Custom Model
           </div>
-          <p className="mt-0.5 text-[11px] text-white/50">
-            Isolated local worker on Apple Silicon — trains portable ONNX models for both Hub and standalone web deploys.
+          <p className="mt-0.5 text-[11.5px] text-[#888888]">
+            Pick what you want the camera to recognize — trains locally on Apple Silicon and exports portable ONNX for both Hub and web deploys.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: "gear1-temporal", label: "Gear 1 · Temporal" },
-              { id: "gear2-fewshot", label: "Gear 2 · Few-Shot" },
-              { id: "gear3-detector", label: "Gear 3 · Object Detector" },
-            ] as const
-          ).map((tab) => (
+        <span
+          data-testid="train-readiness-badge"
+          className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] ${
+            readinessBadge.ready
+              ? "border-[#32b877]/40 bg-[#32b877]/12 text-[#7ce2ad]"
+              : "border-amber-400/35 bg-amber-500/10 text-amber-200"
+          }`}
+        >
+          {readinessBadge.ready ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
+          {readinessBadge.label}
+        </span>
+      </div>
+
+      {/* Intent-First 3-Card Mode Picker */}
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {TRAINING_MODES.map((tab) => {
+          const active = gear === tab.id;
+          return (
             <button
               key={tab.id}
               type="button"
               data-testid={`train-tab-${tab.id}`}
-              onClick={() => setGear(tab.id)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                gear === tab.id
-                  ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-100"
-                  : "border-white/10 bg-white/[0.03] text-white/60 hover:text-white"
+              onClick={() => {
+                setGear(tab.id);
+                setError(null);
+              }}
+              className={`flex flex-col justify-between rounded-[6px] border px-3 py-2.5 text-left transition ${
+                active
+                  ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                  : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
               }`}
             >
-              {tab.label}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-[#e8e8e8]">{tab.title}</span>
+                  <span
+                    className={`font-mono text-[9.5px] ${
+                      active ? "text-[#ff7a2c]" : "text-[#777777]"
+                    }`}
+                  >
+                    {tab.meta}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-[#888888]">{tab.subtitle}</p>
+              </div>
             </button>
-          ))}
-
-          <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] ${
-              activeBadgeReady
-                ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
-                : "border-amber-400/35 bg-amber-500/12 text-amber-200"
-            }`}
-          >
-            {activeBadgeReady ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
-            {activeBadgeReady ? "Gold Held-Out Ready" : "Exploratory Split"}
-          </span>
-        </div>
+          );
+        })}
       </div>
 
-      {/* GEAR 1 · TEMPORAL 1D-TCN */}
+      {/* MODE 1 · CUSTOM GESTURE / ACTION (TEMPORAL 1D-TCN) */}
       {gear === "gear1-temporal" && (
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-            <div className="font-semibold text-white/75">1. Clip Split (Zero Leakage)</div>
+          <div className="rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+            <div className="text-[11px] font-semibold text-[#dddddd]">1. Study Footage Split</div>
+            <p className="mt-0.5 text-[10.5px] text-[#777777]">
+              Clips never overlap between training and grading.
+            </p>
             {split ? (
-              <div className="mt-1.5 space-y-1 font-mono text-[10.5px] text-white/65">
-                <div>Train clips: {split.trainClipIds.length}</div>
-                <div>Held-out eval: {split.evalClipIds.length}</div>
+              <div className="mt-2 space-y-1 font-mono text-[10.5px] text-[#bbbbbb]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#888888]">Learn from</span>
+                  <span>{split.trainClipIds.length} clip{split.trainClipIds.length === 1 ? "" : "s"}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#888888]">Held-out test</span>
+                  <span>{split.evalClipIds.length} clip{split.evalClipIds.length === 1 ? "" : "s"}</span>
+                </div>
                 {split.promotableBlockers.length > 0 && (
-                  <div className="mt-1 text-[10px] text-amber-200/85">{split.promotableBlockers[0]}</div>
+                  <div className="mt-1.5 rounded-[4px] border border-amber-400/25 bg-amber-500/10 px-2 py-1 font-sans text-[10px] text-amber-200/90">
+                    {split.promotableBlockers[0]}
+                  </div>
                 )}
               </div>
             ) : (
-              <div className="mt-1.5 text-white/45">{splitError ?? "Record at least 1 clip in this study to train."}</div>
+              <div className="mt-2 rounded-[4px] border border-[#2c2c2c] bg-[#1a1a1a] px-2.5 py-2 text-[10.5px] text-[#888888]">
+                {splitError ?? "Record at least 1 clip in this study above, then come back here to train."}
+              </div>
             )}
           </div>
 
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-            <div className="font-semibold text-white/75">2. Modality Feature Profile</div>
-            <div className="mt-1.5 space-y-1.5">
-              <select
-                aria-label="Feature profile"
-                value={featureProfile}
-                onChange={(e) => setFeatureProfile(e.target.value as TemporalFeatureProfile)}
-                className="w-full rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[11px] text-white outline-none"
-              >
-                <option value="hand-v1" className="bg-[#242424]">hand-v1 (76D · 3D hand + curls + pinch)</option>
-                <option value="pose-v1" className="bg-[#242424]">pose-v1 (42D · upper-body joints)</option>
-                <option value="hand+pose-v1" className="bg-[#242424]">hand+pose-v1 (118D · combined)</option>
-                <option value="face-bs-v1" className="bg-[#242424]">face-bs-v1 (58D · 52 blendshapes + Euler)</option>
-              </select>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={modelName}
-                  onChange={(e) => setModelName(e.target.value)}
-                  placeholder="Model name"
-                  className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[11px] text-white outline-none"
-                />
-                <input
-                  type="number"
-                  min={5}
-                  max={120}
-                  value={epochs}
-                  onChange={(e) => setEpochs(Math.max(5, Math.min(120, Number(e.target.value) || 25)))}
-                  className="w-16 rounded-lg border border-white/12 bg-black/50 px-2 py-1 font-mono text-[11px] text-white outline-none"
-                  title="Training epochs"
-                />
+          <div className="rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+            <div className="text-[11px] font-semibold text-[#dddddd]">2. Signals &amp; Name</div>
+            <div className="mt-2 space-y-2">
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-medium text-[#888888]">What to track</span>
+                <select
+                  aria-label="Feature profile"
+                  value={featureProfile}
+                  onChange={(e) => setFeatureProfile(e.target.value as TemporalFeatureProfile)}
+                  className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1.5 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                >
+                  <option value="hand-v1" className="bg-[#242424]">
+                    Hands — 3D fingers, curl &amp; pinch (76D)
+                  </option>
+                  <option value="pose-v1" className="bg-[#242424]">
+                    Body Pose — upper-body joints (42D)
+                  </option>
+                  <option value="hand+pose-v1" className="bg-[#242424]">
+                    Hands + Body combined (118D)
+                  </option>
+                  <option value="face-bs-v1" className="bg-[#242424]">
+                    Face — 52 expressions &amp; head pose (58D)
+                  </option>
+                </select>
+              </label>
+
+              <div className="grid grid-cols-[minmax(0,1fr)_82px] gap-2">
+                <label className="block min-w-0">
+                  <span className="mb-1 block text-[10px] font-medium text-[#888888]">Model name</span>
+                  <input
+                    type="text"
+                    aria-label="Model name"
+                    value={modelName}
+                    onChange={(e) => setModelName(e.target.value)}
+                    placeholder="e.g. sky-select-pinch"
+                    className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] font-medium text-[#888888]">Epochs</span>
+                  <input
+                    type="number"
+                    aria-label="Training epochs"
+                    min={5}
+                    max={120}
+                    value={epochs}
+                    onChange={(e) => setEpochs(Math.max(5, Math.min(120, Number(e.target.value) || 25)))}
+                    className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 font-mono text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                    title="Number of training passes over your clips (25 is a fast default)"
+                  />
+                </label>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-            <div className="font-semibold text-white/75">3. Train Locally (~15s)</div>
-            <div className="mt-2 flex items-center gap-2">
+          <div className="flex flex-col justify-between rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+            <div>
+              <div className="text-[11px] font-semibold text-[#dddddd]">3. Train Locally (~15s)</div>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-[#777777]">
+                Trains a tiny (&lt;200 KB) ONNX gesture model you can test live in Sandbox immediately.
+              </p>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
               {activeJob?.status === "running" ? (
                 <button
                   type="button"
                   onClick={() => void handleCancel()}
                   disabled={busyAction === "cancel"}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 font-semibold text-rose-100 hover:bg-rose-500/25"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] border border-rose-400/40 bg-rose-500/15 px-3 py-2 font-semibold text-rose-100 hover:bg-rose-500/25"
                 >
                   <Square size={11} />
                   Cancel ({Math.round(activeJob.progress * 100)}%)
@@ -671,10 +828,10 @@ export function TrainStudioPanel({
                   data-testid="start-temporal-train-btn"
                   disabled={!split || busyAction === "train"}
                   onClick={() => void handleStartTemporalTrain()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 font-semibold text-[#05080D] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-3 py-2 font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {busyAction === "train" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-                  Train Temporal Model
+                  Train Gesture Model
                 </button>
               )}
             </div>
@@ -682,62 +839,134 @@ export function TrainStudioPanel({
         </div>
       )}
 
-      {/* GEAR 2 · FEW-SHOT CLASSIFIER FROM EXEMPLAR PACK */}
+      {/* MODE 2 · TEACH AN OBJECT (INSTANT EXEMPLARS + PORTABLE FEW-SHOT ONNX) */}
       {gear === "gear2-fewshot" && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-          <div className="max-w-xl space-y-1">
-            <div className="inline-flex items-center gap-1.5 font-semibold text-orange-200">
-              <Sparkles size={12} /> Portable Few-Shot Classifier (from Project Exemplar Pack)
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          {/* Step 1: Taught Objects Pack Preview */}
+          <div className="rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 font-semibold text-[#e8e8e8]">
+                <Sparkles size={12} className="text-[#ff7a2c]" />
+                1. Taught Objects for <span className="font-mono text-[#ff7a2c]">{projectId}</span>
+              </div>
+              <span className="font-mono text-[10px] text-[#888888]">
+                {uniqueExemplarClasses.length} class{uniqueExemplarClasses.length === 1 ? "" : "es"} · {exemplarItems.length} snapshot{exemplarItems.length === 1 ? "" : "s"}
+              </span>
             </div>
-            <p className="text-white/60">
-              Teach ≥2 custom props or states via <span className="text-white">Sandbox → Teach Object</span>, then bake a
-              &lt;250 KB self-contained ONNX crop classifier runnable directly in standalone web apps.
-            </p>
+
+            {exemplarItems.length > 0 ? (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {exemplarItems.slice(0, 8).map((it) => (
+                  <div
+                    key={it.id}
+                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#242424] py-1 pr-2 pl-1"
+                  >
+                    <img
+                      src={`${base}${it.imageUrl}`}
+                      alt={it.label}
+                      style={{
+                        objectPosition: `${Math.round((it.bboxNorm.x + it.bboxNorm.w / 2) * 100)}% ${Math.round((it.bboxNorm.y + it.bboxNorm.h / 2) * 100)}%`,
+                      }}
+                      className="h-6 w-6 rounded-[3px] border border-[#333333] object-cover"
+                    />
+                    <span className="text-[10.5px] font-medium text-[#e8e8e8]">{it.label}</span>
+                  </div>
+                ))}
+                {exemplarItems.length > 8 && (
+                  <span className="self-center font-mono text-[10px] text-[#888888]">
+                    +{exemplarItems.length - 8} more
+                  </span>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-[11px] leading-relaxed text-[#888888]">
+                No objects taught yet. Hold any real prop up to the camera in Sandbox, drag a box around it, and give it a name — works live right away, or bake a standalone web classifier once you have 2+ objects.
+              </p>
+            )}
+
+            {onOpenTeachInSandbox && (
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  data-testid="open-sandbox-teach-btn"
+                  onClick={() => onOpenTeachInSandbox(projectId)}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#242424] px-2.5 py-1.5 text-[11px] font-medium text-[#e8e8e8] transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
+                >
+                  <Crosshair size={11} className="text-[#ff7a2c]" />
+                  {exemplarItems.length > 0 ? "Add More Objects in Sandbox" : "Open Sandbox to Teach Objects"}
+                  <ArrowRight size={11} className="text-[#888888]" />
+                </button>
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={modelName}
-              onChange={(e) => setModelName(e.target.value)}
-              placeholder="Classifier name"
-              className="w-44 rounded-lg border border-white/12 bg-black/50 px-2.5 py-1.5 text-[11px] text-white outline-none"
-            />
-            <button
-              type="button"
-              disabled={busyAction === "fewshot" || activeJob?.status === "running"}
-              onClick={() => void handleStartFewShotTrain()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-400 px-3 py-1.5 font-semibold text-[#05080D] hover:bg-orange-300 disabled:opacity-45"
-            >
-              {busyAction === "fewshot" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-              Train Few-Shot ONNX
-            </button>
+
+          {/* Step 2: Bake Portable ONNX Classifier */}
+          <div className="flex flex-col justify-between rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+            <div>
+              <div className="font-semibold text-[#dddddd]">2. Bake Portable Web Classifier</div>
+              <p className="mt-1 text-[10.5px] text-[#777777]">
+                Exports a &lt;250 KB self-contained ONNX model that runs in any browser without needing the local Mac Hub.
+              </p>
+              <label className="mt-2.5 block">
+                <span className="mb-1 block text-[10px] font-medium text-[#888888]">Classifier name</span>
+                <input
+                  type="text"
+                  aria-label="Classifier name"
+                  value={modelName}
+                  onChange={(e) => setModelName(e.target.value)}
+                  placeholder="e.g. desk-props"
+                  className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2.5 py-1.5 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                />
+              </label>
+            </div>
+            <div className="mt-3">
+              <button
+                type="button"
+                data-testid="start-fewshot-train-btn"
+                disabled={!fewShotReady || busyAction === "fewshot" || activeJob?.status === "running"}
+                onClick={() => void handleStartFewShotTrain()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-3 py-2 font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {busyAction === "fewshot" ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                {fewShotReady
+                  ? `Train Classifier (${uniqueExemplarClasses.length} objects)`
+                  : "Teach ≥2 Objects First"}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* GEAR 3 · OBJECT / MASK DETECTOR + COCO/YOLO INTEROP */}
+      {/* MODE 3 · CUSTOM OBJECT / MASK DETECTOR + COCO/YOLO INTEROP */}
       {gear === "gear3-detector" && (
         <div className="mt-3 space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             {/* Step 1: Keyframes & Lock Status */}
-            <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-white/75">1. Keyframe Boxes &amp; Gold Locks</span>
-                <span className="font-mono text-[10px] text-white/50">
+            <div className="rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#dddddd]">1. Extract &amp; Draw Boxes</span>
+                <span className="font-mono text-[10px] text-[#888888]">
                   {boxesSummary ? `${boxesSummary.totalBoxes} boxes · ${boxesSummary.lockedClipCount} locked` : "—"}
                 </span>
               </div>
-              <div className="mt-2 max-h-32 space-y-1 overflow-y-auto">
+              <p className="mt-0.5 text-[10px] text-[#777777]">
+                Extract frames from a clip, draw boxes around your objects, then lock gold.
+              </p>
+              <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto">
                 {(boxesSummary?.clips ?? []).map((c) => (
                   <div
                     key={c.clipId}
-                    className="flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.06] bg-black/30 px-2 py-1 text-[10.5px]"
+                    className="flex items-center justify-between gap-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#191919] px-2 py-1.5 text-[10.5px]"
                   >
-                    <div className="min-w-0 truncate">
-                      <span className="font-mono text-white/85">{c.clipId}</span>
-                      <span className="ml-1.5 text-[9.5px] text-white/45">
-                        {c.frameCount}f · {c.boxCount}b {c.locked ? "🔒" : c.tampered ? "⚠️" : ""}
-                      </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-[10.5px] text-[#e8e8e8]" title={c.clipId}>
+                        {shortClipLabel(c.clipId)}
+                      </div>
+                      <div className="mt-0.5 text-[9.5px] text-[#888888]">
+                        {c.frameCount === 0
+                          ? "No frames extracted yet"
+                          : `${c.frameCount} frames · ${c.boxCount} box${c.boxCount === 1 ? "" : "es"}${c.locked ? " · Locked ✓" : c.tampered ? " · Re-lock needed" : ""}`}
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {c.frameCount === 0 && (
@@ -745,83 +974,108 @@ export function TrainStudioPanel({
                           type="button"
                           disabled={busyAction === `assist:${c.clipId}`}
                           onClick={() => void handleAssistKeyframes(c.clipId)}
-                          className="rounded border border-sky-400/35 bg-sky-500/12 px-1.5 py-0.5 text-[9.5px] text-sky-100 hover:bg-sky-500/22"
+                          title="Sample up to 30 diverse frames from this recording"
+                          className="rounded-[4px] border border-[#ff7a2c]/45 bg-[#23201e] px-2 py-0.5 text-[10px] font-medium text-[#ff7a2c] hover:bg-[#ff7a2c]/15 disabled:opacity-50"
                         >
-                          Assist
+                          {busyAction === `assist:${c.clipId}` ? "Extracting…" : "Extract"}
                         </button>
                       )}
                       <a
                         href={`${base}/api/datasets/${encodeURIComponent(c.clipId)}/label-boxes`}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 rounded border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[9.5px] text-white/80 hover:bg-white/12"
+                        className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-0.5 text-[10px] text-[#dddddd] hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
                       >
-                        Label <ExternalLink size={9} />
+                        Draw Boxes <ExternalLink size={9} />
                       </a>
                     </div>
                   </div>
                 ))}
                 {(boxesSummary?.clips ?? []).length === 0 && (
-                  <div className="text-white/45">Record study clips first, then extract &amp; label keyframes.</div>
+                  <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1a1a1a] px-2.5 py-2 text-[10.5px] text-[#888888]">
+                    Record study clips above first, then extract frames and draw boxes here.
+                  </div>
                 )}
               </div>
             </div>
 
             {/* Step 2: Engine & Split */}
-            <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-              <div className="font-semibold text-white/75">2. Local Detector Engine (ORT CoreML / WebGPU)</div>
-              <div className="mt-1.5 space-y-1.5">
-                <select
-                  aria-label="Detector engine"
-                  value={detectorEngine}
-                  onChange={(e) => setDetectorEngine(e.target.value)}
-                  className="w-full rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[11px] text-white outline-none"
-                >
-                  {(engines.length > 0
-                    ? engines
-                    : [{ id: "yolo26n", label: "YOLO26n (Local MPS · NMS-free ONNX)", available: true }]
-                  ).map((eng) => (
-                    <option key={eng.id} value={eng.id} disabled={!eng.available} className="bg-[#242424]">
-                      {eng.label}
-                      {!eng.available ? " (not installed)" : ""}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={modelName}
-                    onChange={(e) => setModelName(e.target.value)}
-                    placeholder="Detector name"
-                    className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[11px] text-white outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={2}
-                    max={100}
-                    value={detectorEpochs}
-                    onChange={(e) => setDetectorEpochs(Math.max(2, Math.min(100, Number(e.target.value) || 15)))}
-                    className="w-16 rounded-lg border border-white/12 bg-black/50 px-2 py-1 font-mono text-[11px] text-white outline-none"
-                    title="Detector epochs"
-                  />
+            <div className="rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+              <div className="font-semibold text-[#dddddd]">2. Architecture &amp; Name</div>
+              <div className="mt-2 space-y-2">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] font-medium text-[#888888]">
+                    Detector engine
+                  </span>
+                  <select
+                    aria-label="Detector engine"
+                    value={detectorEngine}
+                    onChange={(e) => setDetectorEngine(e.target.value)}
+                    className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1.5 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                  >
+                    {(engines.length > 0
+                      ? engines
+                      : [{ id: "yolo26n", label: "YOLO26n (Local MPS · Fast NMS-free ONNX)", available: true }]
+                    ).map((eng) => (
+                      <option key={eng.id} value={eng.id} disabled={!eng.available} className="bg-[#242424]">
+                        {eng.label}
+                        {!eng.available ? " (not installed)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-[minmax(0,1fr)_82px] gap-2">
+                  <label className="block min-w-0">
+                    <span className="mb-1 block text-[10px] font-medium text-[#888888]">Detector name</span>
+                    <input
+                      type="text"
+                      aria-label="Detector name"
+                      value={modelName}
+                      onChange={(e) => setModelName(e.target.value)}
+                      placeholder="e.g. desk-props-det"
+                      className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[10px] font-medium text-[#888888]">Epochs</span>
+                    <input
+                      type="number"
+                      aria-label="Detector epochs"
+                      min={2}
+                      max={100}
+                      value={detectorEpochs}
+                      onChange={(e) =>
+                        setDetectorEpochs(Math.max(2, Math.min(100, Number(e.target.value) || 15)))
+                      }
+                      className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 font-mono text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                      title="Training passes over your labeled keyframes (15 is a good quick run)"
+                    />
+                  </label>
                 </div>
+
                 {boxesSummary?.split && (
-                  <div className="font-mono text-[10px] text-white/55">
-                    Train: {boxesSummary.split.trainClipIds.length} clip(s) · Eval: {boxesSummary.split.evalClipIds.length} clip(s)
+                  <div className="font-mono text-[10px] text-[#888888]">
+                    Train: {boxesSummary.split.trainClipIds.length} clip(s) · Held-out eval: {boxesSummary.split.evalClipIds.length} clip(s)
                   </div>
                 )}
               </div>
             </div>
 
             {/* Step 3: Train OR Open COCO/YOLO Interop */}
-            <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-[11px]">
-              <div className="font-semibold text-white/75">3. Train Local MPS or Open Interop</div>
-              <div className="mt-2 space-y-2">
+            <div className="flex flex-col justify-between rounded-[6px] border border-[#2c2c2c] bg-[#202020] p-3 text-[11px]">
+              <div>
+                <div className="font-semibold text-[#dddddd]">3. Train or Import / Export</div>
+                <p className="mt-1 text-[10.5px] text-[#777777]">
+                  Train locally on Apple Silicon, or export boxes to Roboflow/Colab and import any custom `.onnx`.
+                </p>
+              </div>
+              <div className="mt-3 space-y-2">
                 {activeJob?.status === "running" ? (
                   <button
                     type="button"
                     onClick={() => void handleCancel()}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 font-semibold text-rose-100"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] border border-rose-400/40 bg-rose-500/15 px-3 py-2 font-semibold text-rose-100"
                   >
                     <Square size={11} /> Cancel ({Math.round(activeJob.progress * 100)}%)
                   </button>
@@ -831,34 +1085,38 @@ export function TrainStudioPanel({
                     data-testid="start-detector-train-btn"
                     disabled={!boxesSummary?.split || busyAction === "detector"}
                     onClick={() => void handleStartDetectorTrain()}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 font-semibold text-[#05080D] hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-3 py-2 font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {busyAction === "detector" ? <Loader2 size={12} className="animate-spin" /> : <Box size={12} />}
-                    Train Local Detector
+                    {boxesSummary?.split ? "Train Object Detector" : "Draw Boxes First"}
                   </button>
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={busyAction === "export:coco"}
+                    disabled={busyAction === "export:coco" || (boxesSummary?.totalBoxes ?? 0) === 0}
                     onClick={() => void handleDownloadExportZip("coco")}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-50"
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10px] text-[#bbbbbb] hover:border-[#555555] hover:text-[#e8e8e8] disabled:opacity-40"
                   >
                     <Download size={10} /> COCO Zip
                   </button>
                   <button
                     type="button"
-                    disabled={busyAction === "export:yolo"}
+                    disabled={busyAction === "export:yolo" || (boxesSummary?.totalBoxes ?? 0) === 0}
                     onClick={() => void handleDownloadExportZip("yolo")}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-50"
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10px] text-[#bbbbbb] hover:border-[#555555] hover:text-[#e8e8e8] disabled:opacity-40"
                   >
                     <Download size={10} /> YOLO Zip
                   </button>
                   <button
                     type="button"
                     onClick={() => setImportOpen((v) => !v)}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2 py-1 text-[10px] text-sky-100 hover:bg-sky-500/22"
+                    className={`inline-flex flex-1 items-center justify-center gap-1 rounded-[4px] border px-2 py-1 text-[10px] transition ${
+                      importOpen
+                        ? "border-[#ff7a2c] bg-[#23201e] text-[#ff7a2c]"
+                        : "border-[#333333] bg-[#242424] text-[#dddddd] hover:border-[#ff7a2c]"
+                    }`}
                   >
                     <Upload size={10} /> Import ONNX
                   </button>
@@ -870,42 +1128,56 @@ export function TrainStudioPanel({
           {importOpen && (
             <form
               onSubmit={handleImportOnnx}
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/[0.06] p-3 text-[11px]"
+              className="flex flex-wrap items-end gap-2 rounded-[6px] border border-[#ff7a2c]/35 bg-[#202020] p-3 text-[11px]"
             >
-              <input
-                type="file"
-                accept=".onnx"
-                onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
-                className="text-[10.5px] text-white/75"
-              />
-              <input
-                type="text"
-                value={importName}
-                onChange={(e) => setImportName(e.target.value)}
-                placeholder="Model name"
-                className="w-36 rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-white outline-none"
-              />
-              <input
-                type="text"
-                value={importClasses}
-                onChange={(e) => setImportClasses(e.target.value)}
-                placeholder="Classes (comma-separated: mug, wand)"
-                className="min-w-[200px] flex-1 rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-white outline-none"
-              />
-              <select
-                value={importFormat}
-                onChange={(e) => setImportFormat(e.target.value as "auto" | "yolo-e2e" | "yolo-v8" | "rf-detr")}
-                className="rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-white outline-none"
-              >
-                <option value="auto" className="bg-[#242424]">Auto format</option>
-                <option value="yolo-e2e" className="bg-[#242424]">YOLO26 E2E</option>
-                <option value="yolo-v8" className="bg-[#242424]">YOLOv8 / v11</option>
-                <option value="rf-detr" className="bg-[#242424]">RF-DETR</option>
-              </select>
+              <label className="block">
+                <span className="mb-1 block text-[10px] text-[#888888]">ONNX file</span>
+                <input
+                  type="file"
+                  accept=".onnx"
+                  onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
+                  className="text-[10.5px] text-[#bbbbbb]"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] text-[#888888]">Model name</span>
+                <input
+                  type="text"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  placeholder="my-detector"
+                  className="w-36 rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                />
+              </label>
+              <label className="min-w-[200px] flex-1">
+                <span className="mb-1 block text-[10px] text-[#888888]">Class names (comma-separated)</span>
+                <input
+                  type="text"
+                  value={importClasses}
+                  onChange={(e) => setImportClasses(e.target.value)}
+                  placeholder="mug, wand, controller"
+                  className="w-full rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] text-[#888888]">Format</span>
+                <select
+                  value={importFormat}
+                  onChange={(e) =>
+                    setImportFormat(e.target.value as "auto" | "yolo-e2e" | "yolo-v8" | "rf-detr")
+                  }
+                  className="rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+                >
+                  <option value="auto" className="bg-[#242424]">Auto-detect</option>
+                  <option value="yolo-e2e" className="bg-[#242424]">YOLO26 E2E</option>
+                  <option value="yolo-v8" className="bg-[#242424]">YOLOv8 / v11</option>
+                  <option value="rf-detr" className="bg-[#242424]">RF-DETR</option>
+                </select>
+              </label>
               <button
                 type="submit"
                 disabled={busyAction === "import"}
-                className="inline-flex items-center gap-1 rounded-lg bg-sky-400 px-3 py-1 font-semibold text-[#05080D] hover:bg-sky-300 disabled:opacity-50"
+                className="inline-flex h-[28px] items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-3 font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
               >
                 {busyAction === "import" ? <Loader2 size={11} className="animate-spin" /> : <Upload size={11} />}
                 Validate &amp; Register
@@ -915,21 +1187,21 @@ export function TrainStudioPanel({
         </div>
       )}
 
-      {/* Live Job Progress Strip (Shared across all 3 Gears) */}
+      {/* Live Job Progress Strip (Shared across all 3 modes) */}
       {activeJob && (
-        <div className="mt-3 space-y-1 rounded-xl border border-white/[0.08] bg-black/35 px-3 py-2 font-mono text-[10px] text-white/70">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+        <div className="mt-3 space-y-1.5 rounded-[6px] border border-[#333333] bg-[#1a1a1a] px-3 py-2 font-mono text-[10px] text-[#bbbbbb]">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2c2c2c]">
             <div
               className="h-full bg-[#ff7a2c] transition-all"
               style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }}
             />
           </div>
-          <div className="flex justify-between">
+          <div className="flex flex-wrap justify-between gap-2">
             <span>
-              [{activeJob.kind}] {activeJob.status} · ep {activeJob.epoch}/{activeJob.totalEpochs}
+              {activeJob.kind} · {activeJob.status} · epoch {activeJob.epoch}/{activeJob.totalEpochs}
             </span>
             <span>
-              {activeJob.valF1 !== null ? `F1 ${activeJob.valF1.toFixed(2)}` : ""}
+              {activeJob.valF1 !== null ? `F1 ${(activeJob.valF1 * 100).toFixed(0)}%` : ""}
               {activeJob.loss !== null ? ` · loss ${activeJob.loss.toFixed(3)}` : ""}
               {activeJob.error ? ` · ${activeJob.error}` : ""}
             </span>
@@ -938,32 +1210,32 @@ export function TrainStudioPanel({
       )}
 
       {error && (
-        <div className="mt-2.5 rounded-xl border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-[11px] text-rose-200">
+        <div className="mt-2.5 rounded-[6px] border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-[11px] text-rose-200">
           {error}
         </div>
       )}
       {notice && (
-        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 py-1.5 text-[11px] text-emerald-200">
+        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-[6px] border border-[#32b877]/35 bg-[#32b877]/12 px-3 py-1.5 text-[11px] text-[#7ce2ad]">
           <Check size={12} /> {notice}
         </div>
       )}
 
-      {/* Step 4 & 5: Trained Models Scoreboard & Promote */}
+      {/* Trained & Imported Models Scoreboard (Test in Sandbox & Promote) */}
       {models.length > 0 && (
-        <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
+        <div className="mt-4 space-y-2 border-t border-[#2c2c2c] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">
-              4 &amp; 5. Trained &amp; Imported Models ({models.length})
+            <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-[#888888]">
+              Your Trained Models ({models.length})
             </div>
             {models.some((m) => !m.promotable) && (
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-amber-200/80">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-amber-200/85">
                 <input
                   type="checkbox"
                   checked={allowExploratoryPromote}
                   onChange={(e) => setAllowExploratoryPromote(e.target.checked)}
-                  className="rounded border-amber-400/50 bg-black/50 accent-amber-400"
+                  className="rounded border-amber-400/50 bg-[#171717] accent-[#ff7a2c]"
                 />
-                Allow exploratory promote (unverified gold)
+                Allow promoting unverified exploratory models
               </label>
             )}
           </div>
@@ -977,27 +1249,29 @@ export function TrainStudioPanel({
             return (
               <div
                 key={m.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-black/35 px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#202020] px-3 py-2 text-[11px]"
               >
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 font-medium text-white">
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-[#e8e8e8]">
                     <span>{m.name}</span>
-                    <span className="font-mono text-[10px] text-white/45">{m.id}</span>
+                    <span className="rounded-[3px] border border-[#333333] bg-[#272727] px-1.5 py-0.25 text-[9.5px] text-[#aaaaaa]">
+                      {modelKindLabel(m.kind)}
+                    </span>
                     {kb !== null && (
-                      <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] text-white/60">
-                        {kb.toFixed(1)} KB
+                      <span className="font-mono text-[9.5px] text-[#777777]">
+                        {kb.toFixed(0)} KB
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-white/55">
+                  <div className="mt-0.5 font-mono text-[10px] text-[#888888]">
                     {m.metrics?.map50 !== undefined
-                      ? `Held-out mAP@50: ${m.metrics.map50.toFixed(3)} · ${m.metrics.msPerFrame ?? 0}ms/f`
+                      ? `mAP@50 ${(m.metrics.map50 * 100).toFixed(1)}% · ${m.metrics.msPerFrame ?? 0}ms/f`
                       : m.metrics?.evalMacroF1 !== undefined
-                        ? `Held-out F1: ${m.metrics.evalMacroF1.toFixed(3)} · Acc: ${(m.metrics.evalAccuracy ?? 0).toFixed(3)}`
+                        ? `Held-out F1 ${(m.metrics.evalMacroF1 * 100).toFixed(0)}% · Acc ${((m.metrics.evalAccuracy ?? 0) * 100).toFixed(0)}%`
                         : m.metrics?.accuracy !== undefined
-                          ? `Few-shot Acc: ${m.metrics.accuracy.toFixed(3)}`
-                          : "Ready"}
-                    {!m.promotable ? " · exploratory (needs locked eval gold)" : " · VALID gold verified"}
+                          ? `Validation Acc ${(m.metrics.accuracy * 100).toFixed(0)}%`
+                          : "Ready to test"}
+                    {!m.promotable ? " · exploratory (needs locked gold)" : " · gold verified ✓"}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1005,9 +1279,9 @@ export function TrainStudioPanel({
                     <button
                       type="button"
                       onClick={() => onTestInSandbox(m.id, m.kind)}
-                      className="rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[10.5px] text-white/80 hover:bg-white/10"
+                      className="rounded-[4px] border border-[#333333] bg-[#242424] px-2.5 py-1 text-[10.5px] font-medium text-[#e8e8e8] hover:border-[#ff7a2c]"
                     >
-                      Test in Sandbox
+                      Test Live in Sandbox
                     </button>
                   )}
                   <button
@@ -1016,23 +1290,23 @@ export function TrainStudioPanel({
                     onClick={() => void handlePromote(m)}
                     title={
                       !m.promotable && !allowExploratoryPromote
-                        ? "Lock VALID held-out gold or enable 'Allow exploratory promote'"
-                        : "Copy ONNX + meta into project repo and update defaults"
+                        ? "Lock a held-out gold clip or check 'Allow promoting unverified exploratory models'"
+                        : "Bundle this ONNX model into your project repo and activate it in defaults"
                     }
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                    className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
                       m.promotable
                         ? "bg-[#ff7a2c] text-[#1d1d1d] hover:opacity-90"
-                        : "bg-amber-400 text-[#05080D] hover:bg-amber-300"
+                        : "bg-amber-400 text-[#1d1d1d] hover:bg-amber-300"
                     }`}
                   >
                     <Rocket size={11} />
-                    {m.promotable ? "Promote to Project" : "Promote (Exploratory)"}
+                    {m.promotable ? "Ship to Project" : "Ship (Exploratory)"}
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete model ${m.name}`}
                     onClick={() => void handleDeleteModel(m.id)}
-                    className="rounded-lg border border-white/10 p-1 text-white/45 hover:border-rose-400/40 hover:text-rose-300"
+                    className="rounded-[4px] border border-[#333333] p-1 text-[#777777] hover:border-rose-400/40 hover:text-rose-300"
                   >
                     <Trash2 size={11} />
                   </button>

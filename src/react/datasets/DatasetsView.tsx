@@ -53,6 +53,7 @@ export interface DatasetsViewProps {
   onLoadIntoGym?: (videoUrl: string, title: string) => void;
   onLoadIntoSandbox?: (videoUrl: string, title: string) => void;
   onTestCustomModelInSandbox?: (projectId: string, modelId?: string, kind?: string) => void;
+  onOpenTeachInSandbox?: (projectId: string) => void;
   onUntaggedCountChange?: (count: number) => void;
 }
 
@@ -112,6 +113,7 @@ export function DatasetsView({
   onLoadIntoGym,
   onLoadIntoSandbox,
   onTestCustomModelInSandbox,
+  onOpenTeachInSandbox,
   onUntaggedCountChange,
 }: DatasetsViewProps) {
   const tracker = useSpatialTracker();
@@ -701,17 +703,17 @@ export function DatasetsView({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
       {/* LEFT VAULT RAIL */}
       <aside className="flex flex-col gap-3">
-        <div className="rounded-2xl border border-white/[0.09] bg-[#242424] p-3">
+        <div className="rounded-[6px] border border-[#333333] bg-[#242424] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Database size={14} className="text-emerald-300" />
-              <span className="text-[12.5px] font-semibold text-white">Studies</span>
+              <Database size={14} className="text-[#ff7a2c]" />
+              <span className="text-[12.5px] font-semibold text-[#e8e8e8]">Studies</span>
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setImportOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[10.5px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-1 text-[10.5px] font-medium text-[#dddddd] hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
               >
                 <Upload size={11} /> Import
               </button>
@@ -719,7 +721,7 @@ export function DatasetsView({
                 type="button"
                 onClick={() => void refreshCatalog()}
                 title="Refresh Vault"
-                className="grid h-6 w-6 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-white/70 hover:text-white"
+                className="grid h-6 w-6 place-items-center rounded-[4px] border border-[#333333] bg-[#202020] text-[#aaaaaa] hover:text-[#e8e8e8]"
               >
                 <RefreshCw size={11} />
               </button>
@@ -835,6 +837,7 @@ export function DatasetsView({
                       ? (modelId, kind) => onTestCustomModelInSandbox(projId, modelId, kind)
                       : undefined
                   }
+                  onOpenTeachInSandbox={onOpenTeachInSandbox}
                 />
               )}
             </>
