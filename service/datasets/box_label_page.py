@@ -32,6 +32,7 @@ __QA_CSS__
 .canvasWrap{position:relative;width:100%;max-width:920px;margin:0 auto;background:#090b10;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,.12)}
 .canvasWrap img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
 .canvasWrap svg{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.emptyStage{padding:48px 24px;text-align:center;color:rgba(255,255,255,.68);font-size:14px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;border:1px solid rgba(128,128,128,.35);font-size:13px;cursor:pointer}
 .chip.on{border-color:#30d158;background:rgba(48,209,88,.14);font-weight:600}
 .statusBadge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600}
@@ -69,8 +70,9 @@ __QA_CSS__
   <div id="classBar" class="bar"></div>
 
   <div class="canvasWrap" id="stage">
-    <img id="frameImg" alt="Keyframe" />
-    <svg id="overlay"></svg>
+    <div id="emptyStage" class="emptyStage">No keyframes extracted yet — click <strong>Extract Keyframes</strong> above to sample diverse frames from this clip.</div>
+    <img id="frameImg" alt="Keyframe" style="display:none" />
+    <svg id="overlay" style="display:none"></svg>
   </div>
 
   <div id="boxList" class="boxList"></div>
@@ -137,9 +139,19 @@ function renderFrame() {
   $('progressTxt').textContent = frames.length ? `Frame ${curIdx+1}/${frames.length} · ${done} confirmed` : 'No keyframes extracted yet — click Extract Keyframes.';
   const img = $('frameImg');
   const svg = $('overlay');
+  const emptyEl = $('emptyStage');
   svg.innerHTML = '';
   $('boxList').innerHTML = '';
-  if (!frames.length) { img.removeAttribute('src'); return; }
+  if (!frames.length) {
+    img.removeAttribute('src');
+    img.style.display = 'none';
+    svg.style.display = 'none';
+    if (emptyEl) emptyEl.style.display = 'block';
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+  img.style.display = 'block';
+  svg.style.display = 'block';
   const fr = frames[curIdx];
   img.src = `${BASE}/files/keyframes/${encodeURIComponent(fr.file)}`;
   const ns = 'http://www.w3.org/2000/svg';
