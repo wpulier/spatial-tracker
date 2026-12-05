@@ -1366,3 +1366,261 @@ describe("SpatialGestureEngine v2 (Temporal FSM, Zero Point->Fist Collision, Hei
     expect(taps).toBe(0);
   });
 });
+
+describe("Shared pinch select-and-drag + immediate cursor return flags (default-off)", () => {
+  const skyNavProfile: UxProfileConfig = {
+    ...DEFAULT_UX_PROFILE,
+    id: "sky-navigation",
+    bindings: {
+      aim: "index-ray",
+      select: "pinch-release",
+      pan: "pinch-drag",
+      zoom: "two-hand-pinch",
+      grabThrow: "pinch-grab",
+      close: "open-palm-hold",
+      walkDepth: "proxemic-scale",
+    },
+  };
+
+  /** Browser MediaPipe hand fixture: every joint carries visibility: 0 (real-rig parity). */
+  function makeBrowserMpHand(opts: {
+    cx: number;
+    cy: number;
+    pinchDist?: number;
+    tipOffsetX?: number;
+    tipOffsetY?: number;
+    fist?: boolean;
+    open?: boolean;
+    pointOnly?: boolean;
+    id?: string;
+    handedness?: "Left" | "Right";
+  }): SpatialHand {
+    const base = makeHand({
+      cx: opts.cx,
+      cy: opts.cy,
+      pinchDist: opts.pinchDist ?? 0.11,
+      fist: opts.fist ?? false,
+      open: opts.open ?? false,
+      pointOnly: opts.pointOnly ?? true,
+      id: opts.id ?? "mp-r",
+      handedness: opts.handedness ?? "Right",
+      engineId: "browser:mediapipe-hands",
+    });
+    const landmarks = base.landmarks.map((lm, i) => ({
+      ...lm,
+      x: i === 8 ? lm.x + (opts.tipOffsetX ?? 0) : i === 4 ? lm.x + (opts.tipOffsetX ?? 0) : lm.x,
+      y: i === 8 ? lm.y + (opts.tipOffsetY ?? 0) : i === 4 ? lm.y + (opts.tipOffsetY ?? 0) : lm.y,
+      visibility: 0,
+    }));
+    const rebuilt = buildSpatialHandFromLandmarks({
+      id: base.id,
+      handedness: base.handedness,
+      score: base.score,
+      landmarks,
+      mirrorX: false,
+      aspectRatio: 16 / 9,
+      engineId: "browser:mediapipe-hands",
+    });
+    rebuilt.landmarks = landmarks;
+    return rebuilt;
+  }
+
+  it("palmAnchoredDragClutch: stationary quick pinch with fingertip curl jump selects instead of panning", () => {
+    const run = (palmAnchoredDragClutch: boolean) => {
+      const engine = new SpatialGestureEngine();
+      const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch };
+      const gestures: string[] = [];
+      let taps = 0;
+      // Aim steady
+      for (let t = 0; t <= 120; t += 30) {
+        engine.update({
+          hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, pinchDist: 0.11 })],
+          timestampMs: t,
+          uxProfile: skyNavProfile,
+          calibration: cal,
+        });
+      }
+      // Pinch down (arm + latch) with palm steady
+      for (const [t, tipOffY, pinchDist] of [
+        [150, 0, 0.008],
+        [185, 0, 0.008],
+        // Fingertips flex/spring 3% vertically as pinch opens while palm stays still
+        [220, -0.032, 0.01],
+        [255, -0.045, 0.11],
+      ] as const) {
+        const out = engine.update({
+          hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, pinchDist, tipOffsetY: tipOffY })],
+          timestampMs: t,
+          uxProfile: skyNavProfile,
+          calibration: cal,
+        });
+        gestures.push(out.gesture);
+        taps = out.primaryTapSeq;
+      }
+      return { gestures, taps };
+    };
+
+    // Default off: fingertip jump turns quick pinch into grab-pan and loses the select
+    const legacy = run(false);
+    expect(legacy.gestures).toContain("grab-pan");
+    expect(legacy.taps).toBe(0);
+
+    // Flag on: palm stays still, so zero pan and clean release select
+    const fixed = run(true);
+    expect(fixed.gestures).not.toContain("grab-pan");
+    expect(fixed.taps).toBe(1);
+  });
+
+  it("palmAnchoredDragClutch: pinch-and-move pans immediately and never fires a select on release", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch: true };
+    // Aim then pinch down
+    for (let t = 0; t <= 90; t += 30) {
+      engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.11 })],
+        timestampMs: t,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+    }
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 120,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 155,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Translate whole hand across the sky (> 2% comfort-box palm travel)
+    const pan1 = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.525, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 190,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const pan2 = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.56, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 225,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.56, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 260,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(pan1.gesture).toBe("grab-pan");
+    expect(pan2.gesture).toBe("grab-pan");
+    expect(Math.abs(pan2.panDelta?.x ?? 0)).toBeGreaterThan(0);
+    expect(rel.primaryTapSeq).toBe(0);
+  });
+
+  it("immediateAimAfterRelease: restores live aim cursor on release even with relaxed thumb-index gap while cooldown still shields re-pinch", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = {
+      ...DEFAULT_CALIBRATION,
+      palmAnchoredDragClutch: true,
+      immediateAimAfterRelease: true,
+    };
+    // Pinch and drag, then release into a relaxed open-V gap (pinchRatio ~0.31, below legacy 0.36 enter gate)
+    for (let t = 0; t <= 90; t += 30) {
+      engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.11 })],
+        timestampMs: t,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+    }
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 120,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 155,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.54, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 190,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Release with moderate thumb-index gap (scaleNorm ~ 0.12 -> 0.038 * 0.56 * 1.77 / 0.12 ~ 0.31)
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.54, cy: 0.5, pinchDist: 0.055 })],
+      timestampMs: 225,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(rel.gesture).toBe("point");
+    expect(rel.pointer).not.toBeNull();
+    expect(rel.diagnostics?.activeChannel).toBe("aim");
+
+    // Next frame inside 130ms cooldown: still pointing live, AND bounce re-pinch is blocked by cooldown
+    const duringCdAim = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.545, cy: 0.5, pinchDist: 0.055 })],
+      timestampMs: 260,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(duringCdAim.gesture).toBe("point");
+    expect(duringCdAim.pointer).not.toBeNull();
+
+    const bouncePinch = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.545, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 290,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(bouncePinch.gesture).not.toBe("pinch-tap");
+    expect(bouncePinch.gesture).not.toBe("grab-pan");
+  });
+
+  it("ignoreUnboundFistHandSwitch: a resting curled second hand never hijacks aim when fist isn't bound", () => {
+    const run = (ignoreUnboundFistHandSwitch: boolean, profile = skyNavProfile) => {
+      const engine = new SpatialGestureEngine();
+      const cal = { ...DEFAULT_CALIBRATION, ignoreUnboundFistHandSwitch };
+      let out = engine.update({
+        hands: [
+          makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.62, cy: 0.5, pointOnly: true, pinchDist: 0.11 }),
+          makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.24, cy: 0.7, fist: true, pointOnly: false, pinchDist: 0.09 }),
+        ],
+        timestampMs: 100,
+        uxProfile: profile,
+        calibration: cal,
+      });
+      for (let t = 135; t <= 280; t += 35) {
+        out = engine.update({
+          hands: [
+            makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.62, cy: 0.5, pointOnly: true, pinchDist: 0.11 }),
+            makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.24, cy: 0.7, fist: true, pointOnly: false, pinchDist: 0.09 }),
+          ],
+          timestampMs: t,
+          uxProfile: profile,
+          calibration: cal,
+        });
+      }
+      return out;
+    };
+
+    // Legacy default off: resting fist hand steals single-hand slot and kills aim cursor
+    expect(run(false).gesture).toBe("idle");
+    // Flag on with fist unbound: pointing hand keeps control
+    expect(run(true).gesture).toBe("point");
+    // Flag on when fist IS bound to pan: fist hand still claims pan normally
+    const fistPanProfile: UxProfileConfig = {
+      ...skyNavProfile,
+      bindings: { ...skyNavProfile.bindings, pan: "fist-drag" },
+    };
+    expect(run(true, fistPanProfile).gesture).toBe("grab-pan");
+  });
+});

@@ -603,11 +603,15 @@ export function isTrueFourFingerFist(anatomy: HandAnatomy, wasFist = false): boo
   return true;
 }
 
-export function isIndexPointAnatomy(anatomy: HandAnatomy, wasPoint = false): boolean {
+export function isIndexPointAnatomy(
+  anatomy: HandAnatomy,
+  wasPoint = false,
+  minPinchRatioOverride?: number,
+): boolean {
   const c = anatomy.fingerCurls;
   const idxMax = wasPoint ? 0.5 : 0.38;
   const backMin = wasPoint ? 0.36 : 0.5;
-  const minPinchRatio = wasPoint ? 0.30 : 0.36;
+  const minPinchRatio = minPinchRatioOverride ?? (wasPoint ? 0.30 : 0.36);
   return (
     c.index <= idxMax &&
     c.ring >= backMin &&

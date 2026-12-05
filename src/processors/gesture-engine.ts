@@ -1828,8 +1828,12 @@ export class SpatialGestureEngine {
         const thPick = getPinchThresholds();
         const h0Pinch = isRelaxedPinchAnatomy(activeHands[0].anatomy, thPick.enter, thPick.exit, false, thPick.velExit);
         const h1Pinch = isRelaxedPinchAnatomy(activeHands[1].anatomy, thPick.enter, thPick.exit, false, thPick.velExit);
-        const h0Fist = isTrueFourFingerFist(activeHands[0].anatomy, false);
-        const h1Fist = isTrueFourFingerFist(activeHands[1].anatomy, false);
+        const fistBound =
+          (enabled.grabThrow && bindings.grabThrow === "fist-grab") ||
+          (enabled.pan && (bindings.pan === "fist-drag" || bindings.pan === "fist-velocity"));
+        const allowFistSwitch = cal.ignoreUnboundFistHandSwitch !== true || fistBound;
+        const h0Fist = allowFistSwitch && isTrueFourFingerFist(activeHands[0].anatomy, false);
+        const h1Fist = allowFistSwitch && isTrueFourFingerFist(activeHands[1].anatomy, false);
         if ((!h0Pinch && h1Pinch) || (!h0Pinch && !h0Fist && h1Fist)) {
           chosenEntry = activeHands[1];
         } else if (
@@ -1840,7 +1844,34 @@ export class SpatialGestureEngine {
           !h1Fist
         ) {
           const prevEntry = activeHands.find((it) => it.slot === this.activeSingleHandSlot);
-          if (prevEntry) chosenEntry = prevEntry;
+          if (prevEntry) {
+            if (cal.ignoreUnboundFistHandSwitch === true && enabled.aim && bindings.aim === "index-ray") {
+              const otherEntry = activeHands.find((it) => it.slot !== prevEntry.slot);
+              const aimMinR =
+                cal.immediateAimAfterRelease === true ? Math.max(thPick.enter + 0.03, 0.26) : undefined;
+              const prevAim = isIndexPointAnatomy(prevEntry.anatomy, this.activeGesture === "point", aimMinR);
+              const otherAim = otherEntry ? isIndexPointAnatomy(otherEntry.anatomy, false, aimMinR) : false;
+              chosenEntry = !prevAim && otherAim && otherEntry ? otherEntry : prevEntry;
+            } else {
+              chosenEntry = prevEntry;
+            }
+          }
+        } else if (
+          cal.ignoreUnboundFistHandSwitch === true &&
+          !h0Pinch &&
+          !h1Pinch &&
+          !h0Fist &&
+          !h1Fist &&
+          enabled.aim &&
+          bindings.aim === "index-ray"
+        ) {
+          const aimMinR =
+            cal.immediateAimAfterRelease === true ? Math.max(thPick.enter + 0.03, 0.26) : undefined;
+          const h0Aim = isIndexPointAnatomy(activeHands[0].anatomy, false, aimMinR);
+          const h1Aim = isIndexPointAnatomy(activeHands[1].anatomy, false, aimMinR);
+          if (!h0Aim && h1Aim) {
+            chosenEntry = activeHands[1];
+          }
         }
       }
     }
@@ -1962,8 +1993,13 @@ export class SpatialGestureEngine {
       this.openPalmSinceMs !== null,
       true,
     );
+    const immediateAim = cal.immediateAimAfterRelease === true;
     const rawIsSwipeWave = isSwipeWaveAnatomy(anatomy);
-    const rawIsIndexPoint = isIndexPointAnatomy(anatomy, this.activeGesture === "point");
+    const rawIsIndexPoint = isIndexPointAnatomy(
+      anatomy,
+      this.activeGesture === "point",
+      immediateAim && !rawIsPinch ? Math.max(primaryPinchTh.enter + 0.03, 0.26) : undefined,
+    );
     const rawIsRelaxedAim = isRelaxedOpenHandAim(anatomy);
 
     const rawPose: SpatialGestureKind = rawIsPinch
@@ -2307,6 +2343,21 @@ export class SpatialGestureEngine {
         (bindings.select === "gaze-pinch" && Boolean(nonHandPointer || params.face?.gaze?.screenNorm)));
 
     const pinchTipPt = getHandPinchPoint(hand);
+    const usePalmDragClutch =
+      cal.palmAnchoredDragClutch === true && pinchWantedForSelect && pinchWantedForPan;
+    const palmClutchPt: Vec2 = usePalmDragClutch
+      ? profile.pointerMapping === "relative-trackpad"
+        ? hand.palmCenter
+        : remapPointerCoordinates(hand.palmCenter, profile.pointerMapping, profile.comfortBox)
+      : mappedHandPtr;
+    const canAimNow =
+      enabled.aim &&
+      (useNonHandAim ||
+        (bindings.aim === "index-ray"
+          ? rawIsIndexPoint
+          : bindings.aim === "palm-center"
+            ? !rawIsFist && !rawIsPinch
+            : rawIsRelaxedAim));
 
     if (!inCooldown && (pinchWantedForGrab || pinchWantedForPan || pinchWantedForSelect)) {
       // Anticipatory high-velocity throw release OR deliberate fast pinch opening bypasses grace!
@@ -2380,7 +2431,7 @@ export class SpatialGestureEngine {
           // Latch pinch! Measure exact Heisenberg slip saved!
           this.pinchLatched = true;
           this.pinchStartedMs = now;
-          this.pinchStartPtr = { ...mappedHandPtr };
+          this.pinchStartPtr = { ...palmClutchPt };
           this.panAnchorViewport = { x: livePtr.x, y: livePtr.y };
           this.prevDragPos = { ...mappedHandPtr };
           this.pinchConvertedToDrag = false;
@@ -2479,12 +2530,19 @@ export class SpatialGestureEngine {
 
         // Always require a small clutch displacement deadzone (~0.012 even when select != pinch)
         // so brief finger-closings or micro-pinches never jitter or nudge the sky!
-        const dragClutchDeadzone = pinchWantedForSelect ? 0.015 : 0.012;
+        const dragClutchDeadzone = usePalmDragClutch ? 0.012 : pinchWantedForSelect ? 0.015 : 0.012;
+        const palmTravel = this.pinchStartPtr ? dist2(palmClutchPt, this.pinchStartPtr) : 0;
+        const openingToRelease =
+          usePalmDragClutch &&
+          palmTravel < 0.019 &&
+          anatomy.pinchClosingVel > 0.75 &&
+          anatomy.pinchRatio > primaryPinchTh.enter * 0.72;
         if (
           pinchWantedForPan &&
           this.pinchStartPtr &&
           !this.pinchConvertedToDrag &&
-          dist2(mappedHandPtr, this.pinchStartPtr) > dragClutchDeadzone
+          !openingToRelease &&
+          palmTravel > dragClutchDeadzone
         ) {
           this.pinchConvertedToDrag = true;
           this.heisenbergFrozenPtr = null;
@@ -2658,11 +2716,16 @@ export class SpatialGestureEngine {
         }
 
         // Fire Pinch-Release Select if user tapped quickly without dragging/grabbing!
+        const releasePalmMoved =
+          usePalmDragClutch &&
+          this.pinchStartPtr !== null &&
+          dist2(palmClutchPt, this.pinchStartPtr) > 0.02;
         let releaseTapFired = false;
         if (
           pinchWantedForSelect &&
           !wasDrag &&
           !wasGrab &&
+          !releasePalmMoved &&
           (bindings.select === "pinch-release" || sharedWithDrag) &&
           holdDurationMs < 460 &&
           now - this.lastTapMs >= 260
@@ -2689,8 +2752,12 @@ export class SpatialGestureEngine {
         this.heisenbergFrozenPtr = null;
         this.heisenbergFrozenAtMs = 0;
         this.heisenbergFreezeConsumed = false;
-        this.activeGesture = releaseTapFired ? "pinch-tap" : "idle";
-        this.activeChannel = releaseTapFired ? "select" : null;
+        const releaseToAim = immediateAim && !releaseTapFired && !rawIsPinch && canAimNow;
+        this.activeGesture = releaseTapFired ? "pinch-tap" : releaseToAim ? "point" : "idle";
+        this.activeChannel = releaseTapFired ? "select" : releaseToAim ? "aim" : null;
+        if (releaseToAim) {
+          this.lastPointer = effectivePtr;
+        }
         this.lastConnection = null;
         this.lifecycle.forceRelease();
         this.depthPokeBaseline = null;
@@ -2710,7 +2777,7 @@ export class SpatialGestureEngine {
           panDelta: { x: 0, y: 0 },
           scaleVelocity: walkZoomVel,
           headParallax: fb.headParallax,
-          gesture: releaseTapFired ? "pinch-tap" : "idle",
+          gesture: releaseTapFired ? "pinch-tap" : releaseToAim ? "point" : "idle",
           pinchStrength: 0,
           primaryTapSeq: this.primaryTapSeq,
           dismissSeq: this.dismissSeq,
@@ -2875,35 +2942,27 @@ export class SpatialGestureEngine {
     // ------------------------------------------------------------------
     // 3D. AIM / POINT (Open Hand, Relaxed Hand, or Index Ray — Zero Clash!)
     // ------------------------------------------------------------------
-    const canAimNow =
-      enabled.aim &&
-      (useNonHandAim ||
-        (bindings.aim === "index-ray"
-          ? rawIsIndexPoint
-          : bindings.aim === "palm-center"
-            ? !rawIsFist && !rawIsPinch
-            : rawIsRelaxedAim));
-
     let gesture: SpatialGestureKind = "idle";
     let armingProgress = 0;
+    const allowAimInCooldown = immediateAim && inCooldown;
 
     if (faceSelectFired) {
       gesture = "pinch-tap";
       this.activeGesture = "pinch-tap";
       this.activeChannel = "select";
       this.fsmState = "active";
-    } else if (!inCooldown && canAimNow) {
+    } else if ((!inCooldown || allowAimInCooldown) && canAimNow) {
       if (this.activeGesture !== "point") {
         if (this.armingCandidate !== "point") {
           this.armingCandidate = "point";
           this.armingSinceMs = now;
         }
-        const aimDwellMs = bindings.aim === "index-ray" ? 55 : 35;
+        const aimDwellMs = allowAimInCooldown ? 0 : bindings.aim === "index-ray" ? 55 : 35;
         const elapsed = now - (this.armingSinceMs ?? now);
         if (elapsed >= aimDwellMs) {
           this.activeGesture = "point";
           this.activeChannel = "aim";
-          this.fsmState = "active";
+          this.fsmState = allowAimInCooldown ? "cooldown" : "active";
           this.armingCandidate = null;
           this.armingSinceMs = null;
           gesture = "point";
@@ -2915,7 +2974,7 @@ export class SpatialGestureEngine {
       } else {
         gesture = "point";
         this.activeChannel = "aim";
-        this.fsmState = "active";
+        this.fsmState = allowAimInCooldown ? "cooldown" : "active";
         armingProgress = 1;
       }
     } else {
@@ -3170,7 +3229,7 @@ export class SpatialGestureEngine {
       this.dwellSinceMs = null;
     }
 
-    const showPointer = gesture !== "idle" || useNonHandAim || (canAimNow && !inCooldown);
+    const showPointer = gesture !== "idle" || useNonHandAim || (canAimNow && (!inCooldown || allowAimInCooldown));
     this.lastPointer = showPointer ? outPtr : this.lastPointer;
 
     // Emit ambient physical connection hints when approaching a Pinch, Depth Poke, Dwell, or Palm Hold!
