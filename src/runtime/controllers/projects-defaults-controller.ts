@@ -78,6 +78,7 @@ import {
   type UxProfileConfig,
 } from "../../protocol";
 import type { SpatialProjectRecipe } from "../../core/spatial-recipe";
+import type { SpatialCoordinateGraph } from "../../core/spatial-transforms";
 import type {
   SpatialTrackerServiceClient,
   SpawnProjectRequest,
@@ -205,6 +206,7 @@ export class ProjectsDefaultsController {
   public storedProjects: SpatialProjectConfigRecord[];
   public storedConfig: SpatialTrackerConfig;
   private ephemeralRecipe: SpatialProjectRecipe | null = null;
+  private sandboxProjectId: string | null = null;
   public registryVersion: number;
   public session: LabSessionState;
 
@@ -423,7 +425,9 @@ export class ProjectsDefaultsController {
     }
 
     this.sessionDirtyDiff = computeSessionDirtyDiff(this.session, this.defaults);
-    const catalog = this.standalone ? mergeModelCatalog([], {}) : [];
+    const catalog = this.standalone
+      ? mergeModelCatalog([], {})
+      : this.host.getEngines();
     const eff = computeEffectiveRuntime(
       this.session,
       this.defaults,
@@ -489,6 +493,12 @@ export class ProjectsDefaultsController {
     const prevActive = this.activeProject;
     this.storedProjects = remoteList;
     this.recomputeDerived();
+    if (this.sandboxProjectId) {
+      const updatedSandboxProj = this.projects.find((p) => p.id === this.sandboxProjectId);
+      if (updatedSandboxProj) {
+        this.ephemeralRecipe = updatedSandboxProj.recipe ?? null;
+      }
+    }
     writeStoredProjects(remoteList);
     if (
       this.session.mode === "consumer" &&
@@ -570,12 +580,21 @@ export class ProjectsDefaultsController {
     return this.ephemeralRecipe ?? this.activeProject?.recipe ?? null;
   }
 
+  get activeCoordinateGraph(): SpatialCoordinateGraph | null {
+    if (this.sandboxProjectId) {
+      const sp = this.projects.find((p) => p.id === this.sandboxProjectId);
+      if (sp?.coordinateGraph) return sp.coordinateGraph;
+    }
+    return this.activeProject?.coordinateGraph ?? null;
+  }
+
   setActiveRecipe(recipe: SpatialProjectRecipe | null): void {
     this.ephemeralRecipe = recipe;
     this.host.notify();
   }
 
   setProjectRecipe(projectId: string, recipe: SpatialProjectRecipe | null): void {
+    this.sandboxProjectId = projectId.trim().toLowerCase();
     this.ephemeralRecipe = recipe;
     this.mutateProject(
       projectId,
@@ -675,6 +694,7 @@ export class ProjectsDefaultsController {
       },
       activeStackId: project.activeStackId ?? null,
     };
+    this.sandboxProjectId = pid;
     this.ephemeralRecipe = project.recipe ?? null;
     this.syncSessionRouterImmediate(nextSession);
   }
@@ -712,7 +732,7 @@ export class ProjectsDefaultsController {
           actionShapers: this.session.calibration.actionShapers
             ? { ...this.session.calibration.actionShapers }
             : prev.actionShapers,
-          ...(this.ephemeralRecipe ? { recipe: this.ephemeralRecipe } : {}),
+          recipe: this.ephemeralRecipe ?? null,
           updatedAtMs: Math.max(Date.now(), (prev.updatedAtMs || 0) + 1),
         };
       },

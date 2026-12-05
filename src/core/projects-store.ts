@@ -32,6 +32,7 @@ import {
 } from "./defaults-store";
 import { getAllCategoryIds, getCategory, getGesturePrimitive } from "./registry";
 import type { SpatialProjectRecipe } from "./spatial-recipe";
+import type { SpatialCoordinateGraph } from "./spatial-transforms";
 import {
   DEFAULT_ACTION_SHAPERS,
   mergeActionShapers,
@@ -74,6 +75,8 @@ export interface SpatialProjectManifest {
   defaultActionShapers?: Partial<ActionShapersConfig>;
   /** Optional declarative Spatial Recipe (2D/3D zones, SignalBus chains, conditional router gates) */
   defaultRecipe?: SpatialProjectRecipe | null;
+  /** Optional bundled physical coordinate-space graph for 3D surface zones and standalone web installs */
+  defaultCoordinateGraph?: SpatialCoordinateGraph | null;
   /** Optional local workspace folder path for developer tooling & upstream proposals */
   repoPath?: string | null;
   /** Optional relative path to single-home defaults JSON (e.g. "src/tracker-project.defaults.json") */
@@ -97,6 +100,7 @@ export interface SpatialProjectManifestDefaultsSnapshot {
   defaultActionShapers?: Partial<ActionShapersConfig> | null;
   defaultInteractionConfig?: Partial<StackInteractionConfig> | null;
   defaultRecipe?: SpatialProjectRecipe | null;
+  defaultCoordinateGraph?: SpatialCoordinateGraph | null;
 }
 
 export interface SpatialProjectConfigRecord {
@@ -119,6 +123,7 @@ export interface SpatialProjectConfigRecord {
   calibrationOverrides?: Partial<SpatialCalibrationConfig> | null;
   actionShapers?: Partial<ActionShapersConfig> | null;
   recipe?: SpatialProjectRecipe | null;
+  coordinateGraph?: SpatialCoordinateGraph | null;
   activeStackId?: string | null;
   manifestDefaults?: SpatialProjectManifestDefaultsSnapshot;
   repoPath?: string | null;
@@ -221,6 +226,7 @@ export function manifestToProjectRecord(
     defaultActionShapers: manifest.defaultActionShapers ? { ...manifest.defaultActionShapers } : null,
     defaultInteractionConfig: manifest.defaultInteractionConfig ? { ...manifest.defaultInteractionConfig } : null,
     defaultRecipe: manifest.defaultRecipe ?? null,
+    defaultCoordinateGraph: manifest.defaultCoordinateGraph ?? null,
   };
 
   const bundledChanged = Boolean(
@@ -251,6 +257,7 @@ export function manifestToProjectRecord(
       calibrationOverrides: manifest.defaultCalibration ? { ...manifest.defaultCalibration } : null,
       actionShapers: manifest.defaultActionShapers ? { ...manifest.defaultActionShapers } : null,
       ...(manifest.defaultRecipe ? { recipe: manifest.defaultRecipe } : {}),
+      ...(manifest.defaultCoordinateGraph ? { coordinateGraph: manifest.defaultCoordinateGraph } : {}),
       activeStackId: manifest.defaultStackId ?? null,
       manifestDefaults: manifestSnapshot,
       ...(manifest.repoPath ? { repoPath: manifest.repoPath } : {}),
@@ -299,6 +306,9 @@ export function manifestToProjectRecord(
     actions: mergedActions,
     actionBindings: mergedBindings,
     ...(!existing.recipe && manifest.defaultRecipe ? { recipe: manifest.defaultRecipe } : {}),
+    ...(!existing.coordinateGraph && manifest.defaultCoordinateGraph
+      ? { coordinateGraph: manifest.defaultCoordinateGraph }
+      : {}),
     manifestDefaults: manifestSnapshot,
     repoPath: manifest.repoPath ?? existing.repoPath ?? null,
     defaultsPath: manifest.defaultsPath ?? existing.defaultsPath ?? null,
@@ -383,8 +393,27 @@ export function resolveProjectRuntime(
         enabled = false;
         enabledCats.delete(catId);
       } else if (typeof prodVal === "string" && prodVal.trim()) {
-        primaryId = prodVal.trim();
-        modelSource = "production-override";
+        const cleanProd = prodVal.trim();
+        const isBrowserCapable =
+          cleanProd.startsWith("browser:") ||
+          catalog.some((e) => e.id === cleanProd && e.location === "browser");
+        if (isBrowserCapable) {
+          primaryId = cleanProd;
+          modelSource = "production-override";
+        } else if (fallbackId && fallbackId.startsWith("browser:")) {
+          primaryId = fallbackId;
+        } else {
+          const readyBrowser = catalog.find(
+            (e) => e.modality === catId && e.available && e.location === "browser",
+          );
+          if (readyBrowser) {
+            fallbackId = readyBrowser.id;
+            primaryId = readyBrowser.id;
+          } else {
+            enabled = false;
+            enabledCats.delete(catId);
+          }
+        }
       } else if (primaryId.startsWith("backend:")) {
         if (fallbackId && fallbackId.startsWith("browser:")) {
           primaryId = fallbackId;
@@ -638,6 +667,8 @@ export function resetProjectRecordPure(
     calibrationOverrides: md.defaultCalibration ? { ...md.defaultCalibration } : null,
     actionShapers: md.defaultActionShapers ? { ...md.defaultActionShapers } : null,
     interactionConfig: md.defaultInteractionConfig ? { ...md.defaultInteractionConfig } : null,
+    recipe: md.defaultRecipe ?? null,
+    coordinateGraph: md.defaultCoordinateGraph ?? null,
     updatedAtMs: Math.max(nowMs, (project.updatedAtMs || 0) + 1),
   };
 }

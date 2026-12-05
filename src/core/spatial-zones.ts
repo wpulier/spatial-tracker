@@ -13,6 +13,7 @@
  */
 
 import type { SpatialFrame, Vec2, Vec3 } from "../protocol";
+import { getPoseRigSchema } from "../processors/pose-rig-schema";
 import {
   projectWorldToSurfaceUv,
   type SpatialCoordinateGraph,
@@ -159,6 +160,35 @@ function approxWorldFromNorm2D(
   };
 }
 
+/**
+ * Distinguishes MediaPipe's hand/hip-local `worldLandmarks` (centroid near `(0,0,0)` with small
+ * radius) from room-world 3D coordinates (calibrated rig space where `y` is height above floor
+ * and `z` is room depth). Prevents feeding hand-local `(0,0,0)` directly into room surfaces.
+ */
+function isLocalCenteredLandmarks(
+  worldLandmarks: readonly Vec3[] | undefined,
+  maxRadiusM: number,
+): boolean {
+  if (!worldLandmarks || worldLandmarks.length === 0) return false;
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  let maxAbs = 0;
+  let count = 0;
+  for (const lm of worldLandmarks) {
+    if (!lm || !Number.isFinite(lm.x) || !Number.isFinite(lm.y) || !Number.isFinite(lm.z)) continue;
+    sx += lm.x;
+    sy += lm.y;
+    sz += lm.z;
+    const m = Math.max(Math.abs(lm.x), Math.abs(lm.y), Math.abs(lm.z));
+    if (m > maxAbs) maxAbs = m;
+    count += 1;
+  }
+  if (count === 0) return false;
+  const centroidDist = Math.hypot(sx / count, sy / count, sz / count);
+  return centroidDist < 0.08 && maxAbs < maxRadiusM;
+}
+
 function extractTargetPoints(
   frame: SpatialFrame,
   targets: readonly SpatialZoneTarget[],
@@ -181,12 +211,14 @@ function extractTargetPoints(
     for (let i = 0; i < (frame.hands?.length ?? 0); i++) {
       const hand = frame.hands[i];
       const baseKey = `hand:${hand.handedness || i}:${hand.id || i}`;
+      const handWorldIsLocal = isLocalCenteredLandmarks(hand.worldLandmarks, 0.28);
       if (want.has("hand-index")) {
         const lm8 = hand.landmarks?.[8];
         const pt = hand.indexTip ?? lm8;
         if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+          const rawW3 = !handWorldIsLocal ? hand.worldLandmarks?.[8] : undefined;
           const w3 =
-            hand.worldLandmarks?.[8] ??
+            rawW3 ??
             (coordGraph ? approxWorldFromNorm2D(pt, fallbackDepthM, coordGraph) : null);
           out.push({ entityKey: `${baseKey}:idx`, p2d: { x: pt.x, y: pt.y }, worldM: w3 });
         }
@@ -194,8 +226,9 @@ function extractTargetPoints(
       if (want.has("hand-palm")) {
         const pt = hand.palmCenter ?? hand.landmarks?.[9] ?? hand.landmarks?.[0];
         if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+          const rawW3 = !handWorldIsLocal ? hand.worldLandmarks?.[9] : undefined;
           const w3 =
-            hand.worldLandmarks?.[9] ??
+            rawW3 ??
             (coordGraph ? approxWorldFromNorm2D(pt, fallbackDepthM, coordGraph) : null);
           out.push({ entityKey: `${baseKey}:palm`, p2d: { x: pt.x, y: pt.y }, worldM: w3 });
         }
@@ -206,16 +239,28 @@ function extractTargetPoints(
   if (want.has("pose-wrist")) {
     const poses = frame.poses && frame.poses.length > 0 ? frame.poses : frame.pose ? [frame.pose] : [];
     for (let pIdx = 0; pIdx < poses.length; pIdx++) {
-      const lms = poses[pIdx]?.landmarks;
-      if (!lms || lms.length < 11) continue;
-      const isBlaze = lms.length >= 25;
-      const wristIndices = isBlaze ? [15, 16] : [9, 10];
+      const pose = poses[pIdx];
+      const lms = pose?.landmarks;
+      if (!lms || lms.length === 0) continue;
+      const rig = getPoseRigSchema(pose.rigFormat);
+      const wristIndices = [rig.leftWrist, rig.rightWrist];
+      const poseWorldIsLocal = isLocalCenteredLandmarks(pose.worldLandmarks, 1.1);
+      const rootM = pose.rootMeters;
       for (const wi of wristIndices) {
         const w = lms[wi];
         if (w && Number.isFinite(w.x) && Number.isFinite(w.y)) {
-          const w3 =
-            poses[pIdx]?.worldLandmarks?.[wi] ??
-            (coordGraph ? approxWorldFromNorm2D(w, fallbackDepthM, coordGraph) : null);
+          const rawW3 = pose.worldLandmarks?.[wi];
+          let w3: Vec3 | null = null;
+          if (rawW3 && Number.isFinite(rawW3.x) && Number.isFinite(rawW3.y) && Number.isFinite(rawW3.z)) {
+            if (!poseWorldIsLocal) {
+              w3 = rawW3;
+            } else if (rootM && Number.isFinite(rootM.x) && Number.isFinite(rootM.y) && Number.isFinite(rootM.z)) {
+              w3 = { x: rootM.x + rawW3.x, y: rootM.y + rawW3.y, z: rootM.z + rawW3.z };
+            }
+          }
+          if (!w3 && coordGraph) {
+            w3 = approxWorldFromNorm2D(w, fallbackDepthM, coordGraph);
+          }
           out.push({ entityKey: `pose:${pIdx}:wrist:${wi}`, p2d: { x: w.x, y: w.y }, worldM: w3 });
         }
       }
@@ -227,8 +272,13 @@ function extractTargetPoints(
     for (let fIdx = 0; fIdx < faces.length; fIdx++) {
       const f = faces[fIdx];
       const box = f?.bbox;
-      if (box && Number.isFinite(box.x) && Number.isFinite(box.y)) {
-        const pt = { x: box.x + box.w * 0.5, y: box.y + box.h * 0.5 };
+      const pt =
+        box && Number.isFinite(box.x) && Number.isFinite(box.y)
+          ? { x: box.x + box.w * 0.5, y: box.y + box.h * 0.5 }
+          : f?.center && Number.isFinite(f.center.x) && Number.isFinite(f.center.y)
+            ? { x: f.center.x, y: f.center.y }
+            : null;
+      if (pt) {
         out.push({
           entityKey: `face:${f.subjectTrackId ?? fIdx}`,
           p2d: pt,
@@ -246,8 +296,11 @@ function extractTargetPoints(
         continue;
       }
       const pt = { x: obj.bbox.x + obj.bbox.w * 0.5, y: obj.bbox.y + obj.bbox.h * 0.5 };
+      const entityKey = obj.trackId
+        ? `obj:${obj.trackId}`
+        : `obj:${String(obj.label || "anon").trim().toLowerCase()}#${oIdx}`;
       out.push({
-        entityKey: `obj:${obj.trackId || obj.label || oIdx}`,
+        entityKey,
         p2d: pt,
         worldM: coordGraph ? approxWorldFromNorm2D(pt, fallbackDepthM, coordGraph) : null,
       });
@@ -334,10 +387,17 @@ export class SpatialZoneEvaluator {
           }
           mem.prevPositions.set(pt.entityKey, pt.p2d);
         }
-        // Drop disappeared entities so re-entry from afar never creates phantom teleport crossings
+        // Drop disappeared entities so re-entry from afar never creates phantom teleport crossings,
+        // and prune expired cooldown entries so `lastCrossAtMsByEntity` cannot grow unboundedly.
         for (const k of Array.from(mem.prevPositions.keys())) {
           if (!seenKeys.has(k)) {
             mem.prevPositions.delete(k);
+          }
+        }
+        const staleCooldownMs = Math.max(cooldownMs * 2, 10_000);
+        for (const [k, lastAt] of Array.from(mem.lastCrossAtMsByEntity.entries())) {
+          if (!seenKeys.has(k) && nowMs - lastAt > staleCooldownMs) {
+            mem.lastCrossAtMsByEntity.delete(k);
           }
         }
       } else if (z.kind === "surface-3d") {

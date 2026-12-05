@@ -181,7 +181,11 @@ export function SpatialTrackerStudio({
         tracker.enterStackGym(gymTarget.stackId);
       }
     } else if (tab === "sandbox") {
-      tracker.enterSandbox();
+      if (focusedProjectId) {
+        tracker.enterProjectSandbox(focusedProjectId);
+      } else {
+        tracker.enterSandbox();
+      }
     } else if (tab === "compare") {
       tracker.selectDynamicCompareSuite(compareTarget.kind, compareTarget.targetId);
     } else if (tab === "powering") {
@@ -369,8 +373,10 @@ export function SpatialTrackerStudio({
         seed={forkModalSeed}
         onClose={() => setForkModalOpen(false)}
         onOpenProjectContext={(pid) => {
-          handleSelectProjectContext(pid);
-          handleTabChange("sandbox");
+          const cleanId = pid.trim().toLowerCase();
+          handleSelectProjectContext(cleanId);
+          setActiveTab("sandbox");
+          tracker.enterProjectSandbox(cleanId);
         }}
       />
 

@@ -947,6 +947,10 @@ class PerceptionRouter:
                 updated["modelParamOverrides"] = merged_mp
                 if merged_prod:
                     updated["productionModels"] = merged_prod
+                if not updated.get("recipe") and isinstance(manifest.get("defaultRecipe"), dict):
+                    updated["recipe"] = dict(manifest["defaultRecipe"])
+                if not updated.get("coordinateGraph") and isinstance(manifest.get("defaultCoordinateGraph"), dict):
+                    updated["coordinateGraph"] = dict(manifest["defaultCoordinateGraph"])
                 updated["manifestDefaults"] = manifest_snapshot
                 updated["lastSeenAtMs"] = now_ms
                 changed_persisted = (
@@ -1127,6 +1131,8 @@ class PerceptionRouter:
                 "interactionConfig",
                 "calibrationOverrides",
                 "actionShapers",
+                "recipe",
+                "coordinateGraph",
                 "activeStackId",
             ):
                 if key in override_patch:
@@ -1162,10 +1168,20 @@ class PerceptionRouter:
         out_doc["activeStackId"] = merged_proj.get("activeStackId")
         if isinstance(merged_proj.get("interactionConfig"), dict):
             out_doc["interactionConfig"] = dict(merged_proj["interactionConfig"])
+        elif "interactionConfig" in merged_proj and merged_proj["interactionConfig"] is None:
+            out_doc.pop("interactionConfig", None)
         if isinstance(merged_proj.get("calibrationOverrides"), dict):
             out_doc["calibrationOverrides"] = dict(merged_proj["calibrationOverrides"])
+        elif "calibrationOverrides" in merged_proj and merged_proj["calibrationOverrides"] is None:
+            out_doc.pop("calibrationOverrides", None)
         if isinstance(merged_proj.get("actionShapers"), dict):
             out_doc["actionShapers"] = dict(merged_proj["actionShapers"])
+        elif "actionShapers" in merged_proj and merged_proj["actionShapers"] is None:
+            out_doc.pop("actionShapers", None)
+        if isinstance(merged_proj.get("coordinateGraph"), dict):
+            out_doc["coordinateGraph"] = dict(merged_proj["coordinateGraph"])
+        elif "coordinateGraph" in merged_proj and merged_proj["coordinateGraph"] is None:
+            out_doc.pop("coordinateGraph", None)
         if isinstance(merged_proj.get("recipe"), dict):
             out_doc["recipe"] = dict(merged_proj["recipe"])
         elif "recipe" in merged_proj and merged_proj["recipe"] is None:
@@ -1312,6 +1328,10 @@ class PerceptionRouter:
             updated["interactionConfig"] = disk_doc.get("interactionConfig") if isinstance(disk_doc.get("interactionConfig"), dict) else None
             updated["calibrationOverrides"] = disk_doc.get("calibrationOverrides") if isinstance(disk_doc.get("calibrationOverrides"), dict) else None
             updated["actionShapers"] = disk_doc.get("actionShapers") if isinstance(disk_doc.get("actionShapers"), dict) else None
+            if isinstance(disk_doc.get("coordinateGraph"), dict):
+                updated["coordinateGraph"] = dict(disk_doc["coordinateGraph"])
+            else:
+                updated.pop("coordinateGraph", None)
             if isinstance(disk_doc.get("recipe"), dict):
                 updated["recipe"] = dict(disk_doc["recipe"])
             else:

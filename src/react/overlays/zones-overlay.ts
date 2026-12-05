@@ -68,7 +68,7 @@ export const zonesOverlayPlugin: OverlayRendererPlugin = {
         ctx.lineWidth = z.crossedThisFrame ? 3.5 : 2.25;
         ctx.stroke();
 
-        // Direction arrow along normal at midpoint
+        // Direction arrow(s) along normal at midpoint
         const mx = (ax + bx) * 0.5;
         const my = (ay + by) * 0.5;
         const dx = bx - ax;
@@ -76,15 +76,18 @@ export const zonesOverlayPlugin: OverlayRendererPlugin = {
         const len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len;
         const ny = dx / len;
-        const dirSign = z.direction === "negative" ? -1 : 1;
-        const tipX = mx + nx * 16 * dirSign;
-        const tipY = my + ny * 16 * dirSign;
-        ctx.beginPath();
-        ctx.moveTo(mx, my);
-        ctx.lineTo(tipX, tipY);
+        const dirSigns: number[] =
+          z.direction === "positive" ? [1] : z.direction === "negative" ? [-1] : [1, -1];
         ctx.strokeStyle = "#f8fafc";
         ctx.lineWidth = 1.5;
-        ctx.stroke();
+        for (const dirSign of dirSigns) {
+          const tipX = mx + nx * 16 * dirSign;
+          const tipY = my + ny * 16 * dirSign;
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+        }
 
         if (!compact) {
           const badge = `${z.label || z.id} · ×${z.crossCount}`;

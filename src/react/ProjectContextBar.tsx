@@ -151,14 +151,21 @@ export function ProjectContextBar({
   const mountedRef = useRef(true);
   const clipReqSeqRef = useRef(0);
   const clipAbortRef = useRef<AbortController | null>(null);
+  const syncReqSeqRef = useRef(0);
+  const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clipReqSeqRef.current += 1;
+      syncReqSeqRef.current += 1;
       clipAbortRef.current?.abort();
       clipAbortRef.current = null;
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -239,9 +246,15 @@ export function ProjectContextBar({
   // Clear transient conflict/notices and cancel in-flight clip loads when switching project
   useEffect(() => {
     clipReqSeqRef.current += 1;
+    syncReqSeqRef.current += 1;
     clipAbortRef.current?.abort();
     clipAbortRef.current = null;
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
     setLoadingClip(false);
+    setSyncBusy(false);
     setConflict(null);
     setSyncNotice(null);
     setSyncError(null);
@@ -347,7 +360,19 @@ export function ProjectContextBar({
     }
   };
 
+  const scheduleNoticeClear = (expectedText: string, delayMs: number) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      if (!mountedRef.current) return;
+      setSyncNotice((prev) => (prev === expectedText ? null : prev));
+    }, delayMs);
+  };
+
   const handleSaveToRepo = async (force = false) => {
+    const reqSeq = ++syncReqSeqRef.current;
     setSyncBusy(true);
     setSyncError(null);
     setSyncNotice(null);
@@ -356,34 +381,43 @@ export function ProjectContextBar({
         expectedBundledHash: force ? undefined : (project.bundledHash ?? undefined),
         force,
       });
+      if (!mountedRef.current || syncReqSeqRef.current !== reqSeq) return;
       if (res.ok) {
         setConflict(null);
-        setSyncNotice(`Synced (${(res.bundledHash ?? "").slice(0, 14)})`);
-        window.setTimeout(() => setSyncNotice((prev) => (prev?.startsWith("Synced") ? null : prev)), 3200);
+        const msg = `Synced (${(res.bundledHash ?? "").slice(0, 14)})`;
+        setSyncNotice(msg);
+        scheduleNoticeClear(msg, 3200);
       } else if (res.conflict || res.status === 409) {
         setConflict(res);
       } else {
         setSyncError(res.error ?? "Failed to write defaults file");
       }
     } finally {
-      setSyncBusy(false);
+      if (mountedRef.current && syncReqSeqRef.current === reqSeq) {
+        setSyncBusy(false);
+      }
     }
   };
 
   const handleReloadFromDisk = async () => {
+    const reqSeq = ++syncReqSeqRef.current;
     setSyncBusy(true);
     setSyncError(null);
     try {
       const res = await tracker.reloadProjectDefaultsFromRepo(project.id);
+      if (!mountedRef.current || syncReqSeqRef.current !== reqSeq) return;
       if (res.ok) {
         setConflict(null);
-        setSyncNotice("Reloaded from disk");
-        window.setTimeout(() => setSyncNotice((prev) => (prev === "Reloaded from disk" ? null : prev)), 2600);
+        const msg = "Reloaded from disk";
+        setSyncNotice(msg);
+        scheduleNoticeClear(msg, 2600);
       } else {
         setSyncError(res.error ?? "Failed to reload defaults from disk");
       }
     } finally {
-      setSyncBusy(false);
+      if (mountedRef.current && syncReqSeqRef.current === reqSeq) {
+        setSyncBusy(false);
+      }
     }
   };
 

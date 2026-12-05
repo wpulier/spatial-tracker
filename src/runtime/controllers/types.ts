@@ -434,7 +434,11 @@ export interface TrackerStoreActions {
   setOperatorLockMode: (mode: OperatorLockMode) => void;
   pinSubject: (trackId: string | null) => void;
   installBackendModel: (key: string) => Promise<{ ok: boolean; error?: string }>;
-  queryVlm: (prompt?: string, explicitEngineId?: string) => Promise<void>;
+  queryVlm: (
+    prompt?: string,
+    explicitEngineId?: string,
+    opts?: { onDemandOnly?: boolean },
+  ) => Promise<void>;
   queryGrounding: (prompt?: string, explicitEngineId?: string) => Promise<void>;
   reverseGroundAt: (nx: number, ny: number, explicitEngineId?: string) => Promise<void>;
   setObjectExemplar: (bbox: [number, number, number, number] | null, label?: string) => Promise<boolean>;

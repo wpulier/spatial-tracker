@@ -149,6 +149,41 @@ class ProjectSpawnEndpointTests(unittest.TestCase):
         self.assertEqual(st_dup, 409, dup_res)
         self.assertTrue(dup_res.get("conflict"))
 
+    def test_spawn_blocks_cli_flag_injection_and_register_strips_remote_repo_path(self) -> None:
+        escaped = self.root / "pwned-outside"
+        st, data = self._req(
+            "POST",
+            "/api/projects/spawn",
+            {
+                "slug": "safe-app",
+                "name": f"--dir={escaped}",
+                "description": "--force",
+                "noGit": True,
+                "noSymlink": True,
+            },
+            headers={"Origin": "http://127.0.0.1:8770", "X-SpatialTracker": "control"},
+        )
+        self.assertEqual(st, 200, data)
+        self.assertFalse(escaped.exists(), "CLI arg injection must never write outside spawn_parent")
+        self.assertTrue((self.spawn_parent / "safe-app" / "package.json").is_file())
+
+        # Non-loopback origin cannot retarget repoPath/defaultsPath via /api/projects/register
+        st_reg, reg_res = self._req(
+            "POST",
+            "/api/projects/register",
+            {
+                "id": "remote-app",
+                "name": "Remote App",
+                "categories": ["hands"],
+                "repoPath": "/etc",
+                "defaultsPath": "passwd",
+            },
+            headers={"Origin": "https://attacker.vercel.app"},
+        )
+        self.assertEqual(st_reg, 200, reg_res)
+        self.assertIsNone(reg_res["project"].get("repoPath"))
+        self.assertIsNone(reg_res["project"].get("defaultsPath"))
+
 
 if __name__ == "__main__":
     unittest.main()

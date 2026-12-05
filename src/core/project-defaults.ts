@@ -196,6 +196,7 @@ export function manifestFromDefaults(
     ...(defaultCalibration ? { defaultCalibration } : {}),
     ...(defaultActionShapers ? { defaultActionShapers } : {}),
     ...(defaults.recipe ? { defaultRecipe: defaults.recipe } : {}),
+    ...(defaults.coordinateGraph ? { defaultCoordinateGraph: defaults.coordinateGraph } : {}),
     bundledHash,
     ...(meta.repoPath ? { repoPath: meta.repoPath } : {}),
     ...(meta.defaultsPath ? { defaultsPath: meta.defaultsPath } : {}),
@@ -262,7 +263,11 @@ export function projectRecordToDefaultsFile(
     ...(project.calibrationOverrides
       ? { calibrationOverrides: { ...project.calibrationOverrides } }
       : {}),
-    ...(existing?.coordinateGraph ? { coordinateGraph: existing.coordinateGraph } : {}),
+    ...(project.coordinateGraph
+      ? { coordinateGraph: project.coordinateGraph }
+      : existing?.coordinateGraph
+        ? { coordinateGraph: existing.coordinateGraph }
+        : {}),
     ...(project.recipe ? { recipe: project.recipe } : existing?.recipe ? { recipe: existing.recipe } : {}),
     ...(existing?.zoomCurvePreset ? { zoomCurvePreset: existing.zoomCurvePreset } : {}),
     ...(project.actionShapers ? { actionShapers: { ...project.actionShapers } } : {}),

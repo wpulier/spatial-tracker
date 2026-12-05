@@ -35,7 +35,7 @@ const PROJECT_BLUEPRINTS = {
   },
   "tabletop-zones": {
     categories: ["hands", "objects"],
-    models: { hands: "backend:apple-vision-hands", objects: "backend:yoloe-26s" },
+    models: { hands: "backend:apple-vision-hands", objects: "backend:yoloe-26" },
     productionModels: { hands: "browser:mediapipe-hands", objects: null },
     actions: [],
     optionalSubpaths: [],
@@ -93,8 +93,8 @@ const PROJECT_BLUEPRINTS = {
     },
     productionModels: {
       hands: "browser:mediapipe-hands",
-      depth: "browser:depth-anything-v2",
-      segmentation: "browser:mediapipe-selfie-seg",
+      depth: "browser:depth-anything-webgpu",
+      segmentation: "browser:rmbg-webgpu",
     },
     actions: ["aim"],
     optionalSubpaths: ["/gpu"],
@@ -111,12 +111,12 @@ const PROJECT_BLUEPRINTS = {
     models: {
       pose: "backend:apple-vision-body3d",
       hands: "browser:mediapipe-hands",
-      face: "browser:mediapipe-facemesh",
+      face: "browser:mediapipe-face",
     },
     productionModels: {
       pose: "browser:mediapipe-holistic",
       hands: "browser:mediapipe-hands",
-      face: "browser:mediapipe-facemesh",
+      face: "browser:mediapipe-face",
     },
     actions: [],
     optionalSubpaths: ["/avatar"],
@@ -229,6 +229,32 @@ function parseRecipeJsonOption(raw) {
   throw new Error(`Recipe JSON file not found: ${trimmed}`);
 }
 
+const VALUE_FLAGS = new Set([
+  "slug",
+  "name",
+  "description",
+  "template",
+  "blueprint",
+  "recipe-json",
+  "production-models",
+  "runtime-mode",
+  "dir",
+  "port",
+  "categories",
+  "models",
+  "actions",
+  "sdk",
+  "hub-url",
+]);
+
+function escapeHtmlText(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function parseArgs(argv) {
   const flags = {};
   const positional = [];
@@ -245,6 +271,15 @@ function parseArgs(argv) {
       continue;
     }
     const next = argv[i + 1];
+    if (VALUE_FLAGS.has(key)) {
+      if (next !== undefined) {
+        flags[key] = next;
+        i += 1;
+      } else {
+        flags[key] = "";
+      }
+      continue;
+    }
     if (!next || next.startsWith("--")) {
       flags[key] = true;
     } else {
@@ -652,6 +687,12 @@ function buildViteReactFiles(cfg) {
   const studyId = `${cfg.categories.slice(0, 2).join("-")}-baseline`;
   const hasHands = cfg.categories.includes("hands");
   const hasPose = cfg.categories.includes("pose");
+  const hasObjects = cfg.categories.includes("objects");
+  const hasRecipe = Boolean(cfg.recipe && ((cfg.recipe.zones?.length ?? 0) > 0 || (cfg.recipe.routerGates?.length ?? 0) > 0));
+  const usesGpu = Array.isArray(cfg.optionalSubpaths) && cfg.optionalSubpaths.includes("/gpu");
+  const usesAvatar = Array.isArray(cfg.optionalSubpaths) && cfg.optionalSubpaths.includes("/avatar");
+  const safeHtmlName = escapeHtmlText(cfg.name);
+  const initials = (cfg.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2) || "ST").toUpperCase();
 
   files.set(
     ".gitignore",
@@ -688,12 +729,19 @@ dist/
           "lucide-react": "^0.511.0",
           react: "^19.3.1",
           "react-dom": "^19.3.1",
+          ...(usesAvatar
+            ? {
+                "@pixiv/three-vrm": "^3.4.0",
+                three: "^0.175.0",
+              }
+            : {}),
         },
         devDependencies: {
           "@tailwindcss/postcss": "^4.1.0",
           "@types/node": "^22.15.0",
           "@types/react": "^19.1.0",
           "@types/react-dom": "^19.1.0",
+          ...(usesAvatar ? { "@types/three": "^0.175.0" } : {}),
           tailwindcss: "^4.1.0",
           typescript: "^5.8.3",
           vite: "^7.3.8",
@@ -773,7 +821,7 @@ export default defineConfig({
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${cfg.name} — Spatial Tracker Starter</title>
+    <title>${safeHtmlName} — Spatial Tracker Starter</title>
   </head>
   <body class="bg-[#07090F] text-white antialiased">
     <div id="root"></div>
@@ -823,7 +871,7 @@ import PROJECT_DEFAULTS from "./tracker-project.defaults.json";
  * promotion (\`--promote-run\`) share a single source of truth.
  */
 export const PROJECT_MANIFEST: SpatialProjectManifest = manifestFromDefaults(
-  PROJECT_DEFAULTS as ProjectDefaultsFile,
+  PROJECT_DEFAULTS as unknown as ProjectDefaultsFile,
   {
     name: ${JSON.stringify(cfg.name)},
     description: ${JSON.stringify(cfg.description)},
@@ -854,7 +902,7 @@ export function resolveTrackerRuntimeMode(): {
   mode: TrackerRuntimeMode;
   serviceUrl: string | null;
 } {
-  const defaultMode: "hybrid" | "standalone" | "local" = ${JSON.stringify(cfg.runtimeMode || "hybrid")};
+  const defaultMode = ${JSON.stringify(cfg.runtimeMode || "hybrid")} as "hybrid" | "standalone" | "local";
   if (typeof window === "undefined") {
     return defaultMode === "standalone"
       ? { mode: "standalone", serviceUrl: null }
@@ -944,8 +992,11 @@ export interface LiveFrameTelemetry {
   pose: PoseTelemetrySnapshot | null;
   poseCount: number;
   objectsCount: number;
+  objectLabels: string[];
   hasDepth: boolean;
   hasFace: boolean;
+  zones: Array<{ id: string; label: string; inside: boolean; dwellMs: number; crossCount: number }>;
+  recipeSignals: Record<string, number>;
 }
 
 export const EMPTY_LIVE_TELEMETRY: LiveFrameTelemetry = {
@@ -955,8 +1006,11 @@ export const EMPTY_LIVE_TELEMETRY: LiveFrameTelemetry = {
   pose: null,
   poseCount: 0,
   objectsCount: 0,
+  objectLabels: [],
   hasDepth: false,
   hasFace: false,
+  zones: [],
+  recipeSignals: {},
 };
 
 /**
@@ -996,8 +1050,17 @@ export function extractFrameTelemetry(frame: SpatialFrame): LiveFrameTelemetry {
     pose,
     poseCount: frame.poses?.length ?? (p ? 1 : 0),
     objectsCount: frame.objects?.length ?? 0,
+    objectLabels: (frame.objects ?? []).slice(0, 6).map((o) => o.label),
     hasDepth: Boolean(frame.depth),
     hasFace: Boolean(frame.face),
+    zones: Object.values(frame.zones ?? {}).map((z) => ({
+      id: z.id,
+      label: z.label || z.id,
+      inside: z.inside,
+      dwellMs: z.dwellMs,
+      crossCount: z.crossCount,
+    })),
+    recipeSignals: frame.recipeSignals ? { ...frame.recipeSignals } : {},
   };
 }
 `,
@@ -1010,8 +1073,8 @@ import { createEmptySpatialFrame } from "@spatial-tracker/sdk/provider";
 import { PROJECT_MANIFEST } from "../project-manifest";
 import { extractFrameTelemetry } from "./frame-telemetry";
 
-describe("${cfg.name} starter telemetry & manifest", () => {
-  it("exports a valid SpatialProjectManifest bound to ${cfg.id}", () => {
+describe(${JSON.stringify(`${cfg.name} starter telemetry & manifest`)}, () => {
+  it(${JSON.stringify(`exports a valid SpatialProjectManifest bound to ${cfg.id}`)}, () => {
     expect(PROJECT_MANIFEST.id).toBe(${JSON.stringify(cfg.id)});
     expect(PROJECT_MANIFEST.categories).toEqual(${JSON.stringify(cfg.categories)});
     expect(PROJECT_MANIFEST.defaultsPath).toBe("src/tracker-project.defaults.json");
@@ -1069,8 +1132,8 @@ import {
   useSpatialTrackerActions,
   useStackHealth,
 } from "@spatial-tracker/sdk/provider";
-import { SpatialOverlayCanvas, TrackerServiceBadge } from "@spatial-tracker/sdk/overlay";
-import { useSessionRecorder, type SpatialOverlayCaptureRefs } from "@spatial-tracker/sdk/capture";
+import { ${usesAvatar ? "" : "SpatialOverlayCanvas, "}TrackerServiceBadge } from "@spatial-tracker/sdk/overlay";
+import { useSessionRecorder, type SpatialOverlayCaptureRefs } from "@spatial-tracker/sdk/capture";${usesAvatar ? `\nimport { AvatarMirror3DStage } from "@spatial-tracker/sdk/avatar";` : ""}${usesGpu ? `\nimport type { TextureBankSlot } from "@spatial-tracker/sdk/gpu";` : ""}
 import PROJECT_DEFAULTS from "./tracker-project.defaults.json";
 import { PROJECT_MANIFEST } from "./project-manifest";
 import {
@@ -1101,11 +1164,9 @@ export function App() {
       projectId: PROJECT_MANIFEST.id,
       surface: "main",
       study: STARTER_STUDY_ID,
-      mirrorX: tracker.config.calibration.mirrorX,
-      sourceKind: tracker.config.sourceKind,
       recipe: PROJECT_DEFAULTS,
     }),
-  });
+  });${usesGpu ? `\n  const gpuSlots: TextureBankSlot[] = [${[cfg.categories.includes("depth") ? `"depth"` : null, cfg.categories.includes("segmentation") ? `"segAlpha"` : null, cfg.categories.includes("motion") ? `"flow"` : null].filter(Boolean).join(", ")}];` : ""}
 
   // Throttled 12 Hz UI telemetry mirror; real app loops should subscribe directly to tracker.channel (60 fps, 0 re-renders).
   useEffect(() => {
@@ -1132,12 +1193,12 @@ export function App() {
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0B0F1A]/90 px-5 py-3 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400/15 text-[13px] font-bold text-emerald-300 ring-1 ring-emerald-400/30">
-            ${cfg.name.slice(0, 2).toUpperCase()}
+            {${JSON.stringify(initials)}}
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-[14px] font-semibold tracking-tight text-white">
-                ${cfg.name}
+                {${JSON.stringify(cfg.name)}}
               </h1>
               <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-white/60">
                 Tracker Starter
@@ -1148,7 +1209,7 @@ export function App() {
                 </span>
               )}
             </div>
-            <p className="text-[11.5px] text-white/45">${cfg.description}</p>
+            <p className="text-[11.5px] text-white/45">{${JSON.stringify(cfg.description)}}</p>
           </div>
         </div>
 
@@ -1184,7 +1245,12 @@ export function App() {
 
           <button
             type="button"
-            disabled={!tracker.running || recorder.saving}
+            disabled={!tracker.running || recorder.saving || tracker.isStandalone}
+            title={
+              tracker.isStandalone
+                ? "Connect local Hub (:8770) to record QA clips"
+                : "Record a QA study clip to the local Vault"
+            }
             onClick={() => void (recorder.recording ? recorder.stop() : recorder.start())}
             className={\`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 \${
               recorder.recording
@@ -1215,7 +1281,13 @@ export function App() {
       <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         {/* Primary Live Perception Stage */}
         <section className="flex flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0F1A]">
-          <div className="relative aspect-video w-full bg-[#06070A]">
+          <div className="relative aspect-video w-full bg-[#06070A]">${usesAvatar ? `
+            <AvatarMirror3DStage
+              channel={tracker.channel}
+              serviceUrl={tracker.serviceUrl || undefined}
+              mirrorX={tracker.config.calibration.mirrorX}
+              className="h-full w-full"
+            />` : `
             <SpatialOverlayCanvas
               channel={tracker.channel}
               videoStream={tracker.videoStream}
@@ -1226,7 +1298,7 @@ export function App() {
               mirrorX={tracker.config.calibration.mirrorX}
               captureRefs={captureRefs}
               className="h-full w-full"
-            />
+            />`}
 
             {!tracker.running && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#07090F]/75 p-6 text-center backdrop-blur-sm">
@@ -1370,6 +1442,54 @@ ${hasHands ? `
               </div>
             )}
           </div>
+` : ""}${hasRecipe || hasObjects ? `
+          {/* Declarative Spatial Zones & Signals */}
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0B0F1A] p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[12px] font-semibold uppercase tracking-wider text-white/50">
+                Recipe &amp; Zones
+              </h2>
+              <span className="font-mono text-[11px] text-emerald-300">
+                {telemetry.zones.length} zones · {telemetry.objectsCount} obj
+              </span>
+            </div>
+            <div className="mt-2 space-y-1.5 font-mono text-[11px]">
+              {telemetry.zones.map((z) => (
+                <div
+                  key={z.id}
+                  className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.025] px-2.5 py-1.5"
+                >
+                  <span className="truncate text-white/80">{z.label}</span>
+                  <span className={z.inside ? "text-emerald-300" : "text-white/45"}>
+                    {z.inside ? \`IN \${(z.dwellMs / 1000).toFixed(1)}s\` : \`×\${z.crossCount}\`}
+                  </span>
+                </div>
+              ))}
+              {Object.entries(telemetry.recipeSignals).map(([k, v]) => (
+                <div key={k} className="flex items-center justify-between text-[10.5px] text-sky-200/85">
+                  <span className="truncate">{k}</span>
+                  <span>{v.toFixed(2)}</span>
+                </div>
+              ))}
+              {telemetry.objectLabels.length > 0 && (
+                <div className="text-[10.5px] text-amber-200/80">
+                  objects: {telemetry.objectLabels.join(", ")}
+                </div>
+              )}
+            </div>
+          </div>
+` : ""}${usesGpu ? `
+          {/* Opt-in @spatial-tracker/sdk/gpu Texture Bank */}
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0B0F1A] p-4 text-[11.5px]">
+            <div className="font-semibold uppercase tracking-wider text-white/50">
+              GPU Fields <code className="font-mono text-[10.5px] normal-case text-emerald-300">/gpu</code>
+            </div>
+            <p className="mt-1 text-white/55">
+              Wired for zero-copy WebGL2 texture upload ({gpuSlots.join(", ") || "depth"}) via{" "}
+              <code className="text-sky-200">SpatialGpuPipeline</code> &amp;{" "}
+              <code className="text-sky-200">tracker.channel.getFieldBank()</code>.
+            </p>
+          </div>
 ` : ""}
           {/* Next Steps Card for App Developer */}
           <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 text-[11.5px] leading-relaxed text-white/55">
@@ -1459,7 +1579,7 @@ function buildNextJsFiles(cfg) {
     `import { manifestFromDefaults, type ProjectDefaultsFile } from "@spatial-tracker/sdk/provider";
 import DEFAULTS from "./tracker-project.defaults.json";
 
-export const PROJECT_MANIFEST = manifestFromDefaults(DEFAULTS as ProjectDefaultsFile, {
+export const PROJECT_MANIFEST = manifestFromDefaults(DEFAULTS as unknown as ProjectDefaultsFile, {
   name: ${JSON.stringify(cfg.name)},
   description: ${JSON.stringify(cfg.description)},
   launchPath: "/",

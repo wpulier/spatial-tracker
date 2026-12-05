@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import {
   getProjectEffectiveCategories,
   resolveModelForProject,
+  type ResolvedProjectModel,
   type SpatialProjectConfigRecord,
 } from "../core/projects-store";
 import { getCategory, getModelDisplayName, getModelsForCategory } from "../core/registry";
@@ -84,6 +85,7 @@ export function resolveStackHealthSnapshots(params: {
   sourceKind: TrackerSourceKind;
   running: boolean;
   serviceConnected: boolean;
+  isStandalone?: boolean;
 }): StackLaneHealthSnapshot[] {
   const {
     categories,
@@ -95,20 +97,22 @@ export function resolveStackHealthSnapshots(params: {
     sourceKind,
     running,
     serviceConnected,
+    isStandalone = false,
   } = params;
 
   return categories.map((categoryId) => {
     const label = getCategory(categoryId)?.shortName ?? categoryId;
-    const resolved = project
-      ? resolveModelForProject(defaults, project, categoryId)
-      : {
-          modelId:
-            router[categoryId]?.primaryEngineId ??
-            defaults.categoryDefaults[categoryId] ??
-            getCategory(categoryId)?.defaultModelId ??
-            "",
-          source: "tracker-default" as const,
-        };
+    const resolved =
+      isStandalone || !project
+        ? {
+            modelId:
+              router[categoryId]?.primaryEngineId ??
+              defaults.categoryDefaults[categoryId] ??
+              getCategory(categoryId)?.defaultModelId ??
+              "",
+            source: (isStandalone ? "production-override" : "tracker-default") as ResolvedProjectModel["source"],
+          }
+        : resolveModelForProject(defaults, project, categoryId);
     const requestedModelId = resolved.modelId;
     const requestedModelName = getModelDisplayName(requestedModelId, engines);
     const status = routingStatus[categoryId];
@@ -190,12 +194,18 @@ export function useStackHealth(categories?: readonly CategoryId[]): StackLaneHea
   const tracker = useSpatialTracker();
   const effectiveCategories = useMemo<readonly CategoryId[]>(() => {
     if (categories && categories.length > 0) return categories;
+    if (tracker.isStandalone) {
+      const enabled = Object.entries(tracker.config.router)
+        .filter(([, slot]) => Boolean(slot?.enabled))
+        .map(([cat]) => cat as CategoryId);
+      if (enabled.length > 0) return enabled;
+    }
     if (tracker.activeProject) return getProjectEffectiveCategories(tracker.activeProject);
     const enabled = Object.entries(tracker.config.router)
       .filter(([, slot]) => Boolean(slot?.enabled))
       .map(([cat]) => cat as CategoryId);
     return enabled.length > 0 ? enabled : ["hands"];
-  }, [categories, tracker.activeProject, tracker.config.router]);
+  }, [categories, tracker.isStandalone, tracker.activeProject, tracker.config.router]);
 
   return useMemo(
     () =>
@@ -209,6 +219,7 @@ export function useStackHealth(categories?: readonly CategoryId[]): StackLaneHea
         sourceKind: tracker.config.sourceKind,
         running: tracker.running,
         serviceConnected: tracker.serviceConnected,
+        isStandalone: tracker.isStandalone,
       }),
     [
       effectiveCategories,
@@ -220,6 +231,7 @@ export function useStackHealth(categories?: readonly CategoryId[]): StackLaneHea
       tracker.config.sourceKind,
       tracker.running,
       tracker.serviceConnected,
+      tracker.isStandalone,
     ],
   );
 }

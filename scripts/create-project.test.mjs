@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { scaffoldProject } from "./create-project.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("scaffoldProject generates a complete vite-react multi-modality consumer repo", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "st-scaffold-vite-"));
@@ -146,7 +150,98 @@ test("scaffoldProject supports --blueprint, --recipe-json, productionModels, and
       hands: "browser:mediapipe-hands",
       objects: null,
     });
+    assert.equal(defaults.modelOverrides.objects, "backend:yoloe-26");
     assert.equal(defaults.recipe.zones[0].id, "custom-box");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scaffoldProject handles special JSX characters, /gpu & /avatar blueprints, and valid TS casts", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "st-scaffold-blueprints-"));
+  try {
+    const avatarDir = path.join(tmp, "mirror-3d");
+    const resAvatar = await scaffoldProject({
+      slug: "mirror-3d",
+      name: 'Mirror "A" & <B>',
+      description: '3D Avatar {Test} & "Mirror"',
+      blueprint: "avatar-mirror-3d",
+      dir: avatarDir,
+      noGit: true,
+      noSymlink: true,
+    });
+    assert.equal(resAvatar.ok, true);
+    const avatarPkg = JSON.parse(fs.readFileSync(path.join(avatarDir, "package.json"), "utf8"));
+    assert.ok(avatarPkg.dependencies.three, "avatar blueprint must include three");
+    assert.ok(avatarPkg.dependencies["@pixiv/three-vrm"], "avatar blueprint must include three-vrm");
+    const avatarDefaults = JSON.parse(
+      fs.readFileSync(path.join(avatarDir, "src/tracker-project.defaults.json"), "utf8"),
+    );
+    assert.equal(avatarDefaults.modelOverrides.face, "browser:mediapipe-face");
+    const avatarApp = fs.readFileSync(path.join(avatarDir, "src/App.tsx"), "utf8");
+    assert.match(avatarApp, /AvatarMirror3DStage/);
+    assert.doesNotMatch(avatarApp, /mirrorX:\s*tracker\.config\.calibration\.mirrorX,\s*\n\s*sourceKind:/);
+    assert.match(avatarApp, /tracker\.isStandalone/);
+    const avatarHtml = fs.readFileSync(path.join(avatarDir, "index.html"), "utf8");
+    assert.match(avatarHtml, /&amp;/);
+    assert.match(avatarHtml, /&lt;B&gt;/);
+    const manifestTs = fs.readFileSync(path.join(avatarDir, "src/project-manifest.ts"), "utf8");
+    assert.match(manifestTs, /as unknown as ProjectDefaultsFile/);
+
+    const gpuDir = path.join(tmp, "relight-ar");
+    const resGpu = await scaffoldProject({
+      slug: "relight-ar",
+      blueprint: "relight-depth-ar",
+      dir: gpuDir,
+      noGit: true,
+      noSymlink: true,
+    });
+    assert.equal(resGpu.ok, true);
+    const gpuDefaults = JSON.parse(
+      fs.readFileSync(path.join(gpuDir, "src/tracker-project.defaults.json"), "utf8"),
+    );
+    assert.equal(gpuDefaults.productionModels.depth, "browser:depth-anything-webgpu");
+    assert.equal(gpuDefaults.productionModels.segmentation, "browser:rmbg-webgpu");
+    const gpuApp = fs.readFileSync(path.join(gpuDir, "src/App.tsx"), "utf8");
+    assert.match(gpuApp, /@spatial-tracker\/sdk\/gpu/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scaffoldProject vite-react output passes strict tsc --noEmit across blueprints", async () => {
+  const tscBin = path.join(REPO_ROOT, "node_modules", ".bin", "tsc");
+  if (!fs.existsSync(tscBin)) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "st-scaffold-tsc-"));
+  try {
+    for (const bp of [
+      "hand-ui-cursor",
+      "tabletop-zones",
+      "relight-depth-ar",
+      "flow-reactive-gpu",
+      "avatar-mirror-3d",
+      "projector-multiwall",
+    ]) {
+      const dir = path.join(tmp, bp);
+      await scaffoldProject({
+        slug: bp,
+        name: `Smoke "A" & <${bp}>`,
+        description: `Compiled {check} & "${bp}"`,
+        blueprint: bp,
+        dir,
+        noGit: true,
+        noSymlink: true,
+      });
+      fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(dir, "node_modules"), "dir");
+      const tsconfigPath = path.join(dir, "tsconfig.json");
+      const tsconfig = JSON.parse(fs.readFileSync(tsconfigPath, "utf8"));
+      tsconfig.compilerOptions.paths = {
+        "@spatial-tracker/sdk": [path.join(REPO_ROOT, "src/index.ts")],
+        "@spatial-tracker/sdk/*": [path.join(REPO_ROOT, "src/*.ts")],
+      };
+      fs.writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2));
+      execFileSync(tscBin, ["--noEmit", "-p", tsconfigPath], { stdio: "pipe" });
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -61,7 +61,7 @@ export const PROJECT_BLUEPRINTS: readonly SpatialProjectBlueprint[] = [
     categories: ["hands", "objects"],
     modelOverrides: {
       hands: "backend:apple-vision-hands",
-      objects: "backend:yoloe-26s",
+      objects: "backend:yoloe-26",
     },
     productionModels: {
       hands: "browser:mediapipe-hands",
@@ -129,8 +129,8 @@ export const PROJECT_BLUEPRINTS: readonly SpatialProjectBlueprint[] = [
     },
     productionModels: {
       hands: "browser:mediapipe-hands",
-      depth: "browser:depth-anything-v2",
-      segmentation: "browser:mediapipe-selfie-seg",
+      depth: "browser:depth-anything-webgpu",
+      segmentation: "browser:rmbg-webgpu",
     },
     actions: ["aim"],
     optionalSubpaths: ["/gpu"],
@@ -165,12 +165,12 @@ export const PROJECT_BLUEPRINTS: readonly SpatialProjectBlueprint[] = [
     modelOverrides: {
       pose: "backend:apple-vision-body3d",
       hands: "browser:mediapipe-hands",
-      face: "browser:mediapipe-facemesh",
+      face: "browser:mediapipe-face",
     },
     productionModels: {
       pose: "browser:mediapipe-holistic",
       hands: "browser:mediapipe-hands",
-      face: "browser:mediapipe-facemesh",
+      face: "browser:mediapipe-face",
     },
     actions: [],
     optionalSubpaths: ["/avatar"],
