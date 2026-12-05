@@ -1049,6 +1049,7 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   const negDismissWindows = windows.filter((w) => String(w.kind).toLowerCase() === "negative_dismiss");
   const gestureWindows = windows.filter((w) => ["pinch", "double_pinch"].includes(String(w.kind).toLowerCase()));
   const restWindows = windows.filter((w) => String(w.kind).toLowerCase() === "rest");
+  const unclearWindows = windows.filter((w) => String(w.kind).toLowerCase() === "unclear");
   const bystanderWindows = windows.filter((w) =>
     ["bystander_wave", "bystander_present"].includes(String(w.kind).toLowerCase()),
   );
@@ -1059,6 +1060,7 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
       ? eventsDoc._halfBounds
       : null;
   const inHalf = (t) => !halfBounds || (t >= halfBounds[0] - 1e-6 && t <= halfBounds[1] + 1e-6);
+  const inUnclear = (t) => unclearWindows.some((w) => t >= w.startSec - 1e-6 && t <= w.endSec + 1e-6);
 
   // 1. Symmetric Select Matching (hits + misses + phantoms + selects that accidentally panned)
   const matchedSelectEventIdx = new Set();
@@ -1085,7 +1087,7 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   const selectExpected = selectWindows.length;
   const selectMisses = Math.max(0, selectExpected - selectHits);
   const unmatchedSelectEvents = actual.selectEvents.filter((_, i) => !matchedSelectEventIdx.has(i));
-  const phantomSelects = unmatchedSelectEvents.filter((ev) => inHalf(ev.tSec)).length;
+  const phantomSelects = unmatchedSelectEvents.filter((ev) => inHalf(ev.tSec) && !inUnclear(ev.tSec)).length;
 
   // Selects that fired during or at the release of a labelled drag (never matched to a select window).
   const selectsDuringDrags = unmatchedSelectEvents.filter((ev) =>
@@ -1106,7 +1108,7 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   }
   const dismissExpected = dismissWindows.length;
   const dismissMisses = Math.max(0, dismissExpected - dismissHits);
-  const phantomDismisses = actual.deselectEvents.filter((ev, i) => !matchedDismissEventIdx.has(i) && inHalf(ev.tSec)).length;
+  const phantomDismisses = actual.deselectEvents.filter((ev, i) => !matchedDismissEventIdx.has(i) && inHalf(ev.tSec) && !inUnclear(ev.tSec)).length;
 
   // 3. Active Gesture Window Matching:
   //    - drag: MUST enter real pan (`grab-pan`), NOT merely a held pinch (`pinch-tap`)
