@@ -238,4 +238,74 @@ describe("3-Lane Stacking Scheduler & Per-Modality Epoch Cache", () => {
     expect(merged.routingStatus.thermal?.framesFromModel).toBe(1);
     expect(merged.routingStatus.thermal?.state).toBe("live");
   });
+
+  it("schedules custom-detector/custom-fewshot on backend lanes and preserves sidecar customOutputs alongside built-in lanes", () => {
+    const cfg: SpatialTrackerConfig = {
+      ...DEFAULT_TRACKER_CONFIG,
+      router: {
+        ...DEFAULT_TRACKER_CONFIG.router,
+        hands: {
+          enabled: true,
+          primaryEngineId: "backend:apple-vision-hands",
+          fallbackEngineId: "browser:mediapipe-hands",
+          compareEngineId: null,
+        },
+        objects: {
+          enabled: true,
+          primaryEngineId: "custom-detector:desk-props",
+          fallbackEngineId: null,
+          compareEngineId: null,
+        },
+      },
+    };
+    const lanes = classifyBackendTasksByLane(cfg, {
+      extraCatalog: [
+        {
+          id: "custom-detector:desk-props",
+          modality: "objects",
+          label: "Desk Props (Custom Detector)",
+          shortLabel: "Desk Props",
+          runtime: "onnx",
+          location: "backend",
+          available: true,
+          status: "ready",
+          statusDetail: "Ready",
+          lane: "fast-60hz",
+          backendTask: "objects",
+          notes: "Custom ONNX detector",
+        },
+      ],
+    });
+    expect(lanes.fast.modalities).toContain("objects");
+    expect(lanes.fast.engines.objects).toBe("custom-detector:desk-props");
+
+    const cache = new BackendModalityCache();
+    const ep = cache.snapshotEpochs(["hands"]);
+    cache.applyLaneResponse(
+      ["hands"],
+      ep,
+      1200,
+      {
+        ok: true,
+        activeEngines: { hands: "backend:apple-vision-hands" },
+        hands: [],
+        customOutputs: {
+          "custom-temporal:snap-v1": {
+            engineId: "custom-temporal:snap-v1",
+            label: "snap",
+            scalar: 0.93,
+            labels: ["snap"],
+            raw: { activeEvent: "snap", confidence: 0.93, eventSeq: 2, probs: { idle: 0.07, snap: 0.93 } },
+          },
+        },
+        timingsMs: { "backend:apple-vision-hands": 4.2, "custom-temporal:snap-v1": 0.4 },
+      },
+      1000,
+    );
+
+    const merged = cache.buildMergedSnapshot(cfg, 1050)!;
+    expect(merged.customOutputs?.["custom-temporal:snap-v1"]?.label).toBe("snap");
+    expect(merged.customOutputs?.["custom-temporal:snap-v1"]?.scalar).toBeCloseTo(0.93);
+    expect(merged.timingsMs["custom-temporal:snap-v1"]).toBeCloseTo(0.4);
+  });
 });

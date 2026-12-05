@@ -78,6 +78,39 @@ class EngineTapeReaderTests(unittest.TestCase):
                 self.assertNotIn("pose", frames[1])
                 self.assertAlmostEqual(frames[1]["hands"][0]["landmarks"][0]["x"], 0.55, places=4)
 
+    def test_load_clip_sequence_converts_ms_timestamps_and_joins_live_trace_video_time(self) -> None:
+        from trainer.tape_reader import load_clip_sequence
+
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "clip-ms"
+            cdir.mkdir()
+            # Real engine_tape writes `t` in ms (e.g. performance.now() = 12000..12066)
+            tape_lines = [
+                json.dumps({"k": "tape", "format": "spatial-engine-tape", "v": 1, "meta": {}}),
+                json.dumps({"k": "u", "i": 0, "t": 12000.0, "a": {"timestampMs": 12000, "hands": []}}),
+                json.dumps({"k": "u", "i": 1, "t": 12033.3, "a": {"timestampMs": 12033, "hands": []}}),
+                json.dumps({"k": "u", "i": 2, "t": 12066.7, "a": {"timestampMs": 12067, "hands": []}}),
+            ]
+            (cdir / "engine_tape.jsonl").write_text("\n".join(tape_lines) + "\n", encoding="utf-8")
+
+            # Case 1: Without live_trace, ms-scale t normalizes to relative seconds (~0.0, ~0.033, ~0.067)
+            frames_no_trace = load_clip_sequence(cdir)
+            self.assertEqual(len(frames_no_trace), 3)
+            self.assertAlmostEqual(frames_no_trace[0]["videoTimeSec"], 0.0, places=3)
+            self.assertAlmostEqual(frames_no_trace[1]["videoTimeSec"], 0.0333, places=3)
+            self.assertLess(frames_no_trace[-1]["videoTimeSec"], 1.0)
+
+            # Case 2: With live_trace.jsonl engineTick -> videoTimeSec, exact video time wins!
+            trace_lines = [
+                json.dumps({"engineTick": 0, "videoTimeSec": 2.10}),
+                json.dumps({"engineTick": 1, "videoTimeSec": 2.133}),
+                json.dumps({"engineTick": 2, "videoTimeSec": 2.167}),
+            ]
+            (cdir / "live_trace.jsonl").write_text("\n".join(trace_lines) + "\n", encoding="utf-8")
+            frames_joined = load_clip_sequence(cdir)
+            self.assertAlmostEqual(frames_joined[0]["videoTimeSec"], 2.10, places=3)
+            self.assertAlmostEqual(frames_joined[2]["videoTimeSec"], 2.167, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

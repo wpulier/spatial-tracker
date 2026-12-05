@@ -7,6 +7,7 @@ import type {
   RoutingUnavailableKind,
 } from "../protocol";
 import { getModelRuntimeTag } from "../core/registry";
+import { hasCustomBrowserBundle, isBackendEngineId } from "../core/engine-id";
 
 const ROUTER_UNREACHABLE_RE =
   /failed to fetch|load failed|networkerror|err_connection|econnrefused|fetch failed|connection refused|router.*offline|router.*not running|the internet connection appears to be offline/i;
@@ -74,7 +75,7 @@ export function getUnavailablePresentation(
   opts?: { serviceConnected?: boolean; localSupported?: boolean },
 ): UnavailablePresentation {
   const rawReason = status?.reason ?? status?.lastError ?? "";
-  const isBackend = Boolean(status?.requestedModelId?.startsWith("backend:"));
+  const isBackend = isBackendEngineId(status?.requestedModelId);
   const kind: RoutingUnavailableKind =
     status?.unavailableKind ??
     (isBackend && (opts?.serviceConnected === false || isRouterUnreachableMessage(rawReason))
@@ -228,6 +229,8 @@ export class ModelSwitchController {
     backendAvailableIds?: ReadonlySet<string>;
     /** Modalities sleeping at 0% GPU because an active Spatial Recipe gate has not woken them yet */
     gatedSleepCategories?: ReadonlySet<CategoryId>;
+    /** Effective per-model parameters (recognizes standalone custom ONNX bundles with `bundleUrl`) */
+    modelParams?: Record<string, Record<string, unknown>> | null;
   }): Record<string, CategoryRoutingStatus> {
     const {
       router,
@@ -242,6 +245,7 @@ export class ModelSwitchController {
       backendOnline,
       backendAvailableIds,
       gatedSleepCategories,
+      modelParams,
     } = params;
 
     const out: Record<string, CategoryRoutingStatus> = {};
@@ -309,7 +313,8 @@ export class ModelSwitchController {
           srcStatus.state === "switching")
       ) {
         if (srcStatus.state === "unavailable") {
-          const isBackendReq = requested.startsWith("backend:");
+          const isBackendReq =
+            isBackendEngineId(requested) && !hasCustomBrowserBundle(requested, modelParams);
           const rawReason = srcStatus.reason ?? srcStatus.lastError ?? "";
           let unavailableKind: RoutingUnavailableKind | undefined = srcStatus.unavailableKind;
           let reason = srcStatus.reason;
@@ -397,7 +402,8 @@ export class ModelSwitchController {
       }
 
       // 5. No frame produced yet after swap: determine whether on-demand vs warming vs unavailable
-      const isBackendModel = requested.startsWith("backend:");
+      const isBackendModel =
+        isBackendEngineId(requested) && !hasCustomBrowserBundle(requested, modelParams);
       const isKnownAvailable = !isBackendModel
         ? true
         : backendOnline && (!backendAvailableIds || backendAvailableIds.has(requested));

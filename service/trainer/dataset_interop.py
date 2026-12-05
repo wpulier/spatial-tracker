@@ -301,16 +301,32 @@ def inspect_onnx_contract_isolated(onnx_path: Path) -> dict[str, Any]:
         raise ValueError("Uploaded ONNX file is empty or unreadable")
 
     probe_code = """
-import json, sys
+import ast, json, sys
 p = sys.argv[1]
 try:
     import onnxruntime as ort
     sess = ort.InferenceSession(p, providers=["CPUExecutionProvider"])
     ins = [{"name": i.name, "shape": [x if isinstance(x, int) else -1 for x in i.shape]} for i in sess.get_inputs()]
     outs = [{"name": o.name, "shape": [x if isinstance(x, int) else -1 for x in o.shape]} for o in sess.get_outputs()]
-    print(json.dumps({"ok": True, "verifiedBy": "onnxruntime", "inputs": ins, "outputs": outs}))
+    meta_map = {}
+    try:
+        meta_map = dict(sess.get_modelmeta().custom_metadata_map or {})
+    except Exception:
+        meta_map = {}
+    names = []
+    raw_names = meta_map.get("names")
+    if isinstance(raw_names, str) and raw_names.strip():
+        try:
+            parsed = ast.literal_eval(raw_names)
+            if isinstance(parsed, dict):
+                names = [str(v) for _, v in sorted(parsed.items(), key=lambda kv: int(kv[0]))]
+            elif isinstance(parsed, (list, tuple)):
+                names = [str(v) for v in parsed]
+        except Exception:
+            pass
+    print(json.dumps({"ok": True, "verifiedBy": "onnxruntime", "inputs": ins, "outputs": outs, "metadataNames": names}))
 except ImportError:
-    print(json.dumps({"ok": True, "verifiedBy": "header-only", "inputs": [], "outputs": []}))
+    print(json.dumps({"ok": True, "verifiedBy": "header-only", "inputs": [], "outputs": [], "metadataNames": []}))
 except Exception as exc:
     print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
 """
@@ -336,12 +352,18 @@ except Exception as exc:
         if isinstance(h_dim, int) and h_dim >= 64:
             inferred_size = h_dim
 
+    has_masks = False
+    if len(outputs) >= 2:
+        sh1 = outputs[1].get("shape") or []
+        if len(sh1) == 4 and sh1[1] == 32:
+            has_masks = True
+
     inferred_format = "yolo-e2e"
     if len(outputs) >= 2 and any((o.get("shape") or [0])[-1] == 4 for o in outputs):
         inferred_format = "rf-detr"
     elif outputs:
         sh = outputs[0].get("shape") or []
-        if len(sh) >= 2 and sh[-1] == 6:
+        if len(sh) >= 2 and (sh[-1] == 6 or (has_masks and sh[-1] == 38)):
             inferred_format = "yolo-e2e"
         elif len(sh) == 3:
             inferred_format = "yolo-v8"
@@ -352,6 +374,8 @@ except Exception as exc:
         "outputs": outputs,
         "inferredInputSize": inferred_size,
         "inferredOutputFormat": inferred_format,
+        "hasMasks": has_masks,
+        "metadataNames": [str(n) for n in (info.get("metadataNames") or []) if str(n).strip()],
     }
 
 
@@ -369,8 +393,6 @@ def import_external_onnx_detector(
     if not onnx_bytes or len(onnx_bytes) < 32:
         raise ValueError("ONNX binary payload is empty or invalid")
     clean_classes = [str(c).strip() for c in classes if str(c).strip()]
-    if not clean_classes:
-        raise ValueError("At least one class label is required when importing an ONNX detector")
 
     pid = sanitize_slug(project_id, "studio")
     slug = sanitize_slug(f"{pid}-{model_name}", "imported-detector")[:48]
@@ -386,6 +408,12 @@ def import_external_onnx_detector(
     except Exception:
         onnx_path.unlink(missing_ok=True)
         raise
+
+    if not clean_classes and contract.get("metadataNames"):
+        clean_classes = list(contract["metadataNames"])
+    if not clean_classes:
+        onnx_path.unlink(missing_ok=True)
+        raise ValueError("At least one class label is required when importing an ONNX detector (none found in ONNX metadata)")
 
     eff_format = (
         contract["inferredOutputFormat"]
@@ -406,7 +434,7 @@ def import_external_onnx_detector(
         "classes": clean_classes,
         "inputSize": eff_size,
         "outputFormat": eff_format,
-        "hasMasks": False,
+        "hasMasks": bool(contract.get("hasMasks")),
         "onnxPath": str(onnx_path),
         "metaPath": str(meta_path),
         "sizeBytes": len(onnx_bytes),

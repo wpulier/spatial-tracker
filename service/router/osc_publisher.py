@@ -228,6 +228,36 @@ def extract_raw_signals_from_frame(frame: dict[str, Any] | None) -> dict[str, fl
         if fid is not None:
             out["timing.sourceFrameId"] = fid
 
+    # Custom trained / external category outputs (`custom.<slug>.*`)
+    custom_outputs = frame.get("customOutputs")
+    if isinstance(custom_outputs, dict):
+        for cid, co in custom_outputs.items():
+            if not isinstance(cid, str) or not cid or not isinstance(co, dict):
+                continue
+            slug = cid.split(":", 1)[1] if ":" in cid else cid
+            slug = slug.strip()
+            if not slug:
+                continue
+            sc = _finite_float(co.get("scalar"))
+            if sc is not None:
+                out[f"custom.{slug}.confidence"] = sc
+            raw = co.get("raw") if isinstance(co.get("raw"), dict) else None
+            if raw is not None:
+                probs = raw.get("probs") if isinstance(raw.get("probs"), dict) else raw.get("probabilities")
+                if isinstance(probs, dict):
+                    for cls_name, pv in probs.items():
+                        fv = _finite_float(pv)
+                        if fv is not None and isinstance(cls_name, str) and cls_name.strip():
+                            out[f"custom.{slug}.{cls_name.strip()}"] = fv
+                conf = _finite_float(raw.get("confidence"))
+                if conf is not None:
+                    out[f"custom.{slug}.confidence"] = conf
+                active_ev = raw.get("activeEvent")
+                out[f"custom.{slug}.active"] = 1.0 if active_ev else 0.0
+                ev_seq = _finite_float(raw.get("eventSeq"))
+                if ev_seq is not None:
+                    out[f"custom.{slug}.eventSeq"] = ev_seq
+
     return out
 
 

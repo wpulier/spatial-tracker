@@ -117,12 +117,14 @@ class _ManagedWorkerPool:
         idle_ttl_sec: float,
         max_workers: int,
         python_executable: str | None = None,
+        data_dir: Path | None = None,
     ) -> None:
         self.pool_name = pool_name
         self.default_timeout = default_timeout
         self.idle_ttl_sec = idle_ttl_sec
         self.max_workers = max_workers
         self.python_executable = python_executable or sys.executable
+        self.data_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else None
 
         self._lifecycle_lock = threading.Lock()
         self._req_id_lock = threading.Lock()
@@ -260,6 +262,8 @@ class _ManagedWorkerPool:
                 env["PYTHONUNBUFFERED"] = "1"
                 env["SPATIAL_TRACKER_WORKER_MODE"] = "inproc"
                 env["SPATIAL_TRACKER_WORKER_SUBPROCESS"] = "1"
+                if self.data_dir is not None:
+                    env["SPATIAL_TRACKER_DATA_DIR"] = str(self.data_dir)
 
                 proc = subprocess.Popen(
                     [
@@ -512,19 +516,23 @@ class MlWorkerSupervisor:
         heavy_timeout: float = 45.0,
         realtime_idle_ttl: float = 240.0,
         heavy_idle_ttl: float = 120.0,
+        data_dir: Path | None = None,
     ) -> None:
+        self.data_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else None
         self.pools: dict[str, _ManagedWorkerPool] = {
             "realtime": _ManagedWorkerPool(
                 "realtime",
                 default_timeout=realtime_timeout,
                 idle_ttl_sec=realtime_idle_ttl,
                 max_workers=4,
+                data_dir=self.data_dir,
             ),
             "heavy": _ManagedWorkerPool(
                 "heavy",
                 default_timeout=heavy_timeout,
                 idle_ttl_sec=heavy_idle_ttl,
                 max_workers=2,
+                data_dir=self.data_dir,
             ),
         }
         self._reaper_stop = threading.Event()

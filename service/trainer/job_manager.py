@@ -107,16 +107,57 @@ class TrainerJobManager:
         if self._data_dir is not None:
             env["SPATIAL_TRACKER_DATA_DIR"] = str(self._data_dir)
 
-        proc = subprocess.Popen(
-            [self._python, str(WORKER_SCRIPT), "--job-file", str(spec_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            env=env,
-        )
+        try:
+            proc = subprocess.Popen(
+                [self._python, str(WORKER_SCRIPT), "--job-file", str(spec_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                env=env,
+            )
+        except Exception as exc:
+            try:
+                spec_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            with self._lock:
+                j = self._jobs.get(job_id)
+                if j is not None:
+                    j["status"] = "failed"
+                    j["error"] = f"Failed to spawn trainer worker: {exc}"
+                    j["updatedAtMs"] = int(time.time() * 1000)
+                if self._active_job_id == job_id:
+                    self._active_job_id = None
+                    self._active_proc = None
+            return {"ok": False, "status": 500, "error": f"Failed to spawn trainer worker: {exc}"}
+
+        cancel_immediately = False
         with self._lock:
-            self._active_proc = proc
+            j = self._jobs.get(job_id)
+            if j is not None and j["status"] == "cancelled":
+                cancel_immediately = True
+            else:
+                self._active_proc = proc
+
+        if cancel_immediately:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                spec_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            with self._lock:
+                if self._active_job_id == job_id:
+                    self._active_job_id = None
+                    self._active_proc = None
+            return {"ok": True, "status": 200, "job": dict(self._jobs[job_id])}
 
         self._broadcast(
             {
@@ -140,6 +181,22 @@ class TrainerJobManager:
 
     def _watch_worker(self, job_id: str, proc: subprocess.Popen[str], spec_path: Path) -> None:
         final_event_seen = False
+        stderr_chunks: list[str] = []
+
+        # Drain stderr concurrently so verbose PyTorch/MPS/Ultralytics logs >64 KB can never deadlock the pipe!
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            try:
+                for line in proc.stderr:
+                    stderr_chunks.append(line)
+                    if len(stderr_chunks) > 120:
+                        del stderr_chunks[:60]
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True, name=f"trainer-stderr-{job_id}")
+        stderr_thread.start()
         try:
             if proc.stdout is not None:
                 for raw_line in proc.stdout:
@@ -159,73 +216,78 @@ class TrainerJobManager:
                             j = self._jobs.get(job_id)
                             if j is not None and j["status"] == "running":
                                 j["epoch"] = msg.get("epoch", j["epoch"])
-                                j["totalEpochs"] = msg.get("totalEpochs", j["totalEpochs"])
+                                j["totalEpochs"] = msg.get("totalEpochs", msg.get("epochs", j["totalEpochs"]))
                                 j["progress"] = msg.get("progress", j["progress"])
+                                if "phase" in msg:
+                                    j["phase"] = msg.get("phase")
                                 j["loss"] = msg.get("loss")
                                 j["valF1"] = msg.get("valF1")
-                                j["valAcc"] = msg.get("valAcc")
+                                j["valAcc"] = msg.get("valAcc", msg.get("accuracy"))
                                 j["updatedAtMs"] = now_ms
                         self._broadcast(
                             {
                                 "type": "trainer.progress",
                                 "jobId": job_id,
+                                "phase": msg.get("phase"),
                                 "epoch": msg.get("epoch"),
-                                "totalEpochs": msg.get("totalEpochs"),
+                                "totalEpochs": msg.get("totalEpochs", msg.get("epochs")),
                                 "progress": msg.get("progress"),
                                 "loss": msg.get("loss"),
                                 "valF1": msg.get("valF1"),
-                                "valAcc": msg.get("valAcc"),
+                                "valAcc": msg.get("valAcc", msg.get("accuracy")),
                                 "updatedAtMs": now_ms,
                             }
                         )
                     elif ev == "completed":
                         final_event_seen = True
                         result = msg.get("result")
+                        should_emit = False
                         with self._lock:
                             j = self._jobs.get(job_id)
-                            if j is not None:
+                            if j is not None and j["status"] != "cancelled":
                                 j["status"] = "completed"
                                 j["progress"] = 1.0
                                 j["result"] = result
                                 j["updatedAtMs"] = now_ms
-                        if self._on_models_changed_cb is not None:
-                            try:
-                                self._on_models_changed_cb()
-                            except Exception:
-                                pass
-                        self._broadcast(
-                            {
-                                "type": "trainer.completed",
-                                "jobId": job_id,
-                                "result": result,
-                                "updatedAtMs": now_ms,
-                            }
-                        )
+                                should_emit = True
+                        if should_emit:
+                            if self._on_models_changed_cb is not None:
+                                try:
+                                    self._on_models_changed_cb()
+                                except Exception:
+                                    pass
+                            self._broadcast(
+                                {
+                                    "type": "trainer.completed",
+                                    "jobId": job_id,
+                                    "result": result,
+                                    "updatedAtMs": now_ms,
+                                }
+                            )
                     elif ev == "failed":
                         final_event_seen = True
                         err = str(msg.get("error") or "Training failed")
+                        should_emit = False
                         with self._lock:
                             j = self._jobs.get(job_id)
                             if j is not None and j["status"] != "cancelled":
                                 j["status"] = "failed"
                                 j["error"] = err
                                 j["updatedAtMs"] = now_ms
-                        self._broadcast(
-                            {
-                                "type": "trainer.failed",
-                                "jobId": job_id,
-                                "error": err,
-                                "updatedAtMs": now_ms,
-                            }
-                        )
+                                should_emit = True
+                        if should_emit:
+                            self._broadcast(
+                                {
+                                    "type": "trainer.failed",
+                                    "jobId": job_id,
+                                    "error": err,
+                                    "updatedAtMs": now_ms,
+                                }
+                            )
 
             rc = proc.wait(timeout=5.0)
-            stderr_tail = ""
-            if proc.stderr is not None:
-                try:
-                    stderr_tail = proc.stderr.read()[-800:]
-                except Exception:
-                    pass
+            stderr_thread.join(timeout=1.5)
+            stderr_tail = "".join(stderr_chunks)[-800:]
             if not final_event_seen:
                 now_ms = int(time.time() * 1000)
                 with self._lock:
@@ -267,12 +329,14 @@ class TrainerJobManager:
             j = self._jobs.get(job_id)
             if j is None:
                 return {"ok": False, "status": 404, "error": f"Unknown jobId: {job_id}"}
-            proc = self._active_proc if self._active_job_id == job_id else None
-            if proc is None:
+            if j["status"] != "running":
                 return {"ok": True, "status": 200, "job": dict(j)}
             j["status"] = "cancelled"
             j["error"] = "Cancelled by user"
             j["updatedAtMs"] = int(time.time() * 1000)
+            proc = self._active_proc if self._active_job_id == job_id else None
+            if proc is None:
+                return {"ok": True, "status": 200, "job": dict(j)}
 
         try:
             proc.send_signal(signal.SIGTERM)

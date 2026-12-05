@@ -221,14 +221,18 @@ export function decodeCustomDetectorOutputs(
     return toObjects(cands.sort((a, b) => b.score - a.score).slice(0, maxDet));
   }
 
-  // `yolo-v8` / `yolo11`: `[1, 4+C, N]` (channel-first) or `[1, N, 4+C]` (row-major)
+  // `yolo-v8` / `yolo11` / `yolo-seg`: `[1, 4+C(+32), N]` (channel-first) or `[1, N, 4+C(+32)]` (row-major)
   const d1 = dims[dims.length - 2] ?? 0;
   const d2 = dims[dims.length - 1] ?? 0;
-  const expectedAttr = 4 + Math.max(1, opts.classes.length);
+  const hasSegProtos = outputs.length >= 2 && outputs[1].dims.length === 4;
+  const expectedAttr = 4 + Math.max(1, opts.classes.length) + (hasSegProtos ? 32 : 0);
   const channelFirst = d1 === expectedAttr && d2 !== expectedAttr ? true : d2 === expectedAttr ? false : d1 < d2;
   const numBoxes = channelFirst ? d2 : d1;
   const numAttrs = channelFirst ? d1 : d2;
   if (numAttrs < 5 || numBoxes <= 0) return [];
+  const rawClassAttrs = hasSegProtos && numAttrs > 36 ? numAttrs - 4 - 32 : numAttrs - 4;
+  const numCls = opts.classes.length > 0 ? Math.min(opts.classes.length, rawClassAttrs) : rawClassAttrs;
+  if (numCls <= 0) return [];
 
   const readVal = (boxIdx: number, attrIdx: number): number =>
     channelFirst ? Number(data[attrIdx * numBoxes + boxIdx] ?? 0) : Number(data[boxIdx * numAttrs + attrIdx] ?? 0);
@@ -246,7 +250,7 @@ export function decodeCustomDetectorOutputs(
   for (let i = 0; i < numBoxes; i++) {
     let bestC = 0;
     let bestS = -1;
-    for (let c = 4; c < numAttrs; c++) {
+    for (let c = 4; c < 4 + numCls; c++) {
       const sc = readVal(i, c);
       if (sc > bestS) {
         bestS = sc;
@@ -378,22 +382,74 @@ export class CustomDetectorOnnxBrowserRunner {
   async detectFromVideoOrCanvas(
     source: HTMLVideoElement | HTMLCanvasElement,
     confOverride?: number,
+    opts?: { mirrorX?: boolean },
   ): Promise<{ objects: SpatialObject[]; latencyMs: number; provider: "webgpu" | "wasm" }> {
+    if (!this.session || !this.ort) {
+      return { objects: [], latencyMs: 0, provider: this.providerUsed };
+    }
     const w = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
     const h = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
     if (w <= 0 || h <= 0) {
       return { objects: [], latencyMs: 0, provider: this.providerUsed };
     }
+    const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const side = Math.max(64, this.meta.inputSize || 640);
+    const lb = computeLetterboxMeta(w, h, side);
+    const newW = Math.max(1, Math.round(w * lb.scale));
+    const newH = Math.max(1, Math.round(h * lb.scale));
+
+    // Letterbox directly on a compact `side × side` canvas (avoids full-res 1080p getImageData stall)
     if (!this.scratchCanvas) {
       this.scratchCanvas = document.createElement("canvas");
     }
-    this.scratchCanvas.width = w;
-    this.scratchCanvas.height = h;
+    if (this.scratchCanvas.width !== side || this.scratchCanvas.height !== side) {
+      this.scratchCanvas.width = side;
+      this.scratchCanvas.height = side;
+    }
     const ctx = this.scratchCanvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return { objects: [], latencyMs: 0, provider: this.providerUsed };
-    ctx.drawImage(source, 0, 0, w, h);
-    const imgData = ctx.getImageData(0, 0, w, h);
-    return this.detectFromRgba(imgData.data, w, h, confOverride);
+    ctx.save();
+    ctx.fillStyle = "rgb(114,114,114)";
+    ctx.fillRect(0, 0, side, side);
+    if (opts?.mirrorX) {
+      ctx.translate(side, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(source, 0, 0, w, h, lb.padX, lb.padY, newW, newH);
+    ctx.restore();
+
+    const imgData = ctx.getImageData(0, 0, side, side).data;
+    const plane = side * side;
+    const tensorData = new Float32Array(3 * plane);
+    for (let i = 0; i < plane; i++) {
+      const si = i * 4;
+      tensorData[i] = imgData[si] / 255;
+      tensorData[plane + i] = imgData[si + 1] / 255;
+      tensorData[2 * plane + i] = imgData[si + 2] / 255;
+    }
+
+    const inputName = this.session.inputNames[0] ?? "images";
+    const inputTensor = new this.ort.Tensor("float32", tensorData, [1, 3, side, side]);
+    const rawMap = await this.session.run({ [inputName]: inputTensor });
+    const rawList: RawDetectorOutputTensor[] = this.session.outputNames.map((name) => {
+      const entry = rawMap[name] as { data: ArrayLike<number>; dims?: readonly number[] } | undefined;
+      return {
+        data: entry?.data ?? [],
+        dims: entry?.dims ?? [1, 0, 6],
+      };
+    });
+
+    const objects = decodeCustomDetectorOutputs(rawList, {
+      outputFormat: this.meta.outputFormat,
+      classes: this.meta.classes,
+      letterbox: lb,
+      confThreshold: confOverride ?? this.meta.confThreshold ?? 0.25,
+      iouThreshold: this.meta.iouThreshold ?? 0.45,
+      engineId: this.meta.id,
+    });
+    const dtMs =
+      Math.round(((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0) * 100) / 100;
+    return { objects, latencyMs: dtMs, provider: this.providerUsed };
   }
 
   async dispose(): Promise<void> {

@@ -278,7 +278,9 @@ export function RecipeFlowPanel({
                     ? `${g.when.zoneId} (${g.when.trigger})`
                     : g.when.kind === "signal"
                       ? `${g.when.channel} ${g.when.op} ${g.when.value}`
-                      : `gesture:${g.when.gesture}`;
+                      : g.when.kind === "customEvent"
+                        ? `${g.when.modelId}:${g.when.event}`
+                        : `gesture:${g.when.gesture}`;
                 const thenText = g.then.triggerOnDemand
                   ? `trigger ${g.then.triggerOnDemand}`
                   : `wake ${(g.then.enableModalities ?? []).join(", ")}`;

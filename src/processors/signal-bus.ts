@@ -204,6 +204,40 @@ export function extractRawCanonicalSignals(frame: SpatialFrame | null | undefine
     out["timing.sourceFrameId"] = frame.timing.sourceFrameId;
   }
 
+  // Custom trained / external category outputs (`custom.<slug>.*`) — 1:1 parity with Python `osc_publisher.py`
+  if (frame.customOutputs) {
+    for (const [cid, co] of Object.entries(frame.customOutputs)) {
+      if (!cid || !co) continue;
+      const slug = (cid.includes(":") ? cid.slice(cid.indexOf(":") + 1) : cid).trim();
+      if (!slug) continue;
+      if (typeof co.scalar === "number" && Number.isFinite(co.scalar)) {
+        out[`custom.${slug}.confidence`] = co.scalar;
+      }
+      const raw = co.raw;
+      if (raw && typeof raw === "object") {
+        const rawObj = raw as { probs?: Record<string, unknown>; probabilities?: Record<string, unknown> };
+        const probs = rawObj.probs ?? rawObj.probabilities;
+        if (probs && typeof probs === "object") {
+          for (const [clsName, pv] of Object.entries(probs)) {
+            if (clsName.trim() && typeof pv === "number" && Number.isFinite(pv)) {
+              out[`custom.${slug}.${clsName.trim()}`] = pv;
+            }
+          }
+        }
+        const conf = (raw as { confidence?: unknown }).confidence;
+        if (typeof conf === "number" && Number.isFinite(conf)) {
+          out[`custom.${slug}.confidence`] = conf;
+        }
+        const activeEv = (raw as { activeEvent?: unknown }).activeEvent;
+        out[`custom.${slug}.active`] = activeEv ? 1 : 0;
+        const evSeq = (raw as { eventSeq?: unknown }).eventSeq;
+        if (typeof evSeq === "number" && Number.isFinite(evSeq)) {
+          out[`custom.${slug}.eventSeq`] = evSeq;
+        }
+      }
+    }
+  }
+
   return out;
 }
 

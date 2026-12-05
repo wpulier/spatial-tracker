@@ -45,7 +45,7 @@ import type {
   MisfireFlightSnapshot,
   SpatialTrackerTelemetrySummary,
 } from "../frame-pipeline";
-import type { HubControlTransportKind } from "../hub-control-client";
+import type { HubControlEvent, HubControlTransportKind } from "../hub-control-client";
 import type { ServiceConnectionState } from "../service-bridge";
 
 export interface BackendHardwareBenchResult {
@@ -195,6 +195,11 @@ export interface TrackerStoreState {
   qaRevision: number;
   /** Latest Hub-relayed cross-tab Readout frames keyed by projectId. */
   latestProjectReadouts: Record<string, ReadoutFrame>;
+  /** Latest Hub-pushed trainer job lifecycle event (instant WS/SSE progress for TrainStudioPanel). */
+  latestTrainerEvent: Extract<
+    HubControlEvent,
+    { type: "trainer.started" | "trainer.progress" | "trainer.completed" | "trainer.failed" | "trainer.cancelled" }
+  > | null;
   serviceState: ServiceConnectionState;
   sseConnected: boolean;
   controlTransport: HubControlTransportKind;

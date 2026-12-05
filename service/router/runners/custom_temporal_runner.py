@@ -107,7 +107,8 @@ class CustomTemporalOnnxRunner:
         dim = TEMPORAL_FEATURE_DIMS[self._feature_profile]
         rows = list(self._ring)
         if len(rows) < self._window_size:
-            pad_row = rows[-1] if rows else np.zeros(dim, dtype=np.float32)
+            # Causal left-padding with oldest frame [A, A, A, B] matching TS TemporalFeatureRing 1:1
+            pad_row = rows[0] if rows else np.zeros(dim, dtype=np.float32)
             rows = [pad_row] * (self._window_size - len(rows)) + rows
 
         mat = np.stack(rows, axis=1).astype(np.float32)  # [D, T]

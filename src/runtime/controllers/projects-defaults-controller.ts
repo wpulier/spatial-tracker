@@ -41,6 +41,7 @@ import {
   type SpatialProjectManifest,
 } from "../../core/projects-store";
 import { getRegistryVersion, mergeModelCatalog, subscribeRegistry } from "../../core/registry";
+import { isBackendEngineId } from "../../core/engine-id";
 import {
   clearSandboxCategories as clearSandboxCategoriesPure,
   computeSessionDirtyDiff,
@@ -955,7 +956,7 @@ export class ProjectsDefaultsController {
     this.host.scheduleNativeAneReconfig();
     if (this.host.isServiceOnline()) {
       void this.host.serviceBridge.syncRouterConfig({ ...this.config, router: next.router });
-    } else if (modelId.startsWith("backend:")) {
+    } else if (isBackendEngineId(modelId)) {
       this.host.probeServiceSilent();
     }
   }

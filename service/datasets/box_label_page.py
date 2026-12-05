@@ -115,6 +115,10 @@ function updateBadge(locked, tampered) {
 }
 updateBadge(INIT.locked, INIT.tampered);
 
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 function renderClasses() {
   const bar = $('classBar');
   bar.innerHTML = '';
@@ -122,7 +126,7 @@ function renderClasses() {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'chip' + (c === activeClass ? ' on' : '');
-    el.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${classColor(c)}"></span><span>${i+1}. ${c}</span>`;
+    el.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${classColor(c)}"></span><span>${i+1}. ${escHtml(c)}</span>`;
     el.onclick = () => { activeClass = c; renderClasses(); };
     bar.appendChild(el);
   });
@@ -167,7 +171,7 @@ function renderFrame() {
     }
     const tag = document.createElement('span');
     tag.className = 'boxTag' + (isSel ? ' sel' : '');
-    tag.innerHTML = `<span>${b.label}</span><button type="button">×</button>`;
+    tag.innerHTML = `<span>${escHtml(b.label)}</span><button type="button">×</button>`;
     tag.onclick = () => { selBoxId = b.id; renderFrame(); };
     tag.querySelector('button').onclick = (ev) => { ev.stopPropagation(); fr.boxes = fr.boxes.filter(x => x.id !== b.id); renderFrame(); };
     $('boxList').appendChild(tag);
@@ -268,11 +272,15 @@ $('assistBtn').onclick = async () => {
     frames = data.boxes.frames || [];
     classes = Array.from(new Set([...classes, ...(data.boxes.classes || [])]));
     curIdx = 0; renderClasses(); renderFrame();
-    $('msg').textContent = `Extracted ${frames.length} keyframes`;
+    updateBadge(Boolean(data.locked), Boolean(data.tampered));
+    $('msg').textContent = data.preservedLock
+      ? `Gold lock preserved (${frames.length} keyframes)`
+      : `Extracted ${frames.length} keyframes (${data.draftedBoxCount || 0} draft boxes)`;
   } else {
     $('msg').textContent = data.error || 'Assist failed';
   }
 };
+window.addEventListener('resize', renderFrame);
 
 document.addEventListener('keydown', (ev) => {
   if (['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) return;

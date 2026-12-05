@@ -181,4 +181,55 @@ describe("SpatialRecipeRunner (pure evaluation) & FramePipeline gated cooldown g
 
     pipeline.dispose();
   });
+
+  it("evaluates customEvent gate rules from frame.customOutputs with optional minConfidence", () => {
+    const runner = new SpatialRecipeRunner({
+      version: 1,
+      zones: [],
+      signalChains: [],
+      routerGates: [
+        {
+          id: "snap-wakes-vlm",
+          label: "Snap triggers VLM",
+          when: {
+            kind: "customEvent",
+            modelId: "custom-temporal:snap-v1",
+            event: "snap",
+            minConfidence: 0.75,
+          },
+          then: { triggerOnDemand: "vlm", cooldownMs: 1500 },
+        },
+      ],
+    });
+
+    const lowConfFrame = {
+      ...makeFrame(1000, 0.5, 0.5),
+      customOutputs: {
+        "custom-temporal:snap-v1": {
+          engineId: "custom-temporal:snap-v1",
+          label: "snap",
+          scalar: 0.55,
+          labels: ["snap"],
+          raw: { activeEvent: "snap", confidence: 0.55 },
+        },
+      },
+    };
+    expect(runner.step(lowConfFrame, 1 / 60).gateRequests).toHaveLength(0);
+
+    const highConfFrame = {
+      ...makeFrame(1050, 0.5, 0.5),
+      customOutputs: {
+        "custom-temporal:snap-v1": {
+          engineId: "custom-temporal:snap-v1",
+          label: "snap",
+          scalar: 0.89,
+          labels: ["snap"],
+          raw: { activeEvent: "snap", confidence: 0.89 },
+        },
+      },
+    };
+    const out = runner.step(highConfFrame, 1 / 60);
+    expect(out.gateRequests).toHaveLength(1);
+    expect(out.gateRequests[0].triggerOnDemand).toBe("vlm");
+  });
 });

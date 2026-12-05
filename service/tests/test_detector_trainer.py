@@ -291,10 +291,121 @@ class TestDetectorRunnerAndTrainer(unittest.TestCase):
                     body = json.loads(resp.read())
                     self.assertTrue(body["ok"])
                     self.assertEqual(body["model"]["outputFormat"], "yolo-e2e")
+
+                # Raw binary `application/octet-stream` ONNX upload -> 200 & live PerceptionRouter infer + DELETE cleanup!
+                bin_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/trainer/models/import?projectId=desk&modelName=Binary+Det&classes=mug,wand&outputFormat=auto",
+                    data=onnx_path.read_bytes(),
+                    method="POST",
+                    headers={"Content-Type": "application/octet-stream", "Origin": f"http://127.0.0.1:{port}", "X-SpatialTracker": "control"},
+                )
+                with urllib.request.urlopen(bin_req, timeout=15) as resp:
+                    self.assertEqual(resp.status, 200)
+                    bbody = json.loads(resp.read())
+                    self.assertTrue(bbody["ok"])
+                    bin_mid = bbody["modelId"]
+                    self.assertEqual(bin_mid, "custom-detector:desk-binary-det")
+                    bin_onnx_file = Path(bbody["model"]["onnxPath"])
+                    self.assertTrue(bin_onnx_file.is_file())
+
+                # Dispatch custom-detector end-to-end through PerceptionRouter.infer_jpeg()!
+                ok_jpg, jpg_buf = cv2.imencode(".jpg", sample_bgr)
+                self.assertTrue(ok_jpg)
+                infer_patch = _rtr.infer_jpeg(
+                    jpg_buf.tobytes(),
+                    tasks=["objects"],
+                    engines={"objects": bin_mid},
+                    model_params={bin_mid: {"confThreshold": 0.1, "iouThreshold": 0.45, "maxDet": 12}},
+                )
+                self.assertEqual(infer_patch["activeEngines"].get("objects"), bin_mid)
+                self.assertEqual(infer_patch["routingStatus"]["objects"]["state"], "live")
+
+                # DELETE unregisters plugin from live PerceptionRouter & cleans up disk artifacts
+                del_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/trainer/models/{bin_mid}",
+                    method="DELETE",
+                    headers={"Origin": f"http://127.0.0.1:{port}", "X-SpatialTracker": "control"},
+                )
+                with urllib.request.urlopen(del_req, timeout=10) as dresp:
+                    self.assertEqual(dresp.status, 200)
+                self.assertIsNone(_rtr.registry.get(bin_mid))
+                self.assertFalse(bin_onnx_file.exists())
             finally:
                 srv.shutdown()
                 srv.server_close()
                 shutdown()
+
+    def test_yolo_seg_mask_polygon_decode_and_gold_lock_preservation(self) -> None:
+        from datasets.frame_annotations import assist_keyframe_boxes, save_boxes, verify_boxes_lock
+
+        # 1. Verify YOLO-seg mask prototype decoding produces a normalized maskPolygon
+        dets = np.zeros((1, 2, 38), dtype=np.float32)
+        dets[0, 0, :6] = [100.0, 100.0, 300.0, 300.0, 0.92, 0.0]
+        dets[0, 0, 6:] = 1.0  # positive coeffs
+        protos = np.full((1, 32, 32, 32), -4.0, dtype=np.float32)
+        protos[0, :, 8:24, 8:24] = 4.0  # bright mask interior
+        objs = decode_detector_outputs(
+            [dets, protos],
+            output_format="yolo-e2e",
+            classes=["mug"],
+            letterbox_meta={
+                "origW": 640.0,
+                "origH": 480.0,
+                "targetSize": 640.0,
+                "scale": 1.0,
+                "padX": 0.0,
+                "padY": 80.0,
+            },
+            conf_thresh=0.5,
+            engine_id="custom-detector:seg-test",
+        )
+        self.assertEqual(len(objs), 1)
+        self.assertIn("polygon", objs[0])
+        self.assertGreaterEqual(len(objs[0]["polygon"]), 3)
+
+        # 2. Verify human-only gold confirmation & assist_keyframe_boxes preserving locked gold
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "clip-lock"
+            kf_dir = cdir / "keyframes"
+            kf_dir.mkdir(parents=True)
+            img = np.full((120, 160, 3), 40, dtype=np.uint8)
+            cv2.imwrite(str(kf_dir / "kf_0000.jpg"), img)
+            # Agent reviewer cannot confirm gold
+            with self.assertRaises(ValueError):
+                save_boxes(
+                    cdir,
+                    {
+                        "classes": ["mug"],
+                        "frames": [{"file": "kf_0000.jpg", "tSec": 0.0, "width": 160, "height": 120, "confirmed": True, "boxes": []}],
+                    },
+                    confirm=True,
+                    confirmed_by="agent:claude",
+                )
+            # Human confirmation writes tamper-evident boxes_lock.json
+            save_boxes(
+                cdir,
+                {
+                    "classes": ["mug"],
+                    "frames": [
+                        {
+                            "file": "kf_0000.jpg",
+                            "tSec": 0.0,
+                            "width": 160,
+                            "height": 120,
+                            "confirmed": True,
+                            "boxes": [{"label": "mug", "x": 0.2, "y": 0.2, "w": 0.3, "h": 0.3}],
+                        }
+                    ],
+                },
+                confirm=True,
+                confirmed_by="will",
+            )
+            self.assertTrue(verify_boxes_lock(cdir)["locked"])
+            # Assist preserves locked gold untouched unless unlock=True
+            assist_res = assist_keyframe_boxes(cdir, max_frames=4)
+            self.assertTrue(assist_res.get("preservedLock"))
+            self.assertEqual(assist_res.get("draftedBoxCount"), 0)
+            self.assertTrue(verify_boxes_lock(cdir)["locked"])
 
 
 if __name__ == "__main__":

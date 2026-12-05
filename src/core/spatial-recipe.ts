@@ -47,6 +47,12 @@ export interface RouterGateRule {
     | {
         kind: "gesture";
         gesture: SpatialGestureKind;
+      }
+    | {
+        kind: "customEvent";
+        modelId: string;
+        event: string;
+        minConfidence?: number;
       };
   then: {
     enableModalities?: CategoryId[];
@@ -245,6 +251,15 @@ export class SpatialRecipeRunner {
         }
       } else if (rule.when.kind === "gesture") {
         matched = frame.controls?.gesture === rule.when.gesture;
+      } else if (rule.when.kind === "customEvent") {
+        const co = frame.customOutputs?.[rule.when.modelId];
+        if (co) {
+          const raw = co.raw as { activeEvent?: string | null; confidence?: number } | undefined;
+          const activeEv = raw?.activeEvent ?? (co.labels?.[0] ?? null);
+          const conf = typeof raw?.confidence === "number" ? raw.confidence : (co.scalar ?? 1);
+          const minConf = rule.when.minConfidence ?? 0;
+          matched = activeEv === rule.when.event && conf >= minConf;
+        }
       }
 
       if (matched) {

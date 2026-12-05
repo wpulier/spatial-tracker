@@ -79,12 +79,58 @@ class CompactTemporalTCN(nn.Module):
         return self.head(pooled)
 
 
+def _load_timeline_doc(clip_dir: Path) -> dict[str, Any] | None:
+    for name in ("timeline.json", "gesture_timeline.json"):
+        p = clip_dir / name
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return raw
+            except Exception:
+                pass
+    return None
+
+
+def _timeline_label_at_time(timeline_doc: dict[str, Any], t_sec: float) -> str | None:
+    """Reads per-frame/segment class name from `timeline.json` (`segments`/`frames`/`events`)."""
+    for key in ("segments", "windows"):
+        items = timeline_doc.get(key)
+        if isinstance(items, list):
+            for seg in items:
+                if not isinstance(seg, dict):
+                    continue
+                ws = seg.get("startSec", seg.get("start"))
+                we = seg.get("endSec", seg.get("end"))
+                lbl = str(seg.get("kind") or seg.get("label") or seg.get("class") or seg.get("gesture") or "").strip()
+                if lbl and isinstance(ws, (int, float)) and isinstance(we, (int, float)) and ws <= t_sec <= we:
+                    return lbl
+    t_frames = timeline_doc.get("frames")
+    if isinstance(t_frames, list) and t_frames:
+        best_lbl: str | None = None
+        best_dt = 0.08
+        for item in t_frames:
+            if not isinstance(item, dict):
+                continue
+            ft = item.get("videoTimeSec", item.get("t"))
+            if not isinstance(ft, (int, float)):
+                continue
+            dt = abs(float(ft) - t_sec)
+            if dt <= best_dt:
+                lbl = str(item.get("label") or item.get("kind") or item.get("gesture") or "").strip()
+                if lbl:
+                    best_dt = dt
+                    best_lbl = lbl
+        return best_lbl
+    return None
+
+
 def _label_frames_for_clip(
     clip_dir: Path,
     frames: list[dict[str, Any]],
     class_to_idx: dict[str, int],
 ) -> tuple[list[int], list[bool]]:
-    """Assigns per-frame class labels from `events.json` (respecting `usable` trim range)."""
+    """Assigns per-frame class labels from `events.json` or fallback `timeline.json` (respecting `usable` range)."""
     ev_path = clip_dir / "events.json"
     doc: dict[str, Any] = {}
     if ev_path.is_file():
@@ -94,6 +140,7 @@ def _label_frames_for_clip(
                 doc = raw
         except Exception:
             doc = {}
+    timeline_doc = None if doc else _load_timeline_doc(clip_dir)
 
     windows = doc.get("windows") if isinstance(doc.get("windows"), list) else []
     usable = doc.get("usable") if isinstance(doc.get("usable"), dict) else None
@@ -113,17 +160,22 @@ def _label_frames_for_clip(
         usable_mask.append(in_usable)
 
         lbl_idx = 0  # idle / background
-        for w in windows:
-            if not isinstance(w, dict):
-                continue
-            kind = str(w.get("kind") or "").strip()
-            if kind not in class_to_idx:
-                continue
-            ws = w.get("startSec")
-            we = w.get("endSec")
-            if isinstance(ws, (int, float)) and isinstance(we, (int, float)) and ws <= t_sec <= we:
-                lbl_idx = class_to_idx[kind]
-                break
+        if windows:
+            for w in windows:
+                if not isinstance(w, dict):
+                    continue
+                kind = str(w.get("kind") or "").strip()
+                if kind not in class_to_idx:
+                    continue
+                ws = w.get("startSec")
+                we = w.get("endSec")
+                if isinstance(ws, (int, float)) and isinstance(we, (int, float)) and ws <= t_sec <= we:
+                    lbl_idx = class_to_idx[kind]
+                    break
+        elif timeline_doc is not None:
+            tl_lbl = _timeline_label_at_time(timeline_doc, t_sec)
+            if tl_lbl and tl_lbl in class_to_idx:
+                lbl_idx = class_to_idx[tl_lbl]
         labels.append(lbl_idx)
     return labels, usable_mask
 
@@ -135,17 +187,25 @@ def _collect_classes(clip_dirs: list[Path], explicit_classes: list[str] | None =
     found: list[str] = []
     for cdir in clip_dirs:
         ev_path = cdir / "events.json"
-        if not ev_path.is_file():
+        if ev_path.is_file():
+            try:
+                doc = json.loads(ev_path.read_text(encoding="utf-8"))
+            except Exception:
+                doc = None
+            for w in (doc.get("windows") or []) if isinstance(doc, dict) else []:
+                if isinstance(w, dict):
+                    k = str(w.get("kind") or "").strip()
+                    if k and k != "idle" and k not in found:
+                        found.append(k)
             continue
-        try:
-            doc = json.loads(ev_path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        for w in (doc.get("windows") or []) if isinstance(doc, dict) else []:
-            if isinstance(w, dict):
-                k = str(w.get("kind") or "").strip()
-                if k and k != "idle" and k not in found:
-                    found.append(k)
+        tl = _load_timeline_doc(cdir)
+        if tl is not None:
+            for key in ("segments", "windows", "frames"):
+                for item in (tl.get(key) or []) if isinstance(tl.get(key), list) else []:
+                    if isinstance(item, dict):
+                        k = str(item.get("kind") or item.get("label") or item.get("class") or item.get("gesture") or "").strip()
+                        if k and k != "idle" and k not in found:
+                            found.append(k)
     return ["idle", *found]
 
 

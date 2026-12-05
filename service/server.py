@@ -1026,6 +1026,47 @@ def make_handler(
                     self._send_json(patch_out)
                 return
 
+            # Dedicated large-body handler for external ONNX detector imports (up to 256 MB,
+            # supporting both raw `application/octet-stream` binary uploads and base64 JSON!)
+            if path == "/api/trainer/models/import":
+                if not self._require_trusted_control_request():
+                    return
+                raw_len = self.headers.get("Content-Length")
+                try:
+                    length = int(raw_len or "0")
+                except ValueError:
+                    length = 0
+                max_onnx_bytes = 256 * 1024 * 1024
+                if length <= 0 or length > max_onnx_bytes:
+                    self._send_json(
+                        {"ok": False, "error": f"ONNX upload size must be between 1 byte and {max_onnx_bytes // (1024 * 1024)} MB"},
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > max_onnx_bytes else HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                raw_payload = self.rfile.read(length)
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/json" in ctype:
+                    try:
+                        import_body = json.loads(raw_payload.decode("utf-8"))
+                        if not isinstance(import_body, dict):
+                            import_body = {}
+                    except Exception as exc:
+                        self._send_json({"ok": False, "error": f"Invalid JSON upload: {exc}"}, HTTPStatus.BAD_REQUEST)
+                        return
+                else:
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    raw_in_sz = (qs.get("inputSize") or [""])[0].strip()
+                    import_body = {
+                        "projectId": (qs.get("projectId") or ["studio"])[0],
+                        "modelName": (qs.get("modelName") or ["imported-detector"])[0],
+                        "classes": (qs.get("classes") or [""])[0],
+                        "outputFormat": (qs.get("outputFormat") or ["auto"])[0],
+                        **({"inputSize": int(raw_in_sz)} if raw_in_sz.isdigit() else {}),
+                        "_rawOnnxBytes": raw_payload,
+                    }
+                trainer_api.handle_post(self, path, import_body)
+                return
+
             body = self._read_json_body()
 
             if path in ("/api/router", "/api/config"):

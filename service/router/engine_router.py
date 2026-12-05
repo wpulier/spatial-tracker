@@ -103,6 +103,12 @@ def _clean_model_params_map(raw: Any) -> dict[str, dict[str, Any]]:
             out[k.strip()] = dict(v)
     return out
 
+
+def _is_backend_executable_engine_id(eng_id: str) -> bool:
+    return bool(eng_id) and eng_id.startswith(
+        ("backend:", "custom-detector:", "custom-fewshot:", "custom-temporal:")
+    )
+
 _JPEG_SOF_MARKERS = frozenset({
     0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
     0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
@@ -513,17 +519,20 @@ class PerceptionRouter:
     ) -> None:
         raw_worker_mode = (worker_mode or os.environ.get("SPATIAL_TRACKER_WORKER_MODE") or "subprocess").strip().lower()
         self.worker_mode = "inproc" if raw_worker_mode == "inproc" else "subprocess"
-        self._ml_supervisor: MlWorkerSupervisor | None = (
-            MlWorkerSupervisor() if self.worker_mode == "subprocess" else None
-        )
         self._frame_provider = frame_provider
         self._hydrate_from_manifest = bool(hydrate_from_manifest)
         data_dir = resolve_tracker_data_dir()
         using_default_dir = profiles_path is None and defaults_path is None and projects_path is None
         self._custom_models_data_dir = profiles_path.parent if profiles_path is not None else data_dir
+        self._ml_supervisor: MlWorkerSupervisor | None = (
+            MlWorkerSupervisor(data_dir=self._custom_models_data_dir) if self.worker_mode == "subprocess" else None
+        )
         self._custom_temporal_runners: dict[str, Any] = {}
         self._custom_detector_runners: dict[str, Any] = {}
         self._custom_fewshot_runners: dict[str, Any] = {}
+        self._custom_model_revisions: dict[str, str] = {}
+        self._custom_temporal_entries: dict[str, dict[str, Any]] = {}
+        self._hydrated_custom_ids: set[str] = set()
         self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
         self._defaults_path = defaults_path or (
             profiles_path.with_name("tracker-defaults.json") if profiles_path else (data_dir / "tracker-defaults.json")
@@ -1416,6 +1425,7 @@ class PerceptionRouter:
         target_dir = data_dir or self._custom_models_data_dir
         entries = load_custom_models(target_dir)
         active_ids: set[str] = set()
+        next_temporal_entries: dict[str, dict[str, Any]] = {}
 
         for entry in entries:
             mid = str(entry.get("id") or "").strip().lower()
@@ -1426,6 +1436,19 @@ class PerceptionRouter:
             modality = str(entry.get("modality") or ("objects" if kind == "custom-detector" else "hands"))
             name = str(entry.get("name") or mid)
             onnx_path = Path(str(entry.get("onnxPath") or ""))
+            try:
+                mtime_ns = onnx_path.stat().st_mtime_ns if onnx_path.is_file() else 0
+            except OSError:
+                mtime_ns = 0
+            rev_key = (
+                f"{onnx_path}:{mtime_ns}:{entry.get('updatedAtMs') or entry.get('createdAtMs') or 0}:"
+                f"{entry.get('classes')}:{entry.get('outputFormat')}:{entry.get('inputSize')}"
+            )
+            if self._custom_model_revisions.get(mid) != rev_key:
+                self._custom_model_revisions[mid] = rev_key
+                self._custom_detector_runners.pop(mid, None)
+                self._custom_fewshot_runners.pop(mid, None)
+                self._custom_temporal_runners.pop(mid, None)
 
             if kind == "custom-detector":
                 def _make_det_runner(m_id: str, e_doc: dict[str, Any]):
@@ -1439,12 +1462,32 @@ class PerceptionRouter:
                         bgr = ctx.get_bgr()
                         if bgr is None:
                             return None
-                        res = runner.infer_bgr(bgr)
+                        params = ctx.params_for(m_id, "objects") if hasattr(ctx, "params_for") else {}
+                        conf_th = float(params["confThreshold"]) if isinstance(params.get("confThreshold"), (int, float)) else None
+                        iou_th = float(params["iouThreshold"]) if isinstance(params.get("iouThreshold"), (int, float)) else None
+                        max_det = int(params["maxDet"]) if isinstance(params.get("maxDet"), (int, float)) else None
+                        res = runner.infer_bgr(
+                            bgr,
+                            conf=conf_th,
+                            iou=iou_th,
+                            max_det=max_det,
+                        )
                         if not res.get("ok"):
+                            sub.setdefault("_auditMeta", {})["objects"] = {
+                                "lastError": str(res.get("error") or f"{m_id} inference failed"),
+                            }
                             return None
                         sub["objects"] = res.get("objects") or []
                         sub["activeEngines"]["objects"] = m_id
                         sub["timingsMs"][m_id] = res.get("latencyMs", 0.0)
+                        sub.setdefault("_auditMeta", {})["objects"] = {
+                            "appliedParams": {
+                                "confThreshold": conf_th if conf_th is not None else runner.default_conf,
+                                "iouThreshold": iou_th if iou_th is not None else runner.default_iou,
+                                "maxDet": max_det if max_det is not None else 32,
+                            },
+                            "ignoredParams": [],
+                        }
                         return float(res.get("latencyMs", 0.0))
 
                     return _run_det
@@ -1484,6 +1527,9 @@ class PerceptionRouter:
                         conf_th = float(params["confThreshold"]) if isinstance(params.get("confThreshold"), (int, float)) else None
                         res = runner.classify_bgr(bgr, conf_threshold=conf_th)
                         if not res.get("ok"):
+                            sub.setdefault("_auditMeta", {})["objects"] = {
+                                "lastError": str(res.get("error") or f"{m_id} few-shot inference failed"),
+                            }
                             return None
                         top_cls = str(res.get("topClass") or "")
                         conf = float(res.get("confidence") or 0.0)
@@ -1534,22 +1580,10 @@ class PerceptionRouter:
                     )
                 )
             else:
-                def _make_temp_runner(m_id: str, e_doc: dict[str, Any]):
-                    def _run_temp(ctx: Any, sub: dict[str, Any]) -> float | None:
-                        out = self._run_custom_temporal_inproc(m_id, e_doc, sub)
-                        if out is None or not out.get("ok"):
-                            return None
-                        sub.setdefault("customOutputs", {})[m_id] = {
-                            "categoryId": modality,
-                            "engineId": m_id,
-                            "timestampMs": int(time.time() * 1000),
-                            "data": out,
-                        }
-                        sub["timingsMs"][m_id] = out.get("latencyMs", 0.0)
-                        return float(out.get("latencyMs", 0.0))
-
-                    return _run_temp
-
+                # Gear 1 temporal classifiers execute as post-landmark sidecars AFTER Stage-1
+                # hands/pose/face detection + enrichment so they receive real landmarks without
+                # ever evicting the primary landmark detector.
+                next_temporal_entries[mid] = dict(entry)
                 self.registry.register_runner(
                     ModelRunnerPlugin(
                         id=mid,
@@ -1561,25 +1595,31 @@ class PerceptionRouter:
                         lane="fast-60hz",
                         tier="custom",
                         notes=f"Custom trained 1D-TCN temporal classifier ({entry.get('featureProfile') or 'hand-v1'})",
-                        backend_task=modality,
+                        backend_task=mid,
                         signature=f"{mid}:v1",
                         worker_pool="worker-onnx",
                         is_available=lambda p=onnx_path: p.is_file(),
                         status_detail=lambda avail, p=onnx_path: "Ready (Custom Temporal ONNX)" if avail else f"Missing ONNX: {p.name}",
-                        run=_make_temp_runner(mid, dict(entry)),
+                        run=None,
                     )
                 )
 
-        # Prune deleted custom runners from cache
-        for stale in list(self._custom_temporal_runners.keys()):
-            if stale not in active_ids:
-                self._custom_temporal_runners.pop(stale, None)
-        for stale in list(self._custom_detector_runners.keys()):
-            if stale not in active_ids:
-                self._custom_detector_runners.pop(stale, None)
-        for stale in list(self._custom_fewshot_runners.keys()):
-            if stale not in active_ids:
-                self._custom_fewshot_runners.pop(stale, None)
+        self._custom_temporal_entries = next_temporal_entries
+
+        # Unregister deleted custom plugins from the live catalog & prune runner caches
+        stale_ids = (
+            (self._hydrated_custom_ids - active_ids)
+            | (set(self._custom_temporal_runners.keys()) - active_ids)
+            | (set(self._custom_detector_runners.keys()) - active_ids)
+            | (set(self._custom_fewshot_runners.keys()) - active_ids)
+        )
+        for stale in stale_ids:
+            self.registry.unregister_runner(stale)
+            self._custom_temporal_runners.pop(stale, None)
+            self._custom_detector_runners.pop(stale, None)
+            self._custom_fewshot_runners.pop(stale, None)
+            self._custom_model_revisions.pop(stale, None)
+        self._hydrated_custom_ids = set(active_ids)
         return len(active_ids)
 
     def _hydrate_active_exemplar_pack_from_disk(self, data_dir: Path | None = None) -> str | None:
@@ -1709,6 +1749,85 @@ class PerceptionRouter:
             return {"ok": False, "error": f"Unknown custom temporal model: {mid}"}
         out = self._run_custom_temporal_inproc(mid, entry, frame)
         return out if isinstance(out, dict) else {"ok": False, "error": "Temporal inference failed"}
+
+    def _run_post_landmark_temporals(
+        self,
+        patch: dict[str, Any],
+        *,
+        routing_snap: dict[str, Any] | None = None,
+        model_params: dict[str, Any] | None = None,
+        req_tasks: set[str] | None = None,
+    ) -> None:
+        """Executes active Gear 1 `custom-temporal:*` ONNX classifiers AFTER Stage-1 landmarks."""
+        if not self._custom_temporal_entries:
+            return
+        targets: list[str] = []
+        mp = model_params if isinstance(model_params, dict) else {}
+        rt = routing_snap if isinstance(routing_snap, dict) else {}
+        for mid in self._custom_temporal_entries:
+            explicit_task = bool(req_tasks and mid in req_tasks)
+            mp_cfg = mp.get(mid)
+            enabled_via_params = isinstance(mp_cfg, dict) and mp_cfg.get("enabled", True) is not False
+            enabled_via_routing = any(
+                isinstance(slot, dict)
+                and slot.get("enabled")
+                and str(slot.get("primaryEngineId") or "").strip().lower() == mid
+                for slot in rt.values()
+            )
+            if not (explicit_task or enabled_via_params or enabled_via_routing):
+                continue
+            entry = self._custom_temporal_entries[mid]
+            profile = str(entry.get("featureProfile") or "hand-v1")
+            has_landmarks = bool(
+                explicit_task
+                or ("hands" in patch and profile.startswith("hand"))
+                or ("pose" in patch and profile.startswith("pose"))
+                or ("face" in patch and profile.startswith("face"))
+                or (profile == "holistic-v1" and ("hands" in patch or "pose" in patch or "face" in patch))
+            )
+            if has_landmarks:
+                targets.append(mid)
+
+        if not targets:
+            return
+
+        # Pass only lightweight landmark/frame fields over IPC (never raw base64 depth/masks!)
+        slim_frame: dict[str, Any] = {}
+        for key in ("hands", "pose", "poses", "face", "faces", "timestampMs", "frameSeq"):
+            if key in patch:
+                slim_frame[key] = patch[key]
+
+        for mid in targets:
+            try:
+                out = self.infer_custom_temporal(mid, slim_frame)
+            except Exception as exc:
+                self.registry.record_direct_run(mid, None, 0, error=str(exc))
+                continue
+            if not isinstance(out, dict) or not out.get("ok"):
+                err = str(out.get("error") if isinstance(out, dict) else "Temporal inference failed")
+                self.registry.record_direct_run(mid, None, 0, error=err)
+                continue
+            top_cls = str(out.get("topClass") or "")
+            conf = float(out.get("confidence") or 0.0)
+            active_ev = out.get("activeEvent")
+            lat_ms = float(out.get("latencyMs") or 0.0)
+            patch.setdefault("customOutputs", {})[mid] = {
+                "engineId": mid,
+                "label": top_cls,
+                "scalar": conf,
+                "labels": [str(active_ev)] if active_ev else [],
+                "raw": out,
+            }
+            patch.setdefault("timingsMs", {})[mid] = round(lat_ms, 2)
+            self._record_latency(mid, lat_ms)
+            self.registry.record_direct_run(
+                mid,
+                lat_ms,
+                1 if active_ev else 0,
+                applied_params={"featureProfile": out.get("featureProfile")},
+                ignored_params=[],
+                error="",
+            )
 
     def sync_custom_models(self, data_dir: Path | None = None) -> dict[str, Any]:
         """Re-hydrates custom models from disk and hot-syncs any live `realtime` ml_worker subprocess."""
@@ -2340,7 +2459,10 @@ class PerceptionRouter:
                 "framesFromModel": 1,
             }
         self._fuse_subjects_into_patch(patch)
-        self.ingest_external_frame(patch)
+        with self._lock:
+            rt_snap = {k: dict(v) for k, v in self.routing.items()}
+        self._run_post_landmark_temporals(patch, routing_snap=rt_snap)
+        self.ingest_external_frame(patch, _temporals_ran=True)
 
     def _apply_apple_vision_result(
         self,
@@ -3255,6 +3377,7 @@ class PerceptionRouter:
         patch: dict[str, Any],
         *,
         binary_planes: list[tuple[dict[str, Any], bytes]] | None = None,
+        _temporals_ran: bool = False,
     ) -> dict[str, Any]:
         """Merges any SpatialFrame patch (POST /api/frame), including `customOutputs` & `routingStatus`."""
         with self._lock:
@@ -3291,6 +3414,9 @@ class PerceptionRouter:
                 merged_t = dict(base.get("timingsMs") or {})
                 merged_t.update(patch["timingsMs"])
                 base["timingsMs"] = merged_t
+            rt_snap = {k: dict(v) for k, v in self.routing.items()}
+        if not _temporals_ran and any(k in patch for k in ("hands", "pose", "face")):
+            self._run_post_landmark_temporals(base, routing_snap=rt_snap)
         self._broadcast(base, binary_planes=binary_planes)
         return {"ok": True, "frameSeq": base["frameSeq"]}
 
@@ -3856,7 +3982,7 @@ class PerceptionRouter:
                 if not slot.get("enabled"):
                     continue
                 eng_id = str(slot.get("primaryEngineId") or "")
-                if not eng_id.startswith("backend:"):
+                if not _is_backend_executable_engine_id(eng_id):
                     continue
                 plugin = self.registry.get(eng_id)
                 req_tasks.add(plugin.backend_task if plugin else cat)
@@ -4095,6 +4221,14 @@ class PerceptionRouter:
                 img_bgr=ctx._bgr_image,
             )
 
+        # 3b. Post-landmark Gear 1 custom temporal classifiers (runs on enriched hands/pose/face)
+        self._run_post_landmark_temporals(
+            patch,
+            routing_snap=routing_snap,
+            model_params=eff_model_params,
+            req_tasks=req_tasks,
+        )
+
         # Strip internal helper-only categories from response status/overlays so disabled user
         # categories stay clean while consumer models (like Solo People Lock) get rich detections.
         all_helpers = list(helper_modalities or [])
@@ -4170,8 +4304,12 @@ class PerceptionRouter:
                 enriched_planes.append((d, p_bytes))
             binary_planes = enriched_planes
 
-        if broadcast and patch["activeEngines"]:
-            self.ingest_external_frame(patch, binary_planes=binary_planes or None)
+        if broadcast and (patch["activeEngines"] or patch.get("customOutputs")):
+            self.ingest_external_frame(
+                patch,
+                binary_planes=binary_planes or None,
+                _temporals_ran=True,
+            )
 
         return patch, binary_planes
 
@@ -4240,7 +4378,7 @@ class PerceptionRouter:
             for slot in self.routing.values():
                 if not slot.get("enabled"):
                     continue
-                if str(slot.get("primaryEngineId") or "").startswith("backend:"):
+                if _is_backend_executable_engine_id(str(slot.get("primaryEngineId") or "")):
                     return True
             return False
 

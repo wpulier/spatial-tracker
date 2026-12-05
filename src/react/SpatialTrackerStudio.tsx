@@ -220,6 +220,24 @@ export function SpatialTrackerStudio({
     setActiveTab("sandbox");
   };
 
+  const handleTestCustomModelInSandbox = (projectId: string, modelId?: string, kind?: string) => {
+    if (projectId && projectId !== "studio") {
+      setFocusedProjectId(projectId);
+      tracker.enterProjectSandbox(projectId);
+    } else {
+      tracker.enterSandbox();
+    }
+    if (modelId) {
+      if (kind === "custom-detector" || kind === "custom-fewshot") {
+        tracker.toggleSessionCategory("objects", true);
+        tracker.switchSessionModel("objects", modelId);
+      } else if (kind === "custom-temporal") {
+        tracker.updateSessionModelParams(modelId, { enabled: true });
+      }
+    }
+    setActiveTab("sandbox");
+  };
+
   const handleOpenDataset = (datasetId: string) => {
     setFocusedDatasetId(datasetId);
     setActiveTab("datasets");
@@ -342,6 +360,7 @@ export function SpatialTrackerStudio({
               initialDatasetId={focusedDatasetId}
               onLoadIntoGym={handleLoadDatasetInGym}
               onLoadIntoSandbox={handleLoadDatasetInSandbox}
+              onTestCustomModelInSandbox={handleTestCustomModelInSandbox}
               onUntaggedCountChange={setUntaggedDatasetsCount}
             />
           </Suspense>

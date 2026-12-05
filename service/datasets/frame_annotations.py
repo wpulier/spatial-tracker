@@ -138,6 +138,7 @@ def extract_diverse_keyframes(
     width = 0
     height = 0
 
+    all_sampled: list[tuple[int, float, float, np.ndarray]] = []
     try:
         while True:
             ok, frame = cap.read()
@@ -156,8 +157,11 @@ def extract_diverse_keyframes(
                 l1 = float(np.mean(np.abs(gray.astype(np.float32) - prev_small.astype(np.float32)))) / 255.0
                 h_diff = 0.5 * float(np.sum(np.abs(hist - prev_hist)))
                 score = 0.7 * l1 + 0.3 * h_diff
+            entry = (idx, round(idx / fps, 3), round(score, 4), frame.copy())
+            if len(all_sampled) < max_k * 4:
+                all_sampled.append(entry)
             if prev_small is None or score >= min_delta:
-                candidates.append((idx, round(idx / fps, 3), round(score, 4), frame.copy()))
+                candidates.append(entry)
                 prev_small = gray
                 prev_hist = hist
             idx += 1
@@ -166,6 +170,10 @@ def extract_diverse_keyframes(
 
     if not candidates:
         raise RuntimeError(f"Decoded zero frames from {vpath}")
+
+    # Static-scene fallback: if very few frames exceeded `min_delta`, sample evenly across the clip
+    if len(candidates) < min(4, max_k) and len(all_sampled) > len(candidates):
+        candidates = all_sampled
 
     # Uniformly thin candidates if more than `max_k` passed the motion threshold
     if len(candidates) > max_k:
@@ -340,8 +348,11 @@ def save_boxes(
         raise ValueError("boxes document must contain a 'frames' list")
 
     who = str(confirmed_by or boxes_doc.get("confirmedBy") or "").strip()
-    if confirm and not who:
-        raise ValueError("confirmedBy (a human reviewer name) is required to confirm & lock boxes.json")
+    if confirm:
+        from datasets.clip_status import _is_person
+
+        if not _is_person(who):
+            raise ValueError("confirmedBy must be a human reviewer name (not an agent/auto identifier) to lock boxes.json")
 
     classes_set: set[str] = {str(c).strip() for c in (boxes_doc.get("classes") or []) if str(c).strip()}
     clean_frames: list[dict[str, Any]] = []
@@ -431,11 +442,23 @@ def assist_keyframe_boxes(
     prompts: list[str] | None = None,
     detector_fn: Any | None = None,
     drafted_from: str = "keyframes-diverse",
+    unlock: bool = False,
 ) -> dict[str, Any]:
     """Extracts motion-diverse keyframes and optionally pre-populates draft boxes via `detector_fn`.
 
-    Any already-confirmed keyframes in existing `boxes.json` are strictly preserved untouched.
+    Any already-confirmed keyframes in existing `boxes.json` are strictly preserved untouched,
+    and an existing valid `audit/boxes_lock.json` gold lock is NEVER silently deleted unless
+    `unlock=True` is explicitly passed.
     """
+    lock_before = verify_boxes_lock(clip_dir)
+    if lock_before.get("locked") and not unlock:
+        existing_full = load_boxes(clip_dir)
+        return {
+            **existing_full,
+            "draftedBoxCount": 0,
+            "preservedLock": True,
+        }
+
     kf = load_keyframes_manifest(clip_dir)
     if kf is None or not (kf.get("frames") or []):
         kf = extract_diverse_keyframes(clip_dir, max_frames=max_frames)

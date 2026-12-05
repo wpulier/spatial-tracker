@@ -1,5 +1,6 @@
 import type { SpatialProjectConfigRecord, SpatialProjectManifest } from "../../core/projects-store";
 import { upsertStoredProject } from "../../core/projects-store";
+import { isBackendEngineId } from "../../core/engine-id";
 import { freshReadouts, type ReadoutFrame } from "../../core/readout";
 import type {
   BackendAuditReport,
@@ -64,6 +65,11 @@ export class ConnectionController {
   public qaRevision = 0;
   /** Latest Hub-relayed cross-tab Readout frames keyed by projectId. */
   public latestProjectReadouts: Record<string, ReadoutFrame> = {};
+  /** Latest Hub-pushed trainer job lifecycle event (`trainer.*`). */
+  public latestTrainerEvent: Extract<
+    HubControlEvent,
+    { type: "trainer.started" | "trainer.progress" | "trainer.completed" | "trainer.failed" | "trainer.cancelled" }
+  > | null = null;
   public backendModels: BackendModelSlot[] = [];
   public installingModelKey: string | null = null;
 
@@ -174,7 +180,7 @@ export class ConnectionController {
             cfg.sourceKind === "native-ane" ||
             cfg.sourceKind === "backend-stream" ||
             Object.values(cfg.router).some((slot) =>
-              Boolean(slot?.enabled && slot.primaryEngineId.startsWith("backend:")),
+              Boolean(slot?.enabled && isBackendEngineId(slot.primaryEngineId)),
             ))
         );
       },
@@ -412,6 +418,17 @@ export class ConnectionController {
           case "models_updated":
           case "router_updated":
             void this.probeService({ silent: true });
+            break;
+          case "trainer.started":
+          case "trainer.progress":
+          case "trainer.completed":
+          case "trainer.failed":
+          case "trainer.cancelled":
+            this.latestTrainerEvent = ev;
+            if (ev.type === "trainer.completed") {
+              void this.probeService({ silent: true });
+            }
+            this.host.notify();
             break;
         }
       },
