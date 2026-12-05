@@ -1277,8 +1277,11 @@ class PerceptionRouter:
             "projector-calibration",
             "vmc-osc-60hz",
         ]
-        if self._broadcast_listeners:
+        if self._broadcast_listeners or self._frame_variant_listeners:
             caps.append("ws-stream")
+        if self._binary_field_listeners:
+            caps.append("stfd-binary-fields")
+        caps.append("osc-publisher")
         if self._apple_vision.available():
             caps.extend(["apple-vision-ane", "native-ane-60fps", "ane-4person-instances", "ane-ocr-barcodes", "ane-optical-flow"])
         if self._has_cv2 and self._has_numpy:
@@ -2326,11 +2329,23 @@ class PerceptionRouter:
 
     def add_frame_variant_listener(self, cb: Any) -> None:
         with self._lock:
-            self._frame_variant_listeners.append(cb)
+            if cb not in self._frame_variant_listeners:
+                self._frame_variant_listeners.append(cb)
+
+    def remove_frame_variant_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb in self._frame_variant_listeners:
+                self._frame_variant_listeners.remove(cb)
 
     def add_binary_field_listener(self, cb: Any) -> None:
         with self._lock:
-            self._binary_field_listeners.append(cb)
+            if cb not in self._binary_field_listeners:
+                self._binary_field_listeners.append(cb)
+
+    def remove_binary_field_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb in self._binary_field_listeners:
+                self._binary_field_listeners.remove(cb)
 
     def update_ws_subscriptions(self, summary: dict[str, Any]) -> None:
         if not isinstance(summary, dict):

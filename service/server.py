@@ -1649,6 +1649,8 @@ def create_server(
                 ingest.remove_state_listener(_emit_blackmagic_update)
                 if ws is not None:
                     router.remove_broadcast_listener(ws.broadcast_serialized)
+                    router.remove_frame_variant_listener(ws.broadcast_serialized)
+                    router.remove_binary_field_listener(ws.broadcast_fields_binary)
                     router.remove_control_listener(ws.broadcast_control_serialized)
                     ws.stop()
                 if vmc is not None:
