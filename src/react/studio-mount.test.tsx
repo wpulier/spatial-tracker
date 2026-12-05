@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getGymRecordTarget } from "../core/gym-study";
 import { SpatialTrackerProvider } from "./provider";
 import { SpatialTrackerStudio } from "./SpatialTrackerStudio";
 
@@ -235,4 +236,34 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
     // Zero React errors (including setState-in-render, missing keys, invalid nesting, or uncaught errors!)
     expect(consoleErrors).toEqual([]);
   }, 15_000);
+
+  it("opens directly into a deep-linked Gym stack + pre-binds the linked study record target", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?service=http%3A%2F%2F127.0.0.1%3A8780&tab=gym&stack=sky-navigation&study=tracker%2Fgym%2Fselect-and-drag&request=r3",
+    );
+    await act(async () => {
+      root.render(
+        <SpatialTrackerProvider>
+          <SpatialTrackerStudio consumerName="Test Host" />
+        </SpatialTrackerProvider>,
+      );
+    });
+
+    // Mounted straight into Stacks › Sky Navigation without needing manual clicks
+    expect(container.textContent).toContain("Compare Stack");
+    expect(container.querySelector('[data-testid="gym-stack-copy-link-btn"]')).not.toBeNull();
+    // Study link pre-bound Rec Test to file directly into select-and-drag
+    expect(getGymRecordTarget("stack:sky-navigation")).toBe("select-and-drag");
+    // URL preserved service, study, request, and stack
+    const sp = new URLSearchParams(window.location.search);
+    expect(sp.get("stack")).toBe("sky-navigation");
+    expect(sp.get("study")).toBe("tracker/gym/select-and-drag");
+    expect(sp.get("request")).toBe("r3");
+    expect(consoleErrors).toEqual([]);
+
+    // Reset URL so other tests stay isolated
+    window.history.replaceState(null, "", "/");
+  }, 10_000);
 });

@@ -2,10 +2,14 @@
 
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import type { CategoryId } from "../protocol";
+import { setGymRecordTarget } from "../core/gym-study";
+import type { StageBackdropMode } from "../core/plugin-types";
 import { CompareView } from "./CompareView";
 import { DefaultsHubView } from "./DefaultsHubView";
 import { ForkToProjectModal, type ForkToProjectSeed } from "./ForkToProjectModal";
 import { GymView } from "./GymView";
+import type { GymWorkbenchTab } from "./GymWorkbenchDock";
+import { parseGymDeepLink } from "./gym-deep-link";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
 import { ProjectContextBar } from "./ProjectContextBar";
@@ -74,6 +78,9 @@ export function SpatialTrackerStudio({
 }: SpatialTrackerStudioProps) {
   const tracker = useSpatialTracker();
   const actions = useSpatialTrackerActions();
+  const [initialGymLink] = useState(() =>
+    typeof window !== "undefined" ? parseGymDeepLink(window.location.search, tracker.defaults.stacks) : null,
+  );
   const [activeTab, setActiveTab] = useState<StudioTabId>(() => resolveInitialTab(initialTab));
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(() => {
     const init = resolveInitialProjectId(initialProjectId);
@@ -85,9 +92,12 @@ export function SpatialTrackerStudio({
     /** `null` represents the live Custom Sandbox Stack (`stack-custom`) */
     stackId: string | null;
   }>(() => ({
-    mode: "solo",
-    categoryId: "hands",
-    stackId: tracker.activeConsumerStack.id,
+    mode: initialGymLink?.mode ?? "solo",
+    categoryId: initialGymLink?.categoryId ?? "hands",
+    stackId:
+      initialGymLink?.mode === "stacks"
+        ? (initialGymLink.stackId ?? null)
+        : tracker.activeConsumerStack.id,
   }));
   const [compareTarget, setCompareTarget] = useState<{
     kind: "solo" | "stacked";
@@ -105,7 +115,19 @@ export function SpatialTrackerStudio({
   };
   // ?simDataset=<clip>: play a Gym study clip through the Gym as if live and store it as a run.
   const [simRequest] = useState(() => (typeof window !== "undefined" ? readGymSimLiveRequest(window.location.search) : null));
-  const [gymMount, setGymMount] = useState<{ key: number; scenarioId: string | null }>({ key: 0, scenarioId: null });
+  const [gymMount, setGymMount] = useState<{
+    key: number;
+    scenarioId: string | null;
+    discoverOpen: boolean;
+    backdrop: StageBackdropMode | null;
+    workbenchTab: GymWorkbenchTab | null;
+  }>(() => ({
+    key: 0,
+    scenarioId: initialGymLink?.scenarioId ?? null,
+    discoverOpen: Boolean(initialGymLink?.discover),
+    backdrop: initialGymLink?.backdrop ?? null,
+    workbenchTab: initialGymLink?.workbench ?? null,
+  }));
   const handleSimEnterGym = useCallback(
     (t: { mode: "solo"; categoryId: string; scenarioId?: string } | { mode: "stack"; stackId: string; scenarioId?: string }) => {
       if (t.mode === "solo") {
@@ -116,7 +138,13 @@ export function SpatialTrackerStudio({
         tracker.enterStackGym(t.stackId);
       }
       setActiveTab("gym");
-      setGymMount((m) => ({ key: m.key + 1, scenarioId: t.scenarioId || null }));
+      setGymMount((m) => ({
+        key: m.key + 1,
+        scenarioId: t.scenarioId || null,
+        discoverOpen: false,
+        backdrop: null,
+        workbenchTab: null,
+      }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -125,16 +153,38 @@ export function SpatialTrackerStudio({
   // ?study=<project>/<surface>/<study>&request=<id> (the study page's "Open Studio"): open exactly the test it
   // wants recorded: the Gym on the study's scenario or stack, the camera on. Rec Test picks up the request.
   const [studyLink] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search) : null));
+  // Synchronously pre-bind the Gym's "Record into" study target when both a Gym deep link and ?study= are present.
+  const [studyTargetPrebound] = useState(() => {
+    if (!studyLink || !initialGymLink) return false;
+    const studyShortId = studyLink.study.split("/")[2];
+    if (!studyShortId) return false;
+    if (initialGymLink.mode === "stacks" && initialGymLink.stackId) {
+      setGymRecordTarget(`stack:${initialGymLink.stackId}`, studyShortId);
+      return true;
+    }
+    if (initialGymLink.mode === "solo" && initialGymLink.scenarioId) {
+      setGymRecordTarget(`solo:${initialGymLink.scenarioId}`, studyShortId);
+      return true;
+    }
+    return false;
+  });
+  void studyTargetPrebound;
   useEffect(() => {
     if (!studyLink || simRequest) return;
     let alive = true;
+    const studyShortId = studyLink.study.split("/")[2] || null;
     void fetch(`${tracker.serviceUrl.replace(/\/+$/, "")}/api/studies/${studyLink.study}/record.json`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((rec: { study?: { defaultsTarget?: { kind?: string; stackId?: string; categoryId?: string; scenarioId?: string } } } | null) => {
         if (!alive) return;
         const t = rec?.study?.defaultsTarget;
-        if (t?.kind === "gym-stack" && t.stackId) handleSimEnterGym({ mode: "stack", stackId: t.stackId, scenarioId: t.scenarioId || undefined });
-        else if (t?.kind === "gym-solo" && t.categoryId) handleSimEnterGym({ mode: "solo", categoryId: t.categoryId, scenarioId: t.scenarioId || undefined });
+        if (t?.kind === "gym-stack" && t.stackId) {
+          if (studyShortId) setGymRecordTarget(`stack:${t.stackId}`, studyShortId);
+          handleSimEnterGym({ mode: "stack", stackId: t.stackId, scenarioId: t.scenarioId || undefined });
+        } else if (t?.kind === "gym-solo" && t.categoryId) {
+          if (studyShortId && t.scenarioId) setGymRecordTarget(`solo:${t.scenarioId}`, studyShortId);
+          handleSimEnterGym({ mode: "solo", categoryId: t.categoryId, scenarioId: t.scenarioId || undefined });
+        }
         // Recording needs a live camera: a demo or recorded clip as the source switches to the webcam.
         const live = !["recorded-video", "synthetic"].includes(String(tracker.config.sourceKind));
         void (live ? Promise.resolve() : actions.setSourceKind("webcam")).then(() => {
@@ -147,6 +197,33 @@ export function SpatialTrackerStudio({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on load
   }, [studyLink]);
+
+  // Late-resolve custom user-created stack deep links once defaults sync from the Hub
+  const [lateStackApplied, setLateStackApplied] = useState(false);
+  useEffect(() => {
+    if (lateStackApplied || initialGymLink || simRequest || typeof window === "undefined") return;
+    const resolved = parseGymDeepLink(window.location.search, tracker.defaults.stacks);
+    if (!resolved) return;
+    setLateStackApplied(true);
+    if (resolved.mode === "stacks") {
+      if (resolved.stackId === null) {
+        setGymTarget((prev) => ({ ...prev, mode: "stacks", stackId: null }));
+        tracker.handoffSandboxToGym();
+      } else if (resolved.stackId) {
+        setGymTarget((prev) => ({ ...prev, mode: "stacks", stackId: resolved.stackId! }));
+        tracker.enterStackGym(resolved.stackId);
+      }
+      setActiveTab("gym");
+      setGymMount((m) => ({
+        key: m.key + 1,
+        scenarioId: resolved.scenarioId ?? null,
+        discoverOpen: Boolean(resolved.discover),
+        backdrop: resolved.backdrop ?? null,
+        workbenchTab: resolved.workbench ?? null,
+      }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracker.defaults.stacks, lateStackApplied, initialGymLink, simRequest]);
 
   // Probe untagged dataset count lazily on mount when Hub is live
   useEffect(() => {
@@ -162,9 +239,23 @@ export function SpatialTrackerStudio({
     };
   }, [tracker.serviceConnected, tracker.serviceUrl]);
 
-  // Enter non-destructive Solo Gym on mount; restore insulated consumer stack on unmount
+  // Enter non-destructive Gym session on mount (honoring any direct Gym deep link); restore consumer stack on unmount
   useEffect(() => {
-    tracker.enterSoloGym("hands");
+    if (initialGymLink?.mode === "stacks") {
+      if (initialGymLink.stackId === null) {
+        tracker.handoffSandboxToGym();
+      } else if (initialGymLink.stackId) {
+        tracker.enterStackGym(initialGymLink.stackId);
+      } else {
+        tracker.enterSoloGym("hands");
+      }
+    } else {
+      const catId = initialGymLink?.categoryId ?? "hands";
+      tracker.enterSoloGym(catId);
+      if (initialGymLink?.modelId) {
+        actions.switchSessionModel(catId, initialGymLink.modelId);
+      }
+    }
     return () => {
       tracker.exitLabSession();
     };
@@ -351,6 +442,10 @@ export function SpatialTrackerStudio({
           <GymView
             key={gymMount.key}
             initialScenarioId={gymMount.scenarioId}
+            initialDiscoverOpen={gymMount.discoverOpen}
+            initialBackdrop={gymMount.backdrop}
+            initialWorkbenchTab={gymMount.workbenchTab}
+            syncUrl={!simRequest}
             consumerName={consumerName}
             initialMode={gymTarget.mode}
             initialSoloCategoryId={gymTarget.categoryId}
