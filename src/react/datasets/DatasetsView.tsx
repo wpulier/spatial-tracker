@@ -26,6 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useSpatialTracker } from "../provider";
+import { TrainStudioPanel } from "../TrainStudioPanel";
 import { StudiesTree } from "./StudiesTree";
 import { StudyPanel } from "./StudyPanel";
 import { fetchAllStudies, studyRef, type StudySummary } from "./studies-api";
@@ -816,9 +817,22 @@ export function DatasetsView({
           </div>
         )}
 
-        {selectedStudy && !selectedId && (
-          <StudyPanel serviceUrl={serviceUrl} studyRef={selectedStudy} onSelectVideo={(id) => setSelectedId(id)} />
-        )}
+        {selectedStudy && !selectedId && (() => {
+          const [projId, surfId, stId] = selectedStudy.split("/");
+          return (
+            <>
+              <StudyPanel serviceUrl={serviceUrl} studyRef={selectedStudy} onSelectVideo={(id) => setSelectedId(id)} />
+              {projId && surfId && stId && (
+                <TrainStudioPanel
+                  serviceUrl={serviceUrl}
+                  projectId={projId}
+                  surface={surfId}
+                  studyId={stId}
+                />
+              )}
+            </>
+          );
+        })()}
         {selectedStudy && selectedId && (
           <button type="button" onClick={() => setSelectedId(null)} className="self-start text-[11.5px] text-sky-300 hover:text-sky-200">
             ‹ Back to the study

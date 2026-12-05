@@ -89,6 +89,21 @@ export type HubControlEvent =
       projectId?: string;
       readout?: ReadoutFrame;
       updatedAtMs?: number;
+    }
+  | {
+      type: "trainer.started" | "trainer.progress" | "trainer.completed" | "trainer.failed";
+      jobId?: string;
+      kind?: string;
+      projectId?: string;
+      progress?: number;
+      epoch?: number;
+      totalEpochs?: number;
+      loss?: number | null;
+      valF1?: number | null;
+      valAcc?: number | null;
+      result?: Record<string, unknown>;
+      error?: string;
+      updatedAtMs?: number;
     };
 
 export interface HubControlSocketLike {
@@ -213,6 +228,25 @@ export function parseHubControlEvent(raw: unknown): HubControlEvent | null {
         updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
       };
     }
+    case "trainer.started":
+    case "trainer.progress":
+    case "trainer.completed":
+    case "trainer.failed":
+      return {
+        type: t,
+        jobId: typeof rec.jobId === "string" ? rec.jobId : undefined,
+        kind: typeof rec.kind === "string" ? rec.kind : undefined,
+        projectId: typeof rec.projectId === "string" ? rec.projectId : undefined,
+        progress: typeof rec.progress === "number" ? rec.progress : undefined,
+        epoch: typeof rec.epoch === "number" ? rec.epoch : undefined,
+        totalEpochs: typeof rec.totalEpochs === "number" ? rec.totalEpochs : undefined,
+        loss: typeof rec.loss === "number" ? rec.loss : null,
+        valF1: typeof rec.valF1 === "number" ? rec.valF1 : null,
+        valAcc: typeof rec.valAcc === "number" ? rec.valAcc : null,
+        result: rec.result && typeof rec.result === "object" ? (rec.result as Record<string, unknown>) : undefined,
+        error: typeof rec.error === "string" ? rec.error : undefined,
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
     default:
       return null;
   }

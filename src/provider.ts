@@ -119,6 +119,17 @@ export {
   type SpatialProjectBlueprint,
 } from "./core/project-blueprints";
 export {
+  ARKIT_52_BLENDSHAPES,
+  extractFaceBsV1Features,
+  extractHandV1Features,
+  extractPoseV1Features,
+  extractTemporalFrameFeatures,
+  TEMPORAL_FEATURE_DIMS,
+  TemporalFeatureRing,
+  type TemporalFeatureProfile,
+  type TemporalFeatureState,
+} from "./core/temporal-features";
+export {
   detectSegmentCrossing2D,
   pointInPolygon2D,
   SpatialZoneEvaluator,

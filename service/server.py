@@ -39,6 +39,7 @@ from blackmagic import TrackerBlackmagicIngest, TrackerPhoneError
 from camera_room import CameraRoomStore
 from datasets.http_api import DatasetHttpApi
 from datasets.vault import DatasetVault
+from trainer.http_api import TrainerHttpApi
 from proposals import ProposalsInbox
 from qr import svg as render_qr_svg
 from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
@@ -373,19 +374,28 @@ def make_handler(
     datasets_dir: Path | None = None,
     proposals_dir: Path | None = None,
     spawn_parent_dir: Path | None = None,
+    trainer_api_ref: list[Any] | None = None,
 ):
     resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
     active_logs = hub_logs or get_hub_logs()
     camera_rooms = CameraRoomStore()
     proposals_inbox = ProposalsInbox(proposals_dir)
+    active_vault = DatasetVault(datasets_dir)
     datasets_api = DatasetHttpApi(
-        vault=DatasetVault(datasets_dir),
+        vault=active_vault,
         broadcast_event=lambda ev, payload: router.broadcast_control_event(
             {"type": ev, **payload, "updatedAtMs": int(time.time() * 1000)}
         ),
         log_event=lambda lvl, src, ev, msg: active_logs.record(lvl, src, ev, msg),
         defaults_store=router,
     )
+    trainer_api = TrainerHttpApi(
+        router=router,
+        vault_root=active_vault.root,
+        data_dir=getattr(router, "_custom_models_data_dir", None),
+    )
+    if trainer_api_ref is not None:
+        trainer_api_ref.append(trainer_api)
 
     class TrackerHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -547,6 +557,9 @@ def make_handler(
                 return
 
             if datasets_api.handle_get(self, path, query):
+                return
+
+            if trainer_api.handle_get(self, path, query):
                 return
 
             if path == "/api/logs":
@@ -1061,6 +1074,10 @@ def make_handler(
                 res = router.warmup_engines(engine_list)
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
+
+            if path.startswith("/api/trainer"):
+                if trainer_api.handle_post(self, path, body if isinstance(body, dict) else {}):
+                    return
 
             if path == "/api/profiles":
                 res = router.save_profile(body)
@@ -1698,6 +1715,8 @@ def make_handler(
                 path = parsed.path
                 if datasets_api.handle_delete(self, path):
                     return
+                if trainer_api.handle_delete(self, path):
+                    return
                 if path.startswith("/api/projects/"):
                     pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
                     if pid and "/" not in pid:
@@ -1748,6 +1767,7 @@ def create_server(
     studio_dist_dir: Path | None = None,
     explicit_phone_host: str | None = None,
     allow_usb: bool = False,
+    datasets_dir: Path | None = None,
     spawn_parent_dir: Path | None = None,
     excluded_hosts: set[str] | None = None,
     enable_srt: bool = True,
@@ -1847,6 +1867,7 @@ def create_server(
     router.start()
 
     server_ref: list[TrackerThreadingServer] = []
+    trainer_api_ref: list[Any] = []
     shutdown_started = threading.Event()
     shutdown_done = threading.Event()
     cleanup_lock = threading.Lock()
@@ -1882,6 +1903,11 @@ def create_server(
                 if vmc is not None:
                     vmc.stop()
                 ingest.stop()
+                for tapi in trainer_api_ref:
+                    try:
+                        tapi.stop()
+                    except Exception:
+                        pass
                 router.stop()
         finally:
             shutdown_done.set()
@@ -1909,8 +1935,10 @@ def create_server(
             ws=ws,
             studio_dist_dir=studio_dist_dir,
             hub_logs=hub_logs,
+            datasets_dir=datasets_dir,
             proposals_dir=proposals_dir,
             spawn_parent_dir=spawn_parent_dir,
+            trainer_api_ref=trainer_api_ref,
         ),
     )
     server_ref.append(server)
