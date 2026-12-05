@@ -1847,10 +1847,19 @@ export class SpatialGestureEngine {
           if (prevEntry) {
             if (cal.ignoreUnboundFistHandSwitch === true && enabled.aim && bindings.aim === "index-ray") {
               const otherEntry = activeHands.find((it) => it.slot !== prevEntry.slot);
-              const aimMinR =
-                cal.immediateAimAfterRelease === true ? Math.max(thPick.enter + 0.03, 0.26) : undefined;
-              const prevAim = isIndexPointAnatomy(prevEntry.anatomy, this.activeGesture === "point", aimMinR);
-              const otherAim = otherEntry ? isIndexPointAnatomy(otherEntry.anatomy, false, aimMinR) : false;
+              const aimMinR = Math.max(thPick.enter + 0.03, 0.26);
+              const isAimEntry = (e: typeof prevEntry, wasPt: boolean) => {
+                if (cal.immediateAimAfterRelease === true) {
+                  return (
+                    !isTrueFourFingerFist(e.anatomy, false) &&
+                    e.anatomy.fingerCurls.index <= (wasPt ? 0.5 : 0.42) &&
+                    e.anatomy.pinchRatio >= aimMinR
+                  );
+                }
+                return isIndexPointAnatomy(e.anatomy, wasPt);
+              };
+              const prevAim = isAimEntry(prevEntry, this.activeGesture === "point");
+              const otherAim = otherEntry ? isAimEntry(otherEntry, false) : false;
               chosenEntry = !prevAim && otherAim && otherEntry ? otherEntry : prevEntry;
             } else {
               chosenEntry = prevEntry;
@@ -1865,10 +1874,19 @@ export class SpatialGestureEngine {
           enabled.aim &&
           bindings.aim === "index-ray"
         ) {
-          const aimMinR =
-            cal.immediateAimAfterRelease === true ? Math.max(thPick.enter + 0.03, 0.26) : undefined;
-          const h0Aim = isIndexPointAnatomy(activeHands[0].anatomy, false, aimMinR);
-          const h1Aim = isIndexPointAnatomy(activeHands[1].anatomy, false, aimMinR);
+          const aimMinR = Math.max(thPick.enter + 0.03, 0.26);
+          const isAimEntry = (e: (typeof activeHands)[0]) => {
+            if (cal.immediateAimAfterRelease === true) {
+              return (
+                !isTrueFourFingerFist(e.anatomy, false) &&
+                e.anatomy.fingerCurls.index <= 0.42 &&
+                e.anatomy.pinchRatio >= aimMinR
+              );
+            }
+            return isIndexPointAnatomy(e.anatomy, false);
+          };
+          const h0Aim = isAimEntry(activeHands[0]);
+          const h1Aim = isAimEntry(activeHands[1]);
           if (!h0Aim && h1Aim) {
             chosenEntry = activeHands[1];
           }
@@ -1995,11 +2013,12 @@ export class SpatialGestureEngine {
     );
     const immediateAim = cal.immediateAimAfterRelease === true;
     const rawIsSwipeWave = isSwipeWaveAnatomy(anatomy);
-    const rawIsIndexPoint = isIndexPointAnatomy(
-      anatomy,
-      this.activeGesture === "point",
-      immediateAim && !rawIsPinch ? Math.max(primaryPinchTh.enter + 0.03, 0.26) : undefined,
-    );
+    const rawIsIndexPoint = immediateAim
+      ? !rawIsPinch &&
+        !rawIsFist &&
+        anatomy.fingerCurls.index <= (this.activeGesture === "point" ? 0.5 : 0.42) &&
+        anatomy.pinchRatio >= Math.max(primaryPinchTh.enter + 0.03, 0.26)
+      : isIndexPointAnatomy(anatomy, this.activeGesture === "point");
     const rawIsRelaxedAim = isRelaxedOpenHandAim(anatomy);
 
     const rawPose: SpatialGestureKind = rawIsPinch
@@ -2350,6 +2369,11 @@ export class SpatialGestureEngine {
         ? hand.palmCenter
         : remapPointerCoordinates(hand.palmCenter, profile.pointerMapping, profile.comfortBox)
       : mappedHandPtr;
+    const pinchMidMapped: Vec2 = usePalmDragClutch
+      ? profile.pointerMapping === "relative-trackpad"
+        ? pinchTipPt
+        : remapPointerCoordinates(pinchTipPt, profile.pointerMapping, profile.comfortBox)
+      : mappedHandPtr;
     const canAimNow =
       enabled.aim &&
       (useNonHandAim ||
@@ -2389,7 +2413,9 @@ export class SpatialGestureEngine {
         !this.pinchLatched &&
         this.getRecentHandSpeed(now) > 0.55 &&
         anatomy.pinchClosingVel > -0.25 &&
-        avgBackCurl < 0.25;
+        avgBackCurl < 0.25 &&
+        (cal.allowMovingPinchEntry !== true ||
+          (bindings.close === "swipe-away" && anatomy.pinchRatio > primaryPinchTh.enter * 0.85));
 
       if (((rawIsPinch && !lateralOpenWave && !anticipatoryPinchRelease) || pinchLife?.alive)) {
         if (!this.pinchLatched) {
@@ -2432,6 +2458,9 @@ export class SpatialGestureEngine {
           this.pinchLatched = true;
           this.pinchStartedMs = now;
           this.pinchStartPtr = { ...palmClutchPt };
+          if (usePalmDragClutch) {
+            this.grabAnchor = { ...pinchMidMapped };
+          }
           this.panAnchorViewport = { x: livePtr.x, y: livePtr.y };
           this.prevDragPos = { ...mappedHandPtr };
           this.pinchConvertedToDrag = false;
@@ -2530,19 +2559,27 @@ export class SpatialGestureEngine {
 
         // Always require a small clutch displacement deadzone (~0.012 even when select != pinch)
         // so brief finger-closings or micro-pinches never jitter or nudge the sky!
-        const dragClutchDeadzone = usePalmDragClutch ? 0.012 : pinchWantedForSelect ? 0.015 : 0.012;
+        const dragClutchDeadzone = usePalmDragClutch ? 0.016 : pinchWantedForSelect ? 0.015 : 0.012;
         const palmTravel = this.pinchStartPtr ? dist2(palmClutchPt, this.pinchStartPtr) : 0;
+        const midTravel = usePalmDragClutch && this.grabAnchor ? dist2(pinchMidMapped, this.grabAnchor) : 0;
         const openingToRelease =
           usePalmDragClutch &&
-          palmTravel < 0.019 &&
+          palmTravel < 0.024 &&
           anatomy.pinchClosingVel > 0.75 &&
           anatomy.pinchRatio > primaryPinchTh.enter * 0.72;
+        const firmlyPinched =
+          usePalmDragClutch &&
+          anatomy.pinchClosingVel <= 0.65 &&
+          anatomy.pinchRatio <= primaryPinchTh.enter;
+        const movedPastDragClutch = usePalmDragClutch
+          ? !openingToRelease &&
+            (palmTravel > dragClutchDeadzone || (firmlyPinched && midTravel > 0.022 && palmTravel > 0.004))
+          : palmTravel > dragClutchDeadzone;
         if (
           pinchWantedForPan &&
           this.pinchStartPtr &&
           !this.pinchConvertedToDrag &&
-          !openingToRelease &&
-          palmTravel > dragClutchDeadzone
+          movedPastDragClutch
         ) {
           this.pinchConvertedToDrag = true;
           this.heisenbergFrozenPtr = null;
@@ -2739,6 +2776,9 @@ export class SpatialGestureEngine {
         this.pinchLatched = false;
         this.pinchStartedMs = null;
         this.pinchStartPtr = null;
+        if (usePalmDragClutch) {
+          this.grabAnchor = null;
+        }
         this.panAnchorViewport = null;
         this.pinchConvertedToDrag = false;
         this.pinchGrabbingObject = false;

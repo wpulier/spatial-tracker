@@ -230,6 +230,7 @@ describe("engine tape", () => {
     expect(tapeReplayableChange("calibrationOverrides.palmAnchoredDragClutch")).toBe(true);
     expect(tapeReplayableChange("calibrationOverrides.immediateAimAfterRelease")).toBe(true);
     expect(tapeReplayableChange("calibrationOverrides.ignoreUnboundFistHandSwitch")).toBe(true);
+    expect(tapeReplayableChange("calibrationOverrides.allowMovingPinchEntry")).toBe(true);
   });
 
   it("replays pose-smoothing settings only on updates without a body pose", () => {

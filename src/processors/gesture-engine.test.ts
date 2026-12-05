@@ -1623,4 +1623,119 @@ describe("Shared pinch select-and-drag + immediate cursor return flags (default-
     };
     expect(run(true, fistPanProfile).gesture).toBe("grab-pan");
   });
+
+  it("immediateAimAfterRelease: returns live index-ray cursor on natural relaxed open hand (ring/pinky uncurled) while still rejecting fists", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, immediateAimAfterRelease: true };
+    // Start with an open-hand drag, then release into a relaxed open hand (open: true -> ring/pinky curl ~ 0)
+    for (let t = 0; t <= 60; t += 30) {
+      engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.12 })],
+        timestampMs: t,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+    }
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.008 })],
+      timestampMs: 90,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.008 })],
+      timestampMs: 125,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.008 })],
+      timestampMs: 160,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Release directly into a relaxed open hand (ring & pinky straight)
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.12 })],
+      timestampMs: 195,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(rel.gesture).toBe("point");
+    expect(rel.pointer).not.toBeNull();
+
+    // Closed fist must still return idle (never false aim)
+    const fist = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, fist: true, open: false, pointOnly: false, pinchDist: 0.12 })],
+      timestampMs: 360,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(fist.gesture).toBe("idle");
+  });
+
+  it("palmAnchoredDragClutch: wrist-pivot drag (both pinched tips translate >2.5% while palm barely shifts) pans immediately with 0 selects", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch: true };
+    for (let t = 0; t <= 60; t += 30) {
+      engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.11 })],
+        timestampMs: t,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+    }
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 90,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 125,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Wrist pivot: palm shifts only 0.4% (cx +0.004), while both pinched tips translate +0.025 together!
+    const pivot = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.504, cy: 0.5, pinchDist: 0.008, tipOffsetX: 0.025 })],
+      timestampMs: 160,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.504, cy: 0.5, pinchDist: 0.11, tipOffsetX: 0.025 })],
+      timestampMs: 195,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(pivot.gesture).toBe("grab-pan");
+    expect(rel.primaryTapSeq).toBe(0);
+  });
+
+  it("allowMovingPinchEntry: fast-moving OK-sign pinch (back fingers open) latches without stalling on lateralOpenWave", () => {
+    const run = (allowMovingPinchEntry: boolean) => {
+      const engine = new SpatialGestureEngine();
+      const cal = { ...DEFAULT_CALIBRATION, allowMovingPinchEntry };
+      // Rapid lateral approach (speed > 0.55) with back fingers relaxed open (open: true) and firm pinch
+      let out = engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.42, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.008 })],
+        timestampMs: 100,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      out = engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.46, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.008 })],
+        timestampMs: 135,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      return out;
+    };
+    expect(run(false).gesture).not.toBe("pinch-tap");
+    expect(run(false).gesture).not.toBe("grab-pan");
+    const fixed = run(true);
+    expect(["pinch-tap", "grab-pan"]).toContain(fixed.gesture);
+  });
 });
