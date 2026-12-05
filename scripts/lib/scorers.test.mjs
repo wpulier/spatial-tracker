@@ -280,3 +280,42 @@ test("gesture-events tells real pan (grab-pan) from held pinch (pinch-tap) and m
   assert.ok(ws.lanes[0].segments.some((s) => s.kind === "drag"), "detailed lane draws real pan as drag");
   assert.ok(ws.lanes[0].segments.some((s) => s.kind === "pinch-hold"), "detailed lane draws held pinch as pinch-hold");
 });
+
+test("gesture-events leaves events inside unclear windows out of phantomSelects and phantomDismisses", () => {
+  const scorer = getScorer("gesture-events");
+  const eventsJson = {
+    fps: 50,
+    durationSec: 4,
+    windows: [
+      { startSec: 0, endSec: 1.0, kind: "aim" },
+      { startSec: 1.0, endSec: 2.5, kind: "unclear" },
+      { startSec: 2.5, endSec: 4.0, kind: "aim" },
+    ],
+  };
+  const rows = [];
+  let selectSeq = 0;
+  let deselectSeq = 0;
+  for (let i = 0; i <= 200; i++) {
+    const t = Number((i * 0.02).toFixed(3));
+    if (Math.abs(t - 1.5) < 0.005) selectSeq++; // inside unclear -> NOT a phantom
+    if (Math.abs(t - 2.0) < 0.005) deselectSeq++; // inside unclear -> NOT a phantom
+    if (Math.abs(t - 3.2) < 0.005) selectSeq++; // inside aim -> IS a phantom
+    rows.push({
+      videoTimeSec: t,
+      gesture: "point",
+      activeChannel: "aim",
+      handsCount: 1,
+      selectSeq,
+      deselectSeq,
+      pointerNorm: { x: 0.5, y: 0.5 },
+      controls: { gesture: "point", activeChannel: "aim", pinchActive: false, twoHandScaleActive: false },
+    });
+  }
+  const res = scorer.score({ traceRows: rows, eventsJson });
+  assert.equal(res.metrics.phantomSelects, 1, "only the aim-window select counts as phantom");
+  assert.equal(res.metrics.phantomDismisses, 0, "unclear-window dismiss is excluded");
+  const ws = scorer.toWorkstation(res, rows, { eventsJson });
+  const phantoms = ws.rows.filter((r) => r.verdict === "PHANTOM");
+  assert.equal(phantoms.length, 1);
+  assert.equal(phantoms[0].actualInSec, 3.2);
+});

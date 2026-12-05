@@ -11,9 +11,8 @@ import {
 } from "../in-out-matcher.mjs";
 
 export const id = "gesture-events";
-// ge.2: distinguish real pan (grab-pan) from held pinch (pinch-tap); measure dragMisses, selectsDuringDrags,
-// selectsThatPanned, medianDragTakeHoldMs, medianCursorReturnMs, zoomMisses, falsePans.
-const GE_SCORER_VERSION = `${SCORER_VERSION}+ge.2`;
+// ge.3: exclude events strictly inside `unclear` windows from phantomSelects / phantomDismisses (left out of scoring).
+const GE_SCORER_VERSION = `${SCORER_VERSION}+ge.3`;
 const PAD_SEC = 0.35;
 
 const METRIC_KEYS = [
@@ -75,7 +74,7 @@ export function pool(results) {
   return poolScenarioMetrics(results.map((r) => r.eval).filter(Boolean));
 }
 
-function matchTicks(windows, ticks, kind) {
+function matchTicks(windows, ticks, kind, unclearWindows = []) {
   const used = new Set();
   const rows = [];
   for (const w of windows) {
@@ -93,8 +92,9 @@ function matchTicks(windows, ticks, kind) {
       verdict: idx >= 0 ? "MATCH" : "MISSED",
     });
   }
+  const inUnclear = (tSec) => unclearWindows.some((w) => tSec >= w.startSec - 1e-6 && tSec <= w.endSec + 1e-6);
   ticks.forEach((t, i) => {
-    if (!used.has(i)) {
+    if (!used.has(i) && !inUnclear(t.tSec)) {
       rows.push({ segId: null, kind, idealInSec: null, idealOutSec: null, actualInSec: t.tSec, actualOutSec: t.tSec, inDeltaMs: null, outDeltaMs: null, verdict: "PHANTOM" });
     }
   });
@@ -122,9 +122,10 @@ export function toWorkstation(result, traceRows, { eventsJson = null } = {}) {
   }));
   if (eventsJson && Array.isArray(eventsJson.windows)) {
     const wins = (k) => eventsJson.windows.filter((w) => String(w.kind).toLowerCase() === k);
+    const unclear = wins("unclear");
     rows = rows.concat(
-      matchTicks(wins("select"), actual.selectEvents, "select"),
-      matchTicks(wins("dismiss"), actual.deselectEvents, "dismiss"),
+      matchTicks(wins("select"), actual.selectEvents, "select", unclear),
+      matchTicks(wins("dismiss"), actual.deselectEvents, "dismiss", unclear),
     );
   }
   rows.sort((a, b) => (a.idealInSec ?? a.actualInSec ?? 0) - (b.idealInSec ?? b.actualInSec ?? 0));
