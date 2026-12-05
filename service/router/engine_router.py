@@ -523,6 +523,7 @@ class PerceptionRouter:
         self._custom_models_data_dir = profiles_path.parent if profiles_path is not None else data_dir
         self._custom_temporal_runners: dict[str, Any] = {}
         self._custom_detector_runners: dict[str, Any] = {}
+        self._custom_fewshot_runners: dict[str, Any] = {}
         self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
         self._defaults_path = defaults_path or (
             profiles_path.with_name("tracker-defaults.json") if profiles_path else (data_dir / "tracker-defaults.json")
@@ -1467,6 +1468,71 @@ class PerceptionRouter:
                         run=_make_det_runner(mid, dict(entry)),
                     )
                 )
+            elif kind == "custom-fewshot":
+                def _make_fs_runner(m_id: str, e_doc: dict[str, Any]):
+                    def _run_fs(ctx: Any, sub: dict[str, Any]) -> float | None:
+                        runner = self._custom_fewshot_runners.get(m_id)
+                        if runner is None:
+                            from router.runners.custom_fewshot_runner import CustomFewShotOnnxRunner
+
+                            runner = CustomFewShotOnnxRunner(e_doc)
+                            self._custom_fewshot_runners[m_id] = runner
+                        bgr = ctx.get_bgr()
+                        if bgr is None:
+                            return None
+                        params = ctx.params_for(m_id, "objects") if hasattr(ctx, "params_for") else {}
+                        conf_th = float(params["confThreshold"]) if isinstance(params.get("confThreshold"), (int, float)) else None
+                        res = runner.classify_bgr(bgr, conf_threshold=conf_th)
+                        if not res.get("ok"):
+                            return None
+                        top_cls = str(res.get("topClass") or "")
+                        conf = float(res.get("confidence") or 0.0)
+                        active_ev = res.get("activeEvent")
+                        sub.setdefault("customOutputs", {})[m_id] = {
+                            "engineId": m_id,
+                            "label": top_cls,
+                            "scalar": conf,
+                            "labels": [active_ev] if active_ev else [],
+                            "raw": res,
+                        }
+                        if active_ev:
+                            sub["objects"] = [
+                                {
+                                    "trackId": f"fs-{m_id}",
+                                    "label": str(active_ev),
+                                    "score": round(conf, 3),
+                                    "bbox": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8},
+                                    "promptSource": "visual-exemplar",
+                                    "engineId": m_id,
+                                }
+                            ]
+                        else:
+                            sub["objects"] = []
+                        sub["activeEngines"]["objects"] = m_id
+                        sub["timingsMs"][m_id] = res.get("latencyMs", 0.0)
+                        return float(res.get("latencyMs", 0.0))
+
+                    return _run_fs
+
+                self.registry.register_runner(
+                    ModelRunnerPlugin(
+                        id=mid,
+                        category=modality,
+                        label=f"{name} (Few-Shot ONNX)",
+                        short_label=name[:22],
+                        runtime="onnx-coreml",
+                        runtime_tag="ORT Few-Shot",
+                        lane="fast-60hz",
+                        tier="custom",
+                        notes=f"Custom trained few-shot visual classifier ({len(entry.get('classes') or [])} classes)",
+                        backend_task=modality,
+                        signature=f"{mid}:v1",
+                        worker_pool="worker-onnx",
+                        is_available=lambda p=onnx_path: p.is_file(),
+                        status_detail=lambda avail, p=onnx_path: "Ready (Few-Shot ONNX)" if avail else f"Missing ONNX: {p.name}",
+                        run=_make_fs_runner(mid, dict(entry)),
+                    )
+                )
             else:
                 def _make_temp_runner(m_id: str, e_doc: dict[str, Any]):
                     def _run_temp(ctx: Any, sub: dict[str, Any]) -> float | None:
@@ -1511,6 +1577,9 @@ class PerceptionRouter:
         for stale in list(self._custom_detector_runners.keys()):
             if stale not in active_ids:
                 self._custom_detector_runners.pop(stale, None)
+        for stale in list(self._custom_fewshot_runners.keys()):
+            if stale not in active_ids:
+                self._custom_fewshot_runners.pop(stale, None)
         return len(active_ids)
 
     def _hydrate_active_exemplar_pack_from_disk(self, data_dir: Path | None = None) -> str | None:
@@ -1554,39 +1623,53 @@ class PerceptionRouter:
             set_active_exemplar_pack(None if clear else project_id, engine_id=eng, data_dir=target_dir)
 
         if self._ml_supervisor is not None and self.worker_mode == "subprocess":
-            # Always keep local lightweight state staged + hot-sync any live realtime/heavy pool
+            # Always keep local lightweight state staged + hot-sync BOTH live realtime & heavy pools
             self._sota.objects.stage_exemplar_pack_for_hydration(
                 None if clear else project_id,
                 engine_id=eng,
                 data_dir=target_dir,
             )
-            pool_name = "heavy" if eng == "backend:yoloe-26m" else "realtime"
-            pool = self._ml_supervisor.get_pool(pool_name)
+            primary_pool = "heavy" if eng == "backend:yoloe-26m" else "realtime"
+            other_pool = "realtime" if primary_pool == "heavy" else "heavy"
             worker_synced = False
             worker_res: dict[str, Any] = {}
-            if pool._is_child_alive(pool._child):
+            any_worker_error: str | None = None
+            for pool_name in (primary_pool, other_pool):
+                pool = self._ml_supervisor.get_pool(pool_name)
+                if not pool._is_child_alive(pool._child):
+                    continue
+                pool_eng = "backend:yoloe-26m" if pool_name == "heavy" else "backend:yoloe-26"
                 try:
-                    worker_res = self._ml_supervisor.call_rpc(
+                    res = self._ml_supervisor.call_rpc(
                         pool_name,
                         "load_exemplar_pack",
                         {
                             "projectId": None if clear else project_id,
                             "clear": bool(clear),
-                            "engineId": eng,
+                            "engineId": pool_eng,
                             "dataDir": str(target_dir),
                         },
                         timeout=20.0,
                     )
-                    worker_synced = bool(worker_res.get("ok"))
+                    if pool_name == primary_pool:
+                        worker_res = res
+                        worker_synced = bool(res.get("ok"))
+                    if not res.get("ok") and res.get("error"):
+                        any_worker_error = str(res["error"])
                 except Exception as exc:
-                    worker_res = {"ok": False, "error": str(exc)}
+                    if pool_name == primary_pool:
+                        worker_res = {"ok": False, "error": str(exc)}
+                    any_worker_error = str(exc)
+
+            overall_ok = (any_worker_error is None) and (worker_res.get("ok", True) if worker_res else True)
             return {
-                "ok": True,
+                "ok": overall_ok,
                 "projectId": None if clear else project_id,
                 "cleared": bool(clear),
                 "engineId": eng,
                 "workerSynced": worker_synced,
-                **({k: v for k, v in worker_res.items() if k not in ("ok", "projectId", "engineId")} if isinstance(worker_res, dict) else {}),
+                **({"error": any_worker_error} if any_worker_error else {}),
+                **({k: v for k, v in worker_res.items() if k not in ("ok", "projectId", "engineId", "error")} if isinstance(worker_res, dict) else {}),
             }
 
         return self._sota.objects.load_exemplar_pack(

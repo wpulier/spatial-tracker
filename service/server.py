@@ -1376,6 +1376,19 @@ def make_handler(
                                 return
                         else:
                             img_bytes = router.get_latest_jpeg()
+                            if img_bytes and body.get("mirrorX") is True:
+                                try:
+                                    import cv2
+                                    import numpy as np
+
+                                    arr = np.frombuffer(img_bytes, dtype=np.uint8)
+                                    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                                    if bgr is not None and bgr.size > 0:
+                                        ok_enc, buf = cv2.imencode(".jpg", cv2.flip(bgr, 1), [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                                        if ok_enc:
+                                            img_bytes = buf.tobytes()
+                                except Exception:
+                                    pass
                         if not img_bytes:
                             self._send_json(
                                 {"ok": False, "error": "No reference frame supplied and no live frame available"},
@@ -1438,7 +1451,12 @@ def make_handler(
                     if len(parts) == 3 and parts[1] == "exemplars":
                         if not self._require_trusted_control_request():
                             return
-                        from trainer.exemplar_packs import get_active_exemplar_pack, list_exemplars, update_exemplar
+                        from trainer.exemplar_packs import (
+                            get_active_exemplar_pack,
+                            list_exemplars,
+                            sanitize_slug,
+                            update_exemplar,
+                        )
 
                         pid, ex_id = parts[0], parts[2]
                         updated = update_exemplar(
@@ -1452,7 +1470,7 @@ def make_handler(
                             self._send_json({"ok": False, "error": f"Exemplar '{ex_id}' not found"}, HTTPStatus.NOT_FOUND)
                             return
                         active = get_active_exemplar_pack(router._custom_models_data_dir)
-                        if active and active.get("projectId") == pid:
+                        if active and active.get("projectId") == sanitize_slug(pid, "studio"):
                             router.load_exemplar_pack(
                                 pid,
                                 engine_id=active.get("engineId"),
@@ -1597,16 +1615,26 @@ def make_handler(
 
             if path == "/api/objects/exemplar":
                 bbox_raw = body.get("bbox")
-                bbox = (
-                    {
+                if isinstance(bbox_raw, dict):
+                    bbox = {
                         "x": float(bbox_raw.get("x", 0.3)),
                         "y": float(bbox_raw.get("y", 0.3)),
                         "w": float(bbox_raw.get("w", 0.2)),
                         "h": float(bbox_raw.get("h", 0.2)),
                     }
-                    if isinstance(bbox_raw, dict)
-                    else None
-                )
+                elif isinstance(bbox_raw, (list, tuple)) and len(bbox_raw) >= 4:
+                    x1 = max(0.0, min(1.0, float(bbox_raw[0])))
+                    y1 = max(0.0, min(1.0, float(bbox_raw[1])))
+                    x2 = max(0.0, min(1.0, float(bbox_raw[2])))
+                    y2 = max(0.0, min(1.0, float(bbox_raw[3])))
+                    bbox = {
+                        "x": min(x1, x2),
+                        "y": min(y1, y2),
+                        "w": max(0.01, abs(x2 - x1)),
+                        "h": max(0.01, abs(y2 - y1)),
+                    }
+                else:
+                    bbox = None
                 label = str(body.get("label") or "exemplar").strip()
                 clear = bool(body.get("clear", False))
                 engine_id = str(body.get("engineId") or "").strip() or None
@@ -1901,7 +1929,12 @@ def make_handler(
                         if len(parts) == 3 and parts[1] == "exemplars":
                             if not self._require_trusted_control_request():
                                 return
-                            from trainer.exemplar_packs import delete_exemplar, get_active_exemplar_pack, list_exemplars
+                            from trainer.exemplar_packs import (
+                                delete_exemplar,
+                                get_active_exemplar_pack,
+                                list_exemplars,
+                                sanitize_slug,
+                            )
 
                             pid, ex_id = parts[0], parts[2]
                             ok_del = delete_exemplar(pid, ex_id, router._custom_models_data_dir)
@@ -1910,7 +1943,7 @@ def make_handler(
                                 return
                             pack = list_exemplars(pid, router._custom_models_data_dir)
                             active = get_active_exemplar_pack(router._custom_models_data_dir)
-                            if active and active.get("projectId") == pid:
+                            if active and active.get("projectId") == sanitize_slug(pid, "studio"):
                                 router.load_exemplar_pack(
                                     pid,
                                     clear=(len(pack.get("items") or []) == 0),

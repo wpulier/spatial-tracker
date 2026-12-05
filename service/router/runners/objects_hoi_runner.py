@@ -172,6 +172,11 @@ class ObjectsHoiRunner:
                 "activeExemplarPackId": self._active_exemplar_pack_id,
                 "activeExemplarLabels": list(self._active_exemplar_pack_labels),
                 "activeExemplarEngine": self._active_exemplar_pack_bound_engine or self._active_exemplar_pack_engine,
+                "exemplarBound": bool(
+                    self._active_exemplar_pack_id is not None
+                    and self._active_exemplar_pack_bound_engine == engine_id
+                    and not self._pending_pack_hydration
+                ),
             }
         return {
             "supportsCustomPrompts": False,
@@ -391,9 +396,11 @@ class ObjectsHoiRunner:
             for lbl in order:
                 items = grouped_t[lbl]
                 if len(items) == 1:
-                    per_label_t.append(items[0])
+                    avg_t = items[0]
                 else:
-                    per_label_t.append(torch_mod.stack(items, dim=0).mean(dim=0))
+                    avg_t = torch_mod.stack(items, dim=0).mean(dim=0)
+                # Re-L2-normalize to match Ultralytics SAVPE unit-norm embedding space
+                per_label_t.append(torch_mod.nn.functional.normalize(avg_t, p=2, dim=-1))
             combined_t = torch_mod.cat(per_label_t, dim=1)
             combined_np = combined_t.detach().cpu().numpy().astype(np.float32)
             return order, combined_t, combined_np
@@ -402,11 +409,42 @@ class ObjectsHoiRunner:
         for lbl in order:
             items = grouped_np[lbl]
             if len(items) == 1:
-                per_label_np.append(items[0])
+                avg_np = items[0]
             else:
-                per_label_np.append(np.mean(np.stack(items, axis=0), axis=0))
+                avg_np = np.mean(np.stack(items, axis=0), axis=0)
+            norms = np.maximum(np.linalg.norm(avg_np, axis=-1, keepdims=True), 1e-8)
+            per_label_np.append(avg_np / norms)
         combined_np = np.concatenate(per_label_np, axis=1).astype(np.float32)
         return order, None, combined_np
+
+    @staticmethod
+    def _extract_single_visual_pe(model: Any, img_bgr: Any, vp: dict[str, Any]) -> Any:
+        """Extracts visual prompt embedding for one `(img_bgr, vp)` pair.
+
+        In Ultralytics >=8.4, `YOLOE.get_visual_pe(img, visual)` expects preprocessed
+        4D tensors + prompt mask tensors, whereas `YOLOEVPSegPredictor` /
+        `YOLOEVPDetectPredictor.get_vpe(img_bgr)` handles raw BGR numpy arrays +
+        `{bboxes, cls}` dicts cleanly on CPU/MPS.
+        """
+        inner_model = getattr(model, "model", None)
+        if inner_model is not None:
+            try:
+                from ultralytics.models.yolo.yoloe import (
+                    YOLOEVPDetectPredictor,
+                    YOLOEVPSegPredictor,
+                )
+
+                task = str(getattr(inner_model, "task", "") or "").lower()
+                pred_cls = YOLOEVPSegPredictor if task == "segment" else YOLOEVPDetectPredictor
+                pred = pred_cls()
+                pred.setup_model(inner_model, verbose=False)
+                pred.set_prompts(vp)
+                return pred.get_vpe(img_bgr)
+            except ImportError:
+                pass
+        if hasattr(model, "get_visual_pe"):
+            return model.get_visual_pe(img_bgr, visual=vp)
+        raise RuntimeError("Active YOLO model does not support visual prompt extraction")
 
     def stage_exemplar_pack_for_hydration(
         self,
@@ -467,7 +505,8 @@ class ObjectsHoiRunner:
                 self._active_exemplar_pack_thresholds = {}
                 self._active_exemplar_pack_hash = None
                 self._pending_pack_hydration = False
-                self._last_prompts_by_engine.pop(eff_engine, None)
+                self._last_prompts_by_engine.clear()
+                self._last_prompt_error = None
             return {"ok": True, "cleared": True, "engineId": eff_engine}
 
         pack = list_exemplars(project_id, data_dir)
@@ -498,6 +537,28 @@ class ObjectsHoiRunner:
             th = max(0.08, min(0.95, float(it.get("threshold") or 0.30)))
             # If multiple exemplars share a label, honor the lower (more sensitive) threshold
             thresholds[lbl] = min(thresholds.get(lbl, th), th)
+
+        # Fast-path: if the exact same pack + visual hash is already bound on this engine,
+        # update per-object thresholds in memory without reloading VPEs or resetting ByteTrack!
+        with self._lock:
+            if (
+                model_override is None
+                and self._active_exemplar_pack_id == pid
+                and self._active_exemplar_pack_bound_engine == eff_engine
+                and self._active_exemplar_pack_hash == manifest_hash
+                and not self._pending_pack_hydration
+            ):
+                self._active_exemplar_pack_thresholds = thresholds
+                return {
+                    "ok": True,
+                    "projectId": pid,
+                    "engineId": eff_engine,
+                    "thresholdsOnly": True,
+                    "cacheHit": True,
+                    "labels": list(self._active_exemplar_pack_labels),
+                    "itemCount": len(items),
+                    "manifestHash": manifest_hash,
+                }
 
         model = model_override
         weight_stem = weight_stem_override
@@ -560,7 +621,7 @@ class ObjectsHoiRunner:
                             combined_vpe = torch.from_numpy(vpe_np)
                         except Exception:
                             combined_vpe = vpe_np
-                    elif hasattr(model, "get_visual_pe"):
+                    elif hasattr(model, "get_visual_pe") or getattr(model, "model", None) is not None:
                         vpes_with_labels: list[tuple[str, Any]] = []
                         for it in items:
                             img_file = str(it.get("imageFile") or "")
@@ -580,7 +641,7 @@ class ObjectsHoiRunner:
                                 "bboxes": np.array([[x1, y1, x2, y2]], dtype=np.float32),
                                 "cls": np.array([0], dtype=np.int32),
                             }
-                            vpe_i = model.get_visual_pe(ref_bgr, visual=vp)
+                            vpe_i = self._extract_single_visual_pe(model, ref_bgr, vp)
                             vpes_with_labels.append((str(it.get("label") or "exemplar"), vpe_i))
 
                         if not vpes_with_labels:
@@ -628,6 +689,8 @@ class ObjectsHoiRunner:
                     }
                 except Exception as exc:
                     self._last_prompt_error = f"{type(exc).__name__}: {exc}"
+                    self._active_exemplar_pack_bound_engine = None
+                    self._pending_pack_hydration = False
                     return {
                         "ok": False,
                         "error": self._last_prompt_error,
@@ -685,8 +748,8 @@ class ObjectsHoiRunner:
                 prev_cwd = os.getcwd()
                 try:
                     os.chdir(str(self.models_dir))
-                    if hasattr(model, "get_visual_pe") and hasattr(model, "set_classes"):
-                        vpe = model.get_visual_pe(img_bgr, visual=visual_prompts)
+                    if (hasattr(model, "get_visual_pe") or getattr(model, "model", None) is not None) and hasattr(model, "set_classes"):
+                        vpe = self._extract_single_visual_pe(model, img_bgr, visual_prompts)
                         model.set_classes([clean_label], vpe)
                         self._reset_ultralytics_tracker(model)
                         self._active_visual_exemplar = clean_label
@@ -760,11 +823,17 @@ class ObjectsHoiRunner:
                 if wp.is_file():
                     model = self._ensure_ultralytics(engine_id.split(":")[1], wp)
                     if model is not None:
-                        # CRITICAL: When a persistent project exemplar pack is active, global
+                        pack_bound = bool(
+                            engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
+                            and self._active_exemplar_pack_id is not None
+                            and self._active_exemplar_pack_bound_engine == engine_id
+                            and not self._pending_pack_hydration
+                        )
+                        # CRITICAL: When a persistent project exemplar pack is bound, global
                         # `open_vocab_prompts` edits MUST NOT overwrite or wipe the pack!
                         if (
                             engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
-                            and self._active_exemplar_pack_id is None
+                            and not pack_bound
                             and open_vocab_prompts
                         ):
                             ptup = tuple(p.strip() for p in open_vocab_prompts if p.strip())
@@ -801,7 +870,7 @@ class ObjectsHoiRunner:
                                                 finally:
                                                     os.chdir(prev_cwd)
                         infer_conf = eff_conf
-                        if self._active_exemplar_pack_id is not None and self._active_exemplar_pack_thresholds:
+                        if pack_bound and self._active_exemplar_pack_thresholds:
                             infer_conf = min(eff_conf, min(self._active_exemplar_pack_thresholds.values()))
 
                         def _infer_ultralytics(dev_name: str) -> Any:
@@ -842,16 +911,18 @@ class ObjectsHoiRunner:
 
                         if res and len(res) > 0 and res[0].boxes is not None:
                             names = res[0].names or {}
-                            for bi, box in enumerate(res[0].boxes[:24]):
+                            for bi, box in enumerate(res[0].boxes):
                                 x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
                                 cls_id = int(box.cls[0].item())
                                 score = float(box.conf[0].item())
                                 label = str(names.get(cls_id, COCO_80[cls_id] if cls_id < len(COCO_80) else f"obj-{cls_id}"))
-                                # Per-object threshold filtering when an exemplar pack is active
-                                if self._active_exemplar_pack_id is not None:
+                                # Per-object threshold filtering BEFORE capping at 24 objects!
+                                if pack_bound:
                                     req_th = self._active_exemplar_pack_thresholds.get(label, eff_conf)
                                     if score < req_th:
                                         continue
+                                if len(objs) >= 24:
+                                    break
                                 trk_box_id = getattr(box, "id", None)
                                 stable_tid = (
                                     f"trk-{int(trk_box_id[0].item())}"
@@ -891,7 +962,7 @@ class ObjectsHoiRunner:
 
                                 prompt_src = (
                                     "visual-exemplar"
-                                    if (self._active_exemplar_pack_id is not None or self._active_visual_exemplar is not None)
+                                    if (pack_bound or self._active_visual_exemplar is not None)
                                     else "text-prompt"
                                     if engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
                                     else "closed-set"
@@ -905,7 +976,7 @@ class ObjectsHoiRunner:
                                     "promptSource": prompt_src,
                                     "engineId": engine_id,
                                 }
-                                if self._active_exemplar_pack_id is not None:
+                                if pack_bound and self._active_exemplar_pack_id is not None:
                                     obj_entry["exemplarPackId"] = self._active_exemplar_pack_id
                                 objs.append(obj_entry)
                         if return_masks and mask_entries and id_map is not None and alpha_map is not None:

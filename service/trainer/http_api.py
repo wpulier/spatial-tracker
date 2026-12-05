@@ -249,13 +249,35 @@ class TrainerHttpApi:
         if path == "/api/trainer/fewshot":
             project_id = str(body.get("projectId") or "studio").strip().lower()
             model_name = str(body.get("modelName") or f"{project_id}-fewshot").strip()
-            samples = body.get("samples") if isinstance(body.get("samples"), list) else None
+            raw_samples = body.get("samples") if isinstance(body.get("samples"), list) else []
+            validated_samples: list[dict[str, Any]] = []
+            allowed_roots = [self.data_dir.resolve(), self.vault_root.resolve()]
+            for item in raw_samples:
+                if not isinstance(item, dict):
+                    continue
+                img_raw = str(item.get("imagePath") or "").strip()
+                if img_raw:
+                    try:
+                        img_resolved = Path(img_raw).expanduser().resolve()
+                        if not any(
+                            img_resolved == r or r in img_resolved.parents
+                            for r in allowed_roots
+                        ):
+                            handler._send_json(
+                                {"ok": False, "error": "sample imagePath must reside inside tracker data or vault directory"},
+                                HTTPStatus.BAD_REQUEST,
+                            )
+                            return True
+                    except Exception:
+                        handler._send_json({"ok": False, "error": "Invalid sample imagePath"}, HTTPStatus.BAD_REQUEST)
+                        return True
+                validated_samples.append(item)
             res = self.jobs.start_job(
                 "fewshot",
                 {
                     "projectId": project_id,
                     "modelName": model_name,
-                    "samples": samples or [],
+                    "samples": validated_samples,
                     "epochs": int(body.get("epochs") or 20),
                 },
             )

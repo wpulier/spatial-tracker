@@ -105,6 +105,11 @@ export function SandboxView({
   const [teachingExemplar, setTeachingExemplar] = useState(false);
   const [exemplarPack, setExemplarPack] = useState<ExemplarPackResponse | null>(null);
   const exemplarProjectId = activeProjectId ?? "studio";
+  const prevExemplarProjRef = useRef(exemplarProjectId);
+  if (prevExemplarProjRef.current !== exemplarProjectId) {
+    prevExemplarProjRef.current = exemplarProjectId;
+    if (exemplarPack !== null) setExemplarPack(null);
+  }
   const promptsJoined = tracker.config.calibration.openVocabPrompts.join(", ");
   const [objectPromptOverride, setObjectPromptOverride] = useState<{ base: string; value: string } | null>(null);
   const objectPrompt =
@@ -126,11 +131,20 @@ export function SandboxView({
   const isOpenVocabModel =
     objectsModelId === "backend:yoloe-26" || objectsModelId === "backend:yoloe-26m";
   const objectsRouting = tracker.summary.routingStatus.objects;
+  const activeExemplarPackId =
+    typeof objectsRouting?.appliedParams?.activeExemplarPackId === "string"
+      ? (objectsRouting.appliedParams.activeExemplarPackId as string)
+      : null;
+  const activeExemplarLabels = Array.isArray(objectsRouting?.appliedParams?.activeExemplarLabels)
+    ? (objectsRouting.appliedParams.activeExemplarLabels as string[])
+    : [];
+  const exemplarPackBound = Boolean(activeExemplarPackId && objectsRouting?.appliedParams?.exemplarBound);
   const appliedObjPrompts = Array.isArray(objectsRouting?.appliedParams?.openVocabPrompts)
     ? (objectsRouting.appliedParams.openVocabPrompts as string[])
     : [];
   const promptsSynced =
     isOpenVocabModel &&
+    !exemplarPackBound &&
     appliedObjPrompts.length > 0 &&
     appliedObjPrompts.join("|") === tracker.config.calibration.openVocabPrompts.join("|");
   const preferredYoloeId = tracker.engines.find((e) => e.id === "backend:yoloe-26" && e.available)
@@ -453,6 +467,7 @@ export function SandboxView({
               active={teachingExemplar}
               serviceUrl={tracker.serviceUrl ?? ""}
               projectId={exemplarProjectId}
+              engineId={isOpenVocabModel ? objectsModelId : preferredYoloeId}
               sourceWidth={tracker.channel.getLatestFrame()?.source.width || 1280}
               sourceHeight={tracker.channel.getLatestFrame()?.source.height || 720}
               mirrorX={tracker.config.calibration.mirrorX}
@@ -533,16 +548,18 @@ export function SandboxView({
                       className={
                         objectsRouting?.lastError
                           ? "text-rose-300"
-                          : promptsSynced
+                          : exemplarPackBound || promptsSynced
                             ? "text-emerald-300"
                             : "text-sky-300"
                       }
                     >
                       {objectsRouting?.lastError
                         ? `Prompt error: ${objectsRouting.lastError}`
-                        : promptsSynced
-                          ? `● Active on YOLOE-26 (${appliedObjPrompts.join(", ")})`
-                          : "◌ Encoding custom prompts on YOLOE-26…"}
+                        : exemplarPackBound
+                          ? `● Visual Pack Active (${activeExemplarPackId}: ${activeExemplarLabels.join(", ") || "bound"})`
+                          : promptsSynced
+                            ? `● Active on YOLOE-26 (${appliedObjPrompts.join(", ")})`
+                            : "◌ Encoding custom prompts on YOLOE-26…"}
                     </span>
                   ) : (
                     <span className="text-amber-200/85">
@@ -556,6 +573,7 @@ export function SandboxView({
                   <ExemplarPackStrip
                     serviceUrl={tracker.serviceUrl}
                     projectId={exemplarProjectId}
+                    engineId={isOpenVocabModel ? objectsModelId : preferredYoloeId}
                     teaching={teachingExemplar}
                     pack={exemplarPack}
                     onPackChange={setExemplarPack}

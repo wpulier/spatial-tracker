@@ -51,18 +51,66 @@ def _crop_and_resize_rgb(
     return rgb.astype(np.float32) / 255.0
 
 
+def _mine_background_crops(
+    image_path: Path,
+    bbox_norm: dict[str, float] | None,
+    input_size: int = 96,
+    max_crops: int = 2,
+) -> list[np.ndarray]:
+    """Mines non-overlapping background patches outside `bbox_norm` for open-set rejection."""
+    if not isinstance(bbox_norm, dict):
+        return []
+    bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if bgr is None or bgr.size == 0:
+        return []
+    h, w = bgr.shape[:2]
+    bx = float(bbox_norm.get("x", 0.0))
+    by = float(bbox_norm.get("y", 0.0))
+    bw = float(bbox_norm.get("w", 1.0))
+    bh = float(bbox_norm.get("h", 1.0))
+    # Candidate corner patches that do not intersect the foreground exemplar bbox
+    pw, ph = 0.28, 0.28
+    candidates = [
+        (0.02, 0.02, pw, ph),
+        (1.0 - pw - 0.02, 0.02, pw, ph),
+        (0.02, 1.0 - ph - 0.02, pw, ph),
+        (1.0 - pw - 0.02, 1.0 - ph - 0.02, pw, ph),
+    ]
+    out: list[np.ndarray] = []
+    for cx, cy, cw, ch in candidates:
+        ix1 = max(bx, cx)
+        iy1 = max(by, cy)
+        ix2 = min(bx + bw, cx + cw)
+        iy2 = min(by + bh, cy + ch)
+        if ix2 > ix1 and iy2 > iy1:
+            continue
+        x1 = max(0, min(w - 2, int(round(cx * w))))
+        y1 = max(0, min(h - 2, int(round(cy * h))))
+        x2 = max(x1 + 2, min(w, int(round((cx + cw) * w))))
+        y2 = max(y1 + 2, min(h, int(round((cy + ch) * h))))
+        patch = bgr[y1:y2, x1:x2]
+        if patch.size == 0:
+            continue
+        rgb = cv2.cvtColor(cv2.resize(patch, (input_size, input_size), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+        out.append(rgb.astype(np.float32) / 255.0)
+        if len(out) >= max_crops:
+            break
+    return out
+
+
 def _augment_crops(
     crops: list[np.ndarray],
     labels: list[int],
     rng: np.random.Generator,
     copies_per_sample: int = 12,
+    include_clean: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
     xs: list[np.ndarray] = []
     ys: list[int] = []
     for img, y in zip(crops, labels):
-        # Always include clean original
-        xs.append(np.transpose(img, (2, 0, 1)))
-        ys.append(y)
+        if include_clean:
+            xs.append(np.transpose(img, (2, 0, 1)))
+            ys.append(y)
         h, w = img.shape[:2]
         for _ in range(copies_per_sample):
             aug = img.copy()
@@ -72,7 +120,7 @@ def _augment_crops(
             gain = float(rng.uniform(0.82, 1.18))
             bias = float(rng.uniform(-0.06, 0.06))
             aug = np.clip(aug * gain + bias, 0.0, 1.0)
-            # Mild random crop-zoom (88%..100%)
+            # Mild random crop-zoom (86%..100%)
             if rng.random() < 0.7:
                 scale = float(rng.uniform(0.86, 1.0))
                 ch, cw = max(8, int(round(h * scale))), max(8, int(round(w * scale)))
@@ -85,7 +133,7 @@ def _augment_crops(
 
 
 def _build_fewshot_model(torch_mod: Any, nn_mod: Any, num_classes: int):
-    """Compact depthwise-separable MobileNet-style encoder + cosine/linear head (<200 KB ONNX)."""
+    """Compact depthwise-separable MobileNet-style encoder + weight-normalized cosine head (<200 KB ONNX)."""
 
     class DepthwiseSeparableBlock(nn_mod.Module):
         def __init__(self, in_ch: int, out_ch: int, stride: int = 1) -> None:
@@ -117,14 +165,17 @@ def _build_fewshot_model(torch_mod: Any, nn_mod: Any, num_classes: int):
             )
             self.pool = nn_mod.AdaptiveAvgPool2d(1)
             self.embed = nn_mod.Linear(96, 64)
-            self.head = nn_mod.Linear(64, n_classes)
+            # True weight-normalized cosine classifier prototypes
+            self.prototypes = nn_mod.Parameter(torch_mod.randn(n_classes, 64) * 0.1)
+            self.scale = nn_mod.Parameter(torch_mod.tensor(8.0))
 
         def forward(self, x):
             h = self.stem(x)
             h = self.blocks(h)
             h = self.pool(h).flatten(1)
             z = torch_mod.nn.functional.normalize(self.embed(h), dim=1)
-            return self.head(z) * 6.0
+            w_norm = torch_mod.nn.functional.normalize(self.prototypes, dim=1)
+            return torch_mod.matmul(z, w_norm.t()) * self.scale
 
     return CompactFewShotNet(num_classes)
 
@@ -172,6 +223,7 @@ def train_fewshot_classifier(
 
     crops: list[np.ndarray] = []
     label_names: list[str] = []
+    bg_crops: list[np.ndarray] = []
     for s in raw_samples:
         lbl = str(s.get("label") or "").strip()
         img_p = Path(str(s.get("imagePath") or ""))
@@ -181,6 +233,14 @@ def train_fewshot_classifier(
         if crop is not None:
             crops.append(crop)
             label_names.append(lbl)
+            if lbl.lower() != "background" and isinstance(s.get("bboxNorm"), dict):
+                bg_crops.extend(_mine_background_crops(img_p, s.get("bboxNorm"), input_size=input_size, max_crops=1))
+
+    # Automatically add mined negative background patches so inference can reject non-object frames
+    if bg_crops and "background" not in {c.lower() for c in label_names}:
+        for bg in bg_crops[: max(2, len(crops))]:
+            crops.append(bg)
+            label_names.append("background")
 
     classes = sorted(set(label_names))
     if len(classes) < 2:
@@ -189,11 +249,17 @@ def train_fewshot_classifier(
     cls_to_idx = {c: i for i, c in enumerate(classes)}
     y_raw = [cls_to_idx[lbl] for lbl in label_names]
 
-    rng = np.random.default_rng(42)
-    X_aug, y_aug = _augment_crops(crops, y_raw, rng, copies_per_sample=max(8, min(20, 120 // max(1, len(crops)))))
-    # Clean validation set (original unaugmented crops)
-    X_clean = np.stack([np.transpose(c, (2, 0, 1)) for c in crops], axis=0).astype(np.float32)
-    y_clean = np.array(y_raw, dtype=np.int64)
+    train_rng = np.random.default_rng(42)
+    val_rng = np.random.default_rng(1337)
+    X_aug, y_aug = _augment_crops(
+        crops,
+        y_raw,
+        train_rng,
+        copies_per_sample=max(8, min(20, 120 // max(1, len(crops)))),
+        include_clean=True,
+    )
+    # Separate held-out augmented perturbations (never seen during training) for honest valAcc
+    X_val, y_val = _augment_crops(crops, y_raw, val_rng, copies_per_sample=3, include_clean=False)
 
     torch.manual_seed(42)
     device = _select_device(torch)
@@ -203,7 +269,7 @@ def train_fewshot_classifier(
 
     X_t = torch.from_numpy(X_aug).to(device)
     y_t = torch.from_numpy(y_aug).to(device)
-    X_val_t = torch.from_numpy(X_clean).to(device)
+    X_val_t = torch.from_numpy(X_val).to(device)
 
     eff_epochs = max(6, min(80, int(epochs)))
     batch_size = min(32, max(4, len(X_aug)))
@@ -227,17 +293,17 @@ def train_fewshot_classifier(
         model.eval()
         with torch.no_grad():
             preds = model(X_val_t).argmax(dim=1).cpu().numpy()
-            acc = float(np.mean(preds == y_clean))
+            val_acc = float(np.mean(preds == y_val))
         avg_loss = ep_loss / max(1, steps)
-        history.append({"epoch": float(ep), "loss": round(avg_loss, 4), "trainAcc": round(acc, 4)})
+        history.append({"epoch": float(ep), "loss": round(avg_loss, 4), "valAcc": round(val_acc, 4)})
         if ep == 1 or ep == eff_epochs or ep % max(1, eff_epochs // 8) == 0:
             _report(
                 "training",
                 0.15 + 0.70 * (ep / eff_epochs),
                 epoch=ep,
-                epochs=eff_epochs,
+                totalEpochs=eff_epochs,
                 loss=round(avg_loss, 4),
-                accuracy=round(acc, 4),
+                valAcc=round(val_acc, 4),
             )
 
     _report("exporting-onnx", 0.88)
@@ -266,7 +332,7 @@ def train_fewshot_classifier(
 
     elapsed_sec = round(time.perf_counter() - t0, 2)
     size_kb = round(onnx_path.stat().st_size / 1024.0, 1) if onnx_path.is_file() else 0.0
-    final_acc = history[-1]["trainAcc"] if history else 0.0
+    final_acc = history[-1]["valAcc"] if history else 0.0
 
     meta: dict[str, Any] = {
         "schemaVersion": 1,
@@ -285,14 +351,17 @@ def train_fewshot_classifier(
         "device": str(device),
         "elapsedSec": elapsed_sec,
         "metrics": {
+            "valAcc": final_acc,
             "accuracy": final_acc,
             "numClasses": len(classes),
             "sampleCount": len(crops),
+            "backgroundNegativeMined": "background" in classes,
         },
-        # Few-shot crop classifiers are exploratory until validated on held-out footage,
-        # but self-contained & ready to test/promote with explicit user choice.
-        "promotable": True,
-        "promotableBlockers": [],
+        # Few-shot crop classifiers are strictly exploratory until graded on locked VALID gold footage
+        "promotable": False,
+        "promotableBlockers": [
+            "Exploratory few-shot classifier (trained from exemplar crops, not held-out VALID gold footage)"
+        ],
         "createdAtMs": int(time.time() * 1000),
     }
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
