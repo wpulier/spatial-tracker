@@ -1,13 +1,14 @@
 """HTTP endpoints for `/api/trainer/*` mounted on `:8770` Hub.
 
-Strictly stdlib-only (ZERO torch/onnx/ultralytics imports in the Hub parent).
+Strictly lightweight (ZERO torch/onnx/onnxruntime/ultralytics imports in the Hub parent).
 All mutating endpoints enforce `_require_trusted_control_request()` (strict loopback Origin +
 `X-SpatialTracker: control` header).
 """
 from __future__ import annotations
 
+import base64
 from http import HTTPStatus
-import json
+import importlib.util
 from pathlib import Path
 import shutil
 from typing import Any
@@ -15,6 +16,12 @@ import urllib.parse
 
 from datasets.studies import study_dir as resolve_study_dir
 from trainer.custom_registry import delete_custom_model, get_custom_model, load_custom_models
+from trainer.dataset_interop import (
+    export_study_boxes_zip,
+    import_external_onnx_detector,
+    split_box_clips,
+    summarize_study_boxes,
+)
 from trainer.dataset_split import validate_clip_split
 from trainer.job_manager import TrainerJobManager
 
@@ -43,6 +50,52 @@ class TrainerHttpApi:
         if not path.startswith("/api/trainer"):
             return False
 
+        if path in ("/api/trainer/engines", "/api/trainer/engines/"):
+            # Pure importlib.util.find_spec probe — zero heavy ML imports in Hub parent!
+            has_ultra = importlib.util.find_spec("ultralytics") is not None
+            has_rfdetr = importlib.util.find_spec("rfdetr") is not None
+            has_torch = importlib.util.find_spec("torch") is not None
+            handler._send_json(
+                {
+                    "ok": True,
+                    "engines": [
+                        {
+                            "id": "yolo26n",
+                            "label": "YOLO26n (Local MPS · NMS-free ONNX)",
+                            "available": has_ultra,
+                            "hasMasks": False,
+                            "default": True,
+                        },
+                        {
+                            "id": "yolo11n",
+                            "label": "YOLO11n (Local MPS · ONNX)",
+                            "available": has_ultra,
+                            "hasMasks": False,
+                        },
+                        {
+                            "id": "yolo26n-seg",
+                            "label": "YOLO26n-Seg (Boxes + Masks)",
+                            "available": has_ultra,
+                            "hasMasks": True,
+                        },
+                        {
+                            "id": "rf-detr-nano",
+                            "label": "RF-DETR Nano (Optional Apache-2.0)",
+                            "available": has_rfdetr,
+                            "hasMasks": False,
+                            "optional": True,
+                        },
+                        {
+                            "id": "tiny-onnx",
+                            "label": "Tiny Local Detector (Fast Offline Test)",
+                            "available": has_torch,
+                            "hasMasks": False,
+                        },
+                    ],
+                }
+            )
+            return True
+
         if path in ("/api/trainer/jobs", "/api/trainer/jobs/"):
             handler._send_json({"ok": True, "jobs": self.jobs.list_jobs()})
             return True
@@ -69,7 +122,10 @@ class TrainerHttpApi:
             rest = path[len("/api/trainer/studies/") : -len("/split-preview")].strip("/")
             parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
             if len(parts) != 3:
-                handler._send_json({"ok": False, "error": "Expected /api/trainer/studies/<project>/<surface>/<study>/split-preview"}, HTTPStatus.BAD_REQUEST)
+                handler._send_json(
+                    {"ok": False, "error": "Expected /api/trainer/studies/<project>/<surface>/<study>/split-preview"},
+                    HTTPStatus.BAD_REQUEST,
+                )
                 return True
             try:
                 sdir = resolve_study_dir(self.vault_root, parts[0], parts[1], parts[2])
@@ -86,6 +142,61 @@ class TrainerHttpApi:
                 )
             except Exception as exc:
                 handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return True
+
+        if path.startswith("/api/trainer/studies/") and path.endswith("/boxes-summary"):
+            rest = path[len("/api/trainer/studies/") : -len("/boxes-summary")].strip("/")
+            parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
+            if len(parts) != 3:
+                handler._send_json(
+                    {"ok": False, "error": "Expected /api/trainer/studies/<project>/<surface>/<study>/boxes-summary"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
+            try:
+                sdir = resolve_study_dir(self.vault_root, parts[0], parts[1], parts[2])
+                summary = summarize_study_boxes(sdir)
+                split_info = None
+                try:
+                    sp = split_box_clips(sdir)
+                    split_info = {
+                        "trainClipIds": sp.train_clip_ids,
+                        "evalClipIds": sp.eval_clip_ids,
+                        "promotable": sp.promotable,
+                        "promotableBlockers": sp.promotable_blockers,
+                    }
+                except ValueError:
+                    split_info = None
+                handler._send_json({**summary, "split": split_info})
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return True
+
+        if path.startswith("/api/trainer/studies/") and path.endswith("/export"):
+            rest = path[len("/api/trainer/studies/") : -len("/export")].strip("/")
+            parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
+            if len(parts) != 3:
+                handler._send_json(
+                    {"ok": False, "error": "Expected /api/trainer/studies/<project>/<surface>/<study>/export"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
+            fmt = str((query.get("format") or ["coco"])[0]).strip().lower()
+            try:
+                sdir = resolve_study_dir(self.vault_root, parts[0], parts[1], parts[2])
+                zip_bytes, _meta = export_study_boxes_zip(sdir, fmt=fmt)
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            fname = f"{parts[0]}-{parts[2]}-{fmt}.zip"
+            handler.send_response(HTTPStatus.OK)
+            handler._send_cors_pna()
+            handler.send_header("Content-Type", "application/zip")
+            handler.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            handler.send_header("Cache-Control", "no-store")
+            handler.send_header("Content-Length", str(len(zip_bytes)))
+            handler.end_headers()
+            handler.wfile.write(zip_bytes)
             return True
 
         return False
@@ -149,6 +260,68 @@ class TrainerHttpApi:
                 },
             )
             handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
+            return True
+
+        if path == "/api/trainer/detector":
+            project_id = str(body.get("projectId") or "").strip().lower()
+            surface = str(body.get("surface") or "main").strip().lower()
+            study_id = str(body.get("studyId") or body.get("study") or "").strip().lower()
+            if not project_id or not study_id:
+                handler._send_json({"ok": False, "error": "projectId and studyId are required"}, HTTPStatus.BAD_REQUEST)
+                return True
+            try:
+                sdir = resolve_study_dir(self.vault_root, project_id, surface, study_id)
+                split_box_clips(sdir, body.get("trainClipIds"), body.get("evalClipIds"))
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            res = self.jobs.start_job(
+                "detector",
+                {
+                    "studyDir": str(sdir),
+                    "projectId": project_id,
+                    "surface": surface,
+                    "studyId": study_id,
+                    "modelName": str(body.get("modelName") or f"{project_id}-{study_id}-detector"),
+                    "engine": str(body.get("engine") or "yolo26n"),
+                    "trainClipIds": body.get("trainClipIds"),
+                    "evalClipIds": body.get("evalClipIds"),
+                    "epochs": int(body.get("epochs") or 15),
+                    "imgsz": int(body.get("imgsz") or 416),
+                },
+            )
+            handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
+            return True
+
+        if path == "/api/trainer/models/import":
+            project_id = str(body.get("projectId") or "studio").strip().lower()
+            model_name = str(body.get("modelName") or "imported-detector").strip()
+            classes_raw = body.get("classes")
+            if isinstance(classes_raw, str):
+                classes = [c.strip() for c in classes_raw.split(",") if c.strip()]
+            elif isinstance(classes_raw, list):
+                classes = [str(c).strip() for c in classes_raw if str(c).strip()]
+            else:
+                classes = []
+            raw_b64 = str(body.get("onnxBase64") or "").strip()
+            if "," in raw_b64 and raw_b64.startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
+            try:
+                onnx_bytes = base64.b64decode(raw_b64, validate=True)
+                res = import_external_onnx_detector(
+                    onnx_bytes=onnx_bytes,
+                    model_name=model_name,
+                    project_id=project_id,
+                    classes=classes,
+                    output_format=str(body.get("outputFormat") or "auto"),
+                    input_size=int(body["inputSize"]) if isinstance(body.get("inputSize"), (int, float)) else None,
+                    data_dir=self.data_dir,
+                )
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            self.router.sync_custom_models()
+            handler._send_json(res, HTTPStatus.OK)
             return True
 
         if path.startswith("/api/trainer/jobs/") and path.endswith("/cancel"):
@@ -235,17 +408,24 @@ class TrainerHttpApi:
             mp_over[model_id] = {
                 "bundleUrl": rel_bundle,
                 "metaUrl": f"/tracker-models/{slug}.meta.json",
-                "featureProfile": entry.get("featureProfile"),
+                "kind": entry.get("kind"),
+                **({"featureProfile": entry.get("featureProfile")} if entry.get("featureProfile") else {}),
+                **({"outputFormat": entry.get("outputFormat"), "inputSize": entry.get("inputSize")} if entry.get("outputFormat") else {}),
             }
+            patch: dict[str, Any] = {
+                "modelParamOverrides": mp_over,
+                "calibrationOverrides": cal_over,
+            }
+            if entry.get("kind") == "custom-detector":
+                mod_over = dict(project.get("modelOverrides") or {})
+                mod_over["objects"] = model_id
+                patch["modelOverrides"] = mod_over
             write_res = self.router.write_project_defaults_to_repo(
                 target_pid,
                 {
                     "expectedBundledHash": body.get("expectedBundledHash"),
                     "force": bool(body.get("force", False)),
-                    "patch": {
-                        "modelParamOverrides": mp_over,
-                        "calibrationOverrides": cal_over,
-                    },
+                    "patch": patch,
                 },
             )
             if write_res.get("conflict"):
