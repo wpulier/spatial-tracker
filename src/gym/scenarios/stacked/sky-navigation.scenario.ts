@@ -9,14 +9,15 @@ import {
 import { fillRoundRect, strokeRoundRect } from "../../helpers";
 
 /**
- * Things to select, at four zoom levels: bright stars at 1×, fainter ones from 4×, a close pair from 12× and
- * a tight pair from 40×. A star only exists (and can only be selected) once you've zoomed in far enough.
+ * Things to select, at four zoom levels: bright stars always (minZoom 0, shown as 1×), fainter ones from 4×, a
+ * close pair from 12× and a tight pair from 40×. A star only exists (and can only be selected) once you've zoomed
+ * in far enough.
  * Positions are sky units, like the beacons.
  */
 export const SKY_STARS = [
-  { id: "vega", label: "Vega", x: -0.2, y: -0.2, minZoom: 1, color: "#e0f2fe" },
-  { id: "altair", label: "Altair", x: 0.24, y: -0.17, minZoom: 1, color: "#fef3c7" },
-  { id: "deneb", label: "Deneb", x: 0.17, y: 0.23, minZoom: 1, color: "#ede9fe" },
+  { id: "vega", label: "Vega", x: -0.2, y: -0.2, minZoom: 0, color: "#e0f2fe" },
+  { id: "altair", label: "Altair", x: 0.24, y: -0.17, minZoom: 0, color: "#fef3c7" },
+  { id: "deneb", label: "Deneb", x: 0.17, y: 0.23, minZoom: 0, color: "#ede9fe" },
   { id: "albireo", label: "Albireo", x: 0.06, y: -0.05, minZoom: 4, color: "#fde68a" },
   { id: "m57", label: "Ring Nebula", x: -0.07, y: 0.05, minZoom: 4, color: "#99f6e4" },
   { id: "sheliak", label: "Sheliak", x: 0.08, y: 0.07, minZoom: 4, color: "#bfdbfe" },
@@ -37,6 +38,9 @@ export interface SkyNavState extends NavMasteryState {
   /** The last drawn stage size (the hit test needs the aspect ratio). */
   view: { w: number; h: number };
 }
+
+/** The zoom level a star belongs to, as shown to the person (the always-there stars are "1×"). */
+const tierOf = (s: { minZoom: number }) => Math.max(1, s.minZoom);
 
 const zoomLabelOf = (z: number) => (z >= 10 ? `${z.toFixed(0)}×` : `${z.toFixed(1)}×`);
 
@@ -104,7 +108,7 @@ export function stepSkySelection(state: SkyNavState, frame: SpatialFrame, nowMs:
       state.flash = { text: "Nothing here to select", kind: "miss", untilMs: nowMs + 900, ...at };
     }
   }
-  // A close (open palm held) deselects first; with nothing selected it closes a card as before.
+  // A close (the stack's Close gesture: open palm held, or swipe) deselects first; with nothing selected it closes a card as before.
   if (c.dismissSeq > state.lastDismissSeq && state.selectedId) {
     state.lastDismissSeq = c.dismissSeq;
     const was = SKY_STARS.find((s) => s.id === state.selectedId)?.label ?? state.selectedId;
@@ -119,8 +123,8 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
   kind: "stacked",
   title: "Navigation Mastery (Pan · Zoom · Close)",
   shortTitle: "Sky Navigation",
-  tagline: "Pan beacons into center, 2-hand pinch to zoom, pinch a star to select it (more appear as you zoom), pinch empty sky or hold Open Palm to deselect",
-  coachingText: "Pinch a star to select it; more appear as you zoom in. Pinch empty sky or hold Open Palm to deselect.",
+  tagline: "Pan beacons into center, 2-hand pinch to zoom, pinch a star to select it (more appear as you zoom), pinch empty sky or Close to deselect",
+  coachingText: "Pinch a star to select it; more appear as you zoom in. Pinch empty sky, or Close, to deselect.",
   categories: ["hands"],
   defaultStackId: "sky-navigation",
   defaultBackdrop: "canvas-pip",
@@ -189,7 +193,7 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
     const hover = starUnderPointer(st, frame.controls.pointer);
     for (const s of SKY_STARS) {
       if (st.zoom < s.minZoom * 0.7) continue;
-      const fade = Math.max(0, Math.min(1, (st.zoom - s.minZoom * 0.7) / (s.minZoom * 0.3)));
+      const fade = s.minZoom <= 0 ? 1 : Math.max(0, Math.min(1, (st.zoom - s.minZoom * 0.7) / (s.minZoom * 0.3)));
       const p = toScreen(st, s.x, s.y, w, h);
       if (p.x < -40 || p.y < -40 || p.x > w + 40 || p.y > h + 40) continue;
       const selected = st.selectedId === s.id;
@@ -255,17 +259,20 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
       ctx.moveTo(f.x + 7, f.y - 7);
       ctx.lineTo(f.x - 7, f.y + 7);
       ctx.stroke();
+      // The banner sits right under the pinch (where the eyes are), kept inside the stage. Not at the top centre:
+      // Studio's coaching text covers it there.
       ctx.font = "700 13px ui-sans-serif, system-ui";
-      const tw = Math.min(w - 24, ctx.measureText(f.text).width + 48);
-      ctx.fillStyle = "rgba(8,12,20,0.88)";
-      fillRoundRect(ctx, (w - tw) / 2, 14, tw, 30, 10);
+      const tw = Math.min(w - 24, ctx.measureText(f.text).width + 32);
+      const bx = Math.max(12, Math.min(w - 12 - tw, f.x - tw / 2));
+      const by = f.y + 44 + 30 > h - 48 ? f.y - 18 - 30 : f.y + 18;
+      ctx.fillStyle = "rgba(8,12,20,0.9)";
+      fillRoundRect(ctx, bx, by, tw, 30, 10);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
-      strokeRoundRect(ctx, (w - tw) / 2, 14, tw, 30, 10);
+      strokeRoundRect(ctx, bx, by, tw, 30, 10);
       ctx.fillStyle = color;
-      ctx.font = "700 13px ui-sans-serif, system-ui";
       ctx.textAlign = "center";
-      ctx.fillText(f.text, w / 2, 34);
+      ctx.fillText(f.text, bx + tw / 2, by + 20);
     }
 
     // What's selected right now, always visible (top right).
@@ -275,7 +282,7 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
     ctx.font = "600 11px ui-monospace, monospace";
     ctx.textAlign = "right";
     ctx.fillStyle = sel ? "#67e8f9" : "rgba(255,255,255,0.45)";
-    ctx.fillText(sel ? `Selected: ${sel.label} (${sel.minZoom}× star)` : "Nothing selected", w - 18, 64);
+    ctx.fillText(sel ? `Selected: ${sel.label} (${tierOf(sel)}× star)` : "Nothing selected", w - 18, 64);
     const nextTier = [4, 12, 40].find((t) => st.zoom < t);
     ctx.fillStyle = "rgba(255,255,255,0.4)";
     ctx.font = "500 10px ui-monospace, monospace";

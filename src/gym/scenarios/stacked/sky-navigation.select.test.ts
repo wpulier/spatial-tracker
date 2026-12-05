@@ -71,6 +71,15 @@ describe("Sky Navigation select / deselect", () => {
     expect(st.selectedId).toBe("albireo");
   });
 
+  it("the always-there stars stay selectable when zoomed out below 1×", () => {
+    const st = createSkyNavState();
+    st.view = { w: W, h: H };
+    st.zoom = 0.6;
+    const vega = star("vega");
+    step(st, frameWith(pointerOn(st, vega.x, vega.y), 1), 1000);
+    expect(st.selectedId).toBe("vega");
+  });
+
   it("the tight 40× pair is only separable when zoomed in: each half selects on its own", () => {
     const st = createSkyNavState();
     st.view = { w: W, h: H };
