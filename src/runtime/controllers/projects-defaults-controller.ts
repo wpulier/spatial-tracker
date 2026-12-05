@@ -33,6 +33,7 @@ import {
   setProjectGestureBindingPure,
   setProjectModelOverridePure,
   setProjectProductionModelPure,
+  setProjectRecipePure,
   subscribeStoredProjects,
   upsertStoredProject,
   writeStoredProjects,
@@ -76,6 +77,7 @@ import {
   type SpatialTrackerConfig,
   type UxProfileConfig,
 } from "../../protocol";
+import type { SpatialProjectRecipe } from "../../core/spatial-recipe";
 import type {
   SpatialTrackerServiceClient,
   WriteProjectDefaultsResult,
@@ -200,6 +202,7 @@ export class ProjectsDefaultsController {
   public defaults: SpatialDefaultsState;
   public storedProjects: SpatialProjectConfigRecord[];
   public storedConfig: SpatialTrackerConfig;
+  private ephemeralRecipe: SpatialProjectRecipe | null = null;
   public registryVersion: number;
   public session: LabSessionState;
 
@@ -553,11 +556,29 @@ export class ProjectsDefaultsController {
             interactionConfig: nextRec.interactionConfig,
             calibrationOverrides: nextRec.calibrationOverrides,
             actionShapers: nextRec.actionShapers,
+            recipe: nextRec.recipe ?? null,
             activeStackId: nextRec.activeStackId,
           };
       void this.host.serviceClient.updateProject(pid, patch).catch(() => {});
     }
     this.host.notify();
+  }
+
+  get activeRecipe(): SpatialProjectRecipe | null {
+    return this.ephemeralRecipe ?? this.activeProject?.recipe ?? null;
+  }
+
+  setActiveRecipe(recipe: SpatialProjectRecipe | null): void {
+    this.ephemeralRecipe = recipe;
+    this.host.notify();
+  }
+
+  setProjectRecipe(projectId: string, recipe: SpatialProjectRecipe | null): void {
+    this.ephemeralRecipe = recipe;
+    this.mutateProject(
+      projectId,
+      (prev) => setProjectRecipePure(prev, recipe),
+    );
   }
 
   setProjectModelOverride(projectId: string, categoryId: CategoryId, modelId: string | null): void {
@@ -641,6 +662,7 @@ export class ProjectsDefaultsController {
       },
       activeStackId: project.activeStackId ?? null,
     };
+    this.ephemeralRecipe = project.recipe ?? null;
     this.syncSessionRouterImmediate(nextSession);
   }
 
@@ -677,6 +699,7 @@ export class ProjectsDefaultsController {
           actionShapers: this.session.calibration.actionShapers
             ? { ...this.session.calibration.actionShapers }
             : prev.actionShapers,
+          ...(this.ephemeralRecipe ? { recipe: this.ephemeralRecipe } : {}),
           updatedAtMs: Math.max(Date.now(), (prev.updatedAtMs || 0) + 1),
         };
       },

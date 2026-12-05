@@ -838,6 +838,7 @@ class PerceptionRouter:
             "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
             "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
             "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
+            "defaultRecipe": manifest.get("defaultRecipe") if isinstance(manifest.get("defaultRecipe"), dict) else None,
         }
         if prod_models:
             manifest_snapshot["productionModels"] = dict(prod_models)
@@ -876,6 +877,8 @@ class PerceptionRouter:
                 }
                 if prod_models:
                     record["productionModels"] = dict(prod_models)
+                if isinstance(manifest.get("defaultRecipe"), dict):
+                    record["recipe"] = dict(manifest["defaultRecipe"])
                 if bundled_hash:
                     record["bundledHash"] = bundled_hash
                 eff_repo = repo_path or (existing.get("repoPath") if existing else None)
@@ -995,6 +998,10 @@ class PerceptionRouter:
                 updated["calibrationOverrides"] = md.get("defaultCalibration")
                 updated["actionShapers"] = md.get("defaultActionShapers")
                 updated["interactionConfig"] = md.get("defaultInteractionConfig")
+                if isinstance(md.get("defaultRecipe"), dict):
+                    updated["recipe"] = dict(md["defaultRecipe"])
+                else:
+                    updated.pop("recipe", None)
             else:
                 for key in (
                     "name",
@@ -1010,6 +1017,7 @@ class PerceptionRouter:
                     "interactionConfig",
                     "calibrationOverrides",
                     "actionShapers",
+                    "recipe",
                     "activeStackId",
                 ):
                     if key in patch:
@@ -1152,6 +1160,10 @@ class PerceptionRouter:
             out_doc["calibrationOverrides"] = dict(merged_proj["calibrationOverrides"])
         if isinstance(merged_proj.get("actionShapers"), dict):
             out_doc["actionShapers"] = dict(merged_proj["actionShapers"])
+        if isinstance(merged_proj.get("recipe"), dict):
+            out_doc["recipe"] = dict(merged_proj["recipe"])
+        elif "recipe" in merged_proj and merged_proj["recipe"] is None:
+            out_doc.pop("recipe", None)
 
         new_hash = compute_project_defaults_hash(out_doc)
         out_doc["bundledHash"] = new_hash
@@ -1195,6 +1207,7 @@ class PerceptionRouter:
                     "interactionConfig",
                     "calibrationOverrides",
                     "actionShapers",
+                    "recipe",
                     "activeStackId",
                 ):
                     if key in merged_proj:
@@ -1293,6 +1306,10 @@ class PerceptionRouter:
             updated["interactionConfig"] = disk_doc.get("interactionConfig") if isinstance(disk_doc.get("interactionConfig"), dict) else None
             updated["calibrationOverrides"] = disk_doc.get("calibrationOverrides") if isinstance(disk_doc.get("calibrationOverrides"), dict) else None
             updated["actionShapers"] = disk_doc.get("actionShapers") if isinstance(disk_doc.get("actionShapers"), dict) else None
+            if isinstance(disk_doc.get("recipe"), dict):
+                updated["recipe"] = dict(disk_doc["recipe"])
+            else:
+                updated.pop("recipe", None)
             updated["bundledHash"] = disk_hash
             updated["updatedAtMs"] = max(now_ms, int(cur.get("updatedAtMs") or 0) + 1)
             self._projects[pid] = updated

@@ -13,6 +13,7 @@ import { pointTrackOverlayPlugin } from "./point-track-overlay";
 import { reticleWipeOverlayPlugin } from "./reticle-wipe-overlay";
 import { segmentationOverlayPlugin } from "./segmentation-overlay";
 import { wildlifeDocsOverlayPlugin } from "./wildlife-docs-overlay";
+import { zonesOverlayPlugin } from "./zones-overlay";
 
 let registered = false;
 
@@ -36,6 +37,7 @@ export function ensureDefaultOverlaysRegistered(): void {
   registerOverlayRenderer(biometricsBadgeOverlayPlugin, { silent: true });
   registerOverlayRenderer(reticleWipeOverlayPlugin, { silent: true });
   registerOverlayRenderer(gestureConnectionOverlayPlugin, { silent: true });
+  registerOverlayRenderer(zonesOverlayPlugin, { silent: true });
   registerOverlayRenderer(customCategoryOverlayPlugin, { silent: true });
 }
 
@@ -54,4 +56,5 @@ export {
   reticleWipeOverlayPlugin,
   segmentationOverlayPlugin,
   wildlifeDocsOverlayPlugin,
+  zonesOverlayPlugin,
 };

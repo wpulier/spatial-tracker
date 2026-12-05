@@ -88,6 +88,7 @@ export {
   setProjectGestureBindingPure,
   setProjectModelOverridePure,
   setProjectProductionModelPure,
+  setProjectRecipePure,
   type ResolvedProjectModel,
   type ResolvedProjectRuntime,
   type SpatialProjectConfigRecord,
@@ -109,6 +110,25 @@ export {
   type PortabilityStatusKind,
   type ProjectPortabilityReport,
 } from "./core/project-portability";
+export {
+  detectSegmentCrossing2D,
+  pointInPolygon2D,
+  SpatialZoneEvaluator,
+  type SpatialZoneDefinition,
+  type SpatialZoneState,
+  type SpatialZoneTarget,
+} from "./core/spatial-zones";
+export {
+  createEmptySpatialRecipe,
+  getRecipeGatedModalities,
+  SpatialRecipeRunner,
+  type OnDemandGateTarget,
+  type RouterGateRule,
+  type SpatialProjectRecipe,
+  type SpatialRecipeGateRequest,
+  type SpatialRecipeSignalChain,
+  type SpatialRecipeStepOutput,
+} from "./core/spatial-recipe";
 export {
   pickBestAvailableBackendModel,
   resolveStackHealthSnapshots,

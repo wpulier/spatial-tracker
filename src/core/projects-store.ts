@@ -31,6 +31,7 @@ import {
   type StackInteractionConfig,
 } from "./defaults-store";
 import { getAllCategoryIds, getCategory, getGesturePrimitive } from "./registry";
+import type { SpatialProjectRecipe } from "./spatial-recipe";
 import {
   DEFAULT_ACTION_SHAPERS,
   mergeActionShapers,
@@ -71,6 +72,8 @@ export interface SpatialProjectManifest {
   defaultCalibration?: Partial<SpatialCalibrationConfig>;
   /** Optional ergonomic action shapers (e.g., progressive zoom curve) */
   defaultActionShapers?: Partial<ActionShapersConfig>;
+  /** Optional declarative Spatial Recipe (2D/3D zones, SignalBus chains, conditional router gates) */
+  defaultRecipe?: SpatialProjectRecipe | null;
   /** Optional local workspace folder path for developer tooling & upstream proposals */
   repoPath?: string | null;
   /** Optional relative path to single-home defaults JSON (e.g. "src/tracker-project.defaults.json") */
@@ -93,6 +96,7 @@ export interface SpatialProjectManifestDefaultsSnapshot {
   defaultCalibration?: Partial<SpatialCalibrationConfig> | null;
   defaultActionShapers?: Partial<ActionShapersConfig> | null;
   defaultInteractionConfig?: Partial<StackInteractionConfig> | null;
+  defaultRecipe?: SpatialProjectRecipe | null;
 }
 
 export interface SpatialProjectConfigRecord {
@@ -114,6 +118,7 @@ export interface SpatialProjectConfigRecord {
   interactionConfig?: Partial<StackInteractionConfig> | null;
   calibrationOverrides?: Partial<SpatialCalibrationConfig> | null;
   actionShapers?: Partial<ActionShapersConfig> | null;
+  recipe?: SpatialProjectRecipe | null;
   activeStackId?: string | null;
   manifestDefaults?: SpatialProjectManifestDefaultsSnapshot;
   repoPath?: string | null;
@@ -215,6 +220,7 @@ export function manifestToProjectRecord(
     defaultCalibration: manifest.defaultCalibration ? { ...manifest.defaultCalibration } : null,
     defaultActionShapers: manifest.defaultActionShapers ? { ...manifest.defaultActionShapers } : null,
     defaultInteractionConfig: manifest.defaultInteractionConfig ? { ...manifest.defaultInteractionConfig } : null,
+    defaultRecipe: manifest.defaultRecipe ?? null,
   };
 
   const bundledChanged = Boolean(
@@ -244,6 +250,7 @@ export function manifestToProjectRecord(
       interactionConfig: manifest.defaultInteractionConfig ? { ...manifest.defaultInteractionConfig } : null,
       calibrationOverrides: manifest.defaultCalibration ? { ...manifest.defaultCalibration } : null,
       actionShapers: manifest.defaultActionShapers ? { ...manifest.defaultActionShapers } : null,
+      ...(manifest.defaultRecipe ? { recipe: manifest.defaultRecipe } : {}),
       activeStackId: manifest.defaultStackId ?? null,
       manifestDefaults: manifestSnapshot,
       ...(manifest.repoPath ? { repoPath: manifest.repoPath } : {}),
@@ -291,6 +298,7 @@ export function manifestToProjectRecord(
     ...(manifest.bundledHash ? { bundledHash: manifest.bundledHash } : {}),
     actions: mergedActions,
     actionBindings: mergedBindings,
+    ...(!existing.recipe && manifest.defaultRecipe ? { recipe: manifest.defaultRecipe } : {}),
     manifestDefaults: manifestSnapshot,
     repoPath: manifest.repoPath ?? existing.repoPath ?? null,
     defaultsPath: manifest.defaultsPath ?? existing.defaultsPath ?? null,
@@ -476,6 +484,24 @@ export function resolveProjectRuntime(
     uxProfile,
     calibration,
     resolvedModels,
+  };
+}
+
+export function setProjectRecipePure(
+  project: SpatialProjectConfigRecord,
+  recipe: SpatialProjectRecipe | null,
+  nowMs = Date.now(),
+): SpatialProjectConfigRecord {
+  const hasContent = Boolean(
+    recipe &&
+      ((recipe.zones?.length ?? 0) > 0 ||
+        (recipe.signalChains?.length ?? 0) > 0 ||
+        (recipe.routerGates?.length ?? 0) > 0),
+  );
+  return {
+    ...project,
+    recipe: hasContent ? recipe : null,
+    updatedAtMs: Math.max(nowMs, (project.updatedAtMs || 0) + 1),
   };
 }
 

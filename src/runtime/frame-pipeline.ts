@@ -29,6 +29,16 @@ import {
 import { getGesturePrimitives, getModelRuntimeTag } from "../core/registry";
 import { resolveEffectiveModelParams } from "../core/serving-controls";
 import type { BrowserPerceptionRouter, BrowserRouterAssetOptions } from "../processors/browser-router";
+import {
+  getRecipeGatedModalities,
+  SpatialRecipeRunner,
+  type OnDemandGateTarget,
+  type SpatialProjectRecipe,
+} from "../core/spatial-recipe";
+import {
+  coordinateGraphFromProjectorCalibration,
+  type SpatialCoordinateGraph,
+} from "../core/spatial-transforms";
 import { SpatialBodyActionEngine } from "../processors/action-engine";
 import { SpatialAvatarSolver } from "../processors/avatar-solver";
 import { SpatialGestureEngine } from "../processors/gesture-engine";
@@ -231,6 +241,9 @@ export interface PipelineCallbacks {
   getFieldsWsPort?: () => number | null;
   getBackendEngines: () => readonly RouterEngineDescriptor[];
   getAllEngines: () => readonly RouterEngineDescriptor[];
+  getActiveRecipe?: () => SpatialProjectRecipe | null;
+  getCoordinateGraph?: () => SpatialCoordinateGraph | null;
+  onTriggerOnDemandGate?: (target: OnDemandGateTarget) => Promise<void>;
   getAbcState: () => {
     activeMethodId: AbcSlotId;
     methods: Record<AbcSlotId, AbcMethodProfile>;
@@ -267,6 +280,12 @@ export class SpatialRuntimePipeline {
   public readonly subjectTracker = new MultiSubjectTracker();
   public readonly backendCache = new BackendModalityCache();
   public readonly switchController = new ModelSwitchController();
+  public readonly recipeRunner = new SpatialRecipeRunner();
+  private lastRecipeRef: SpatialProjectRecipe | null = null;
+  private lastRecipeStepMs = 0;
+  private readonly gatedWakeUntilMs = new Map<CategoryId, number>();
+  private readonly gateLastFiredAtMs = new Map<string, number>();
+  private readonly onDemandGateInFlight = new Set<OnDemandGateTarget>();
   public abcCollector: AbcCollectorLike | null = null;
   public audioVad: WebAudioVadSource | null = null;
 
@@ -1086,6 +1105,7 @@ export class SpatialRuntimePipeline {
       ghostHandsBackendEngineId: ghostBackendHands,
       excludeNativeAneEngines: opts?.excludeNativeAneEngines,
       excludeCategories: opts?.excludeCategories,
+      gatedSleepCategories: this.getGatedSleepCategories(nowMs),
       extraCatalog: this.callbacks.getAllEngines(),
       availableBackendIds,
     });
@@ -1565,6 +1585,89 @@ export class SpatialRuntimePipeline {
     }
     if (Object.keys(customActions).length > 0) {
       frame.controls = { ...frame.controls, customActions };
+    }
+  }
+
+  /**
+   * Returns the set of modalities currently gated asleep by the active Spatial Recipe
+   * whose keep-alive window has expired (so they consume 0% GPU until their gate fires).
+   */
+  public getGatedSleepCategories(nowMs: number): Set<CategoryId> {
+    const recipe = this.callbacks.getActiveRecipe?.() ?? this.recipeRunner.getRecipe();
+    const gatedAll = getRecipeGatedModalities(recipe);
+    const sleeping = new Set<CategoryId>();
+    for (const cat of gatedAll) {
+      const wakeUntil = this.gatedWakeUntilMs.get(cat) ?? 0;
+      if (nowMs >= wakeUntil) {
+        sleeping.add(cat);
+      }
+    }
+    return sleeping;
+  }
+
+  /**
+   * Executes the pure `SpatialRecipeRunner.step()` downstream of `SpatialGestureEngine.update()`,
+   * attaches `frame.zones` / `frame.recipeSignals`, extends `enableModalities` keep-alive windows,
+   * and enforces strict per-rule cooldowns (>=500ms) + single-in-flight guards on `triggerOnDemand`.
+   */
+  public applySpatialRecipe(frame: SpatialFrame, nowMs: number): void {
+    const recipe = this.callbacks.getActiveRecipe?.() ?? null;
+    if (recipe !== this.lastRecipeRef) {
+      this.lastRecipeRef = recipe;
+      this.recipeRunner.setRecipe(recipe);
+      this.gatedWakeUntilMs.clear();
+      this.gateLastFiredAtMs.clear();
+    }
+    if (!recipe) {
+      this.lastRecipeStepMs = nowMs;
+      return;
+    }
+
+    const dtSec =
+      this.lastRecipeStepMs > 0 && nowMs > this.lastRecipeStepMs
+        ? Math.min(0.25, Math.max(0.001, (nowMs - this.lastRecipeStepMs) / 1000))
+        : 1 / 60;
+    this.lastRecipeStepMs = nowMs;
+
+    let coordGraph = this.callbacks.getCoordinateGraph?.() ?? null;
+    if (!coordGraph && frame.stageCalibration) {
+      coordGraph = coordinateGraphFromProjectorCalibration(frame.stageCalibration);
+    }
+
+    const stepOut = this.recipeRunner.step(frame, dtSec, coordGraph);
+    if (Object.keys(stepOut.zones).length > 0) {
+      frame.zones = stepOut.zones;
+    }
+    if (Object.keys(stepOut.signals).length > 0) {
+      frame.recipeSignals = stepOut.signals;
+    }
+
+    for (const req of stepOut.gateRequests) {
+      if (req.enableModalities) {
+        const wakeUntil = nowMs + req.keepAliveMs;
+        for (const cat of req.enableModalities) {
+          const prevUntil = this.gatedWakeUntilMs.get(cat) ?? 0;
+          if (wakeUntil > prevUntil) {
+            this.gatedWakeUntilMs.set(cat, wakeUntil);
+          }
+        }
+      }
+
+      if (req.triggerOnDemand && this.callbacks.onTriggerOnDemandGate) {
+        const target = req.triggerOnDemand;
+        const cooldownMs = Math.max(500, req.cooldownMs || 2000);
+        const lastFired = this.gateLastFiredAtMs.get(req.ruleId) ?? -Infinity;
+        if (nowMs - lastFired < cooldownMs) continue;
+        if (this.onDemandGateInFlight.has(target)) continue;
+
+        this.gateLastFiredAtMs.set(req.ruleId, nowMs);
+        this.onDemandGateInFlight.add(target);
+        void Promise.resolve(this.callbacks.onTriggerOnDemandGate(target))
+          .catch(() => {})
+          .finally(() => {
+            this.onDemandGateInFlight.delete(target);
+          });
+      }
     }
   }
 
@@ -2114,6 +2217,7 @@ export class SpatialRuntimePipeline {
     if (frame) {
       this.attachAvatarAndBodyActions(frame, cfg);
       this.attachCustomGestureActions(frame);
+      this.applySpatialRecipe(frame, nowMs);
       this.abcCollector?.recordFrame(activeMethodId, frame, frameProcMs);
       this.channel.publish(frame);
 
