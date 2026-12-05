@@ -89,6 +89,8 @@ export interface ValidationHeroStageProps {
   viewBanner?: ReactNode;
   /** Optional embedded stage footer attached seamlessly inside the same card */
   footer?: ReactNode;
+  /** Optional quick-launch pills shown underneath the standby camera buttons */
+  standbyQuickActions?: ReactNode;
   /** Optional jump callback when a dual-stream test capture finishes saving to Untagged */
   onOpenDataset?: (datasetId: string) => void;
 }
@@ -110,6 +112,7 @@ export function ValidationHeroStage({
   viewTabs,
   viewBanner,
   footer,
+  standbyQuickActions,
   onOpenDataset,
 }: ValidationHeroStageProps) {
   const tracker = useSpatialTracker();
@@ -1431,6 +1434,11 @@ export function ValidationHeroStage({
                 <Radio size={14} /> Blackmagic :8770
               </button>
             </div>
+            {standbyQuickActions && (
+              <div className="mt-5 flex max-w-xl flex-wrap items-center justify-center gap-1.5 border-t border-white/[0.08] pt-4">
+                {standbyQuickActions}
+              </div>
+            )}
           </div>
         )}
       </div>
