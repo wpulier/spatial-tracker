@@ -30,11 +30,19 @@ export const SKY_STARS = [
 /** Sky Navigation plus selection: what's selected, and the last select / deselect / miss to show clearly. */
 export interface SkyNavState extends NavMasteryState {
   lastTapSeq: number;
+  /** When the last pinch tap arrived (a pinch with a tap near it counted, whichever frame the tap landed on). */
+  lastTapAtMs: number;
   selectedId: string | null;
   selectedAtMs: number;
   selections: number;
   deselections: number;
   flash: { text: string; kind: "select" | "deselect" | "miss"; untilMs: number; x: number; y: number } | null;
+  /** Mouse clicks on the stage select too (Studio's stage click), so the scene can be checked without a hand. */
+  lastClickSeq: number | null;
+  /** The pinch in progress (null when not pinching): when it started, whether it turned into a pan, and the tap count before it. */
+  pinch: { startMs: number; panned: boolean; tapSeqBefore: number; startPtr: { x: number; y: number } | null; travel: number } | null;
+  /** Pinches that ended without counting as a select, and why. */
+  pinchesNotCounted: { panned: number; heldTooLong: number; other: number };
   /** The last drawn stage size (the hit test needs the aspect ratio). */
   view: { w: number; h: number };
 }
@@ -75,38 +83,111 @@ export function createSkyNavState(): SkyNavState {
   return {
     ...createNavMasteryState(),
     lastTapSeq: 0,
+    lastTapAtMs: -Infinity,
     selectedId: null,
     selectedAtMs: 0,
     selections: 0,
     deselections: 0,
     flash: null,
     view: { w: 1280, h: 720 },
+    lastClickSeq: null,
+    pinch: null,
+    pinchesNotCounted: { panned: 0, heldTooLong: 0, other: 0 },
   };
 }
 
-/** Select on a tap over a star; deselect on a tap on empty sky or a close (open palm). Cards close only when nothing is selected. */
-export function stepSkySelection(state: SkyNavState, frame: SpatialFrame, nowMs: number): void {
+/** The engine's pinch-release select only counts a pinch let go within this long (gesture-engine holdDurationMs < 460). */
+const TAP_MAX_HOLD_MS = 460;
+/**
+ * A pinch that panned is reported as a missed select only when it looks like one: short and small. A longer or
+ * bigger drag is a deliberate pan and stays quiet.
+ */
+const SLIPPED_TAP_MAX_MS = 900;
+const SLIPPED_TAP_MAX_TRAVEL = 0.08;
+
+/** A select / deselect at a point on the stage (normalized 0–1), from a pinch tap or a mouse click. */
+function selectAt(state: SkyNavState, ptr: { x: number; y: number } | null, nowMs: number, via: "pinch" | "click"): void {
+  const at = ptr ? { x: ptr.x * state.view.w, y: ptr.y * state.view.h } : { x: state.view.w / 2, y: state.view.h / 2 };
+  const how = via === "click" ? " (click)" : "";
+  const star = starUnderPointer(state, ptr);
+  if (star) {
+    if (state.selectedId !== star.id) {
+      state.selectedId = star.id;
+      state.selectedAtMs = nowMs;
+      state.selections += 1;
+    }
+    state.flash = { text: `Selected: ${star.label}${how}`, kind: "select", untilMs: nowMs + 1400, ...at };
+  } else if (state.selectedId) {
+    const was = SKY_STARS.find((s) => s.id === state.selectedId)?.label ?? state.selectedId;
+    state.selectedId = null;
+    state.deselections += 1;
+    state.flash = { text: `Deselected ${was}${how}`, kind: "deselect", untilMs: nowMs + 1400, ...at };
+  } else {
+    state.flash = { text: `Nothing here to select${how}`, kind: "miss", untilMs: nowMs + 900, ...at };
+  }
+}
+
+/**
+ * A pinch that ends without a select says why, so a missed select is never silent. Reads only what the engine
+ * reports (gesture and tap count); it changes nothing about the gesture.
+ */
+function watchPinch(state: SkyNavState, frame: SpatialFrame, nowMs: number, tapSeqBefore: number): void {
   const c = frame.controls;
+  const pinching = c.gesture === "pinch-tap" || c.gesture === "grab-pan";
+  if (pinching) {
+    if (!state.pinch) state.pinch = { startMs: nowMs, panned: false, tapSeqBefore, startPtr: c.pointer ? { x: c.pointer.x, y: c.pointer.y } : null, travel: 0 };
+    const p = state.pinch;
+    if (c.gesture === "grab-pan") p.panned = true;
+    if (c.pointer) {
+      if (!p.startPtr) p.startPtr = { x: c.pointer.x, y: c.pointer.y };
+      p.travel = Math.max(p.travel, Math.hypot(c.pointer.x - p.startPtr.x, c.pointer.y - p.startPtr.y));
+    }
+    return;
+  }
+  const p = state.pinch;
+  if (!p) return;
+  state.pinch = null;
+  if (c.primaryTapSeq > p.tapSeqBefore || state.lastTapAtMs >= p.startMs - 300) return; // it counted
+  const heldMs = nowMs - p.startMs;
   const ptr = c.pointer;
   const at = ptr ? { x: ptr.x * state.view.w, y: ptr.y * state.view.h } : { x: state.view.w / 2, y: state.view.h / 2 };
+  let text: string;
+  if (p.panned) {
+    if (heldMs > SLIPPED_TAP_MAX_MS || p.travel > SLIPPED_TAP_MAX_TRAVEL) return; // a deliberate pan
+    state.pinchesNotCounted.panned += 1;
+    text = "Pinch moved, so it panned (no select)";
+  } else if (heldMs >= TAP_MAX_HOLD_MS) {
+    state.pinchesNotCounted.heldTooLong += 1;
+    text = `Pinch held ${(heldMs / 1000).toFixed(1)} s: too long for a select`;
+  } else {
+    state.pinchesNotCounted.other += 1;
+    text = "Pinch not counted as a select";
+  }
+  state.flash = { text, kind: "miss", untilMs: nowMs + 1800, ...at };
+}
+
+/**
+ * Select on a pinch tap (or a mouse click) over a star; deselect on one on empty sky, or on a close. Cards close
+ * only when nothing is selected. A pinch that doesn't count as a select says why.
+ */
+export function stepSkySelection(
+  state: SkyNavState,
+  frame: SpatialFrame,
+  nowMs: number,
+  click?: { pt: { x: number; y: number } | null | undefined; seq: number | undefined },
+): void {
+  const c = frame.controls;
+  const tapSeqBefore = state.lastTapSeq;
   if (c.primaryTapSeq > state.lastTapSeq) {
     state.lastTapSeq = c.primaryTapSeq;
-    const star = starUnderPointer(state, ptr);
-    if (star) {
-      if (state.selectedId !== star.id) {
-        state.selectedId = star.id;
-        state.selectedAtMs = nowMs;
-        state.selections += 1;
-      }
-      state.flash = { text: `Selected: ${star.label}`, kind: "select", untilMs: nowMs + 1400, ...at };
-    } else if (state.selectedId) {
-      const was = SKY_STARS.find((s) => s.id === state.selectedId)?.label ?? state.selectedId;
-      state.selectedId = null;
-      state.deselections += 1;
-      state.flash = { text: `Deselected ${was}`, kind: "deselect", untilMs: nowMs + 1400, ...at };
-    } else {
-      state.flash = { text: "Nothing here to select", kind: "miss", untilMs: nowMs + 900, ...at };
-    }
+    state.lastTapAtMs = nowMs;
+    selectAt(state, c.pointer, nowMs, "pinch");
+  }
+  watchPinch(state, frame, nowMs, tapSeqBefore);
+  if (click && typeof click.seq === "number") {
+    // The first step only takes note of the count, so a click made before this scene opened doesn't act.
+    if (state.lastClickSeq !== null && click.seq > state.lastClickSeq && click.pt) selectAt(state, click.pt, nowMs, "click");
+    state.lastClickSeq = click.seq;
   }
   // A close (the stack's Close gesture: open palm held, or swipe) deselects first; with nothing selected it closes a card as before.
   if (c.dismissSeq > state.lastDismissSeq && state.selectedId) {
@@ -124,15 +205,15 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
   title: "Navigation Mastery (Pan · Zoom · Close)",
   shortTitle: "Sky Navigation",
   tagline: "Pan beacons into center, 2-hand pinch to zoom, pinch a star to select it (more appear as you zoom), pinch empty sky or Close to deselect",
-  coachingText: "Pinch a star to select it; more appear as you zoom in. Pinch empty sky, or Close, to deselect.",
+  coachingText: "Pinch a star (or click it) to select it; more appear as you zoom in. Pinch empty sky, or Close, to deselect.",
   categories: ["hands"],
   defaultStackId: "sky-navigation",
   defaultBackdrop: "canvas-pip",
   recommendedClip: "viewport-navigation",
   relevantActions: ["aim", "select", "pan", "zoom", "close"],
   createState: () => createSkyNavState(),
-  step: (state, frame, { dtSec, nowMs }) => {
-    stepSkySelection(state, frame, nowMs);
+  step: (state, frame, { dtSec, nowMs, stageClickPt, stageClickSeq }) => {
+    stepSkySelection(state, frame, nowMs, { pt: stageClickPt, seq: stageClickSeq });
     stepNavMastery(state, frame, dtSec);
     const closedCount = state.openCards.filter((card) => card.closed).length;
     const zt = frame.controls.zoomTelemetry;
@@ -248,7 +329,7 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
     ctx.stroke();
 
     // The last select / deselect / miss: where the pinch landed and what it did, for a moment.
-    if (st.flash && nowMs < st.flash.untilMs) {
+    if (st.flash && nowMs < st.flash.untilMs && nowMs > st.flash.untilMs - 2500) {
       const f = st.flash;
       const color = f.kind === "select" ? "#22d3ee" : f.kind === "deselect" ? "#f97316" : "rgba(255,255,255,0.6)";
       ctx.strokeStyle = color;
@@ -263,7 +344,8 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
       // Studio's coaching text covers it there.
       ctx.font = "700 13px ui-sans-serif, system-ui";
       const tw = Math.min(w - 24, ctx.measureText(f.text).width + 32);
-      const bx = Math.max(12, Math.min(w - 12 - tw, f.x - tw / 2));
+      // On the right side it extends to the left of the pinch, clear of Studio's hand preview (bottom right).
+      const bx = Math.max(12, Math.min(w - 12 - tw, f.x > w * 0.6 ? f.x + 14 - tw : f.x - tw / 2));
       const by = f.y + 44 + 30 > h - 48 ? f.y - 18 - 30 : f.y + 18;
       ctx.fillStyle = "rgba(8,12,20,0.9)";
       fillRoundRect(ctx, bx, by, tw, 30, 10);

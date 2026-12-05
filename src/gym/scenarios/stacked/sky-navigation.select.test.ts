@@ -109,3 +109,27 @@ describe("Sky Navigation select / deselect", () => {
     expect(st.openCards.filter((c) => !c.closed).length).toBe(openBefore - 1);
   });
 });
+
+describe("Sky Navigation mouse click (Studio's stage click)", () => {
+  const clickStep = (st: SkyNavState, pt: { x: number; y: number } | null, seq: number, nowMs: number) =>
+    stackSkyNavScenario.step(st, frameWith(null, 0), { ...ctxBase, dtSec: 0.016, nowMs, stageClickPt: pt, stageClickSeq: seq });
+
+  it("a click on a star selects it, a click on empty sky deselects it", () => {
+    const st = createSkyNavState();
+    st.view = { w: W, h: H };
+    clickStep(st, null, 0, 900);
+    clickStep(st, pointerOn(st, star("deneb").x, star("deneb").y), 1, 1000);
+    expect(st.selectedId).toBe("deneb");
+    expect(st.flash?.text).toBe("Selected: Deneb (click)");
+    clickStep(st, pointerOn(st, -0.35, 0.3), 2, 1500);
+    expect(st.selectedId).toBeNull();
+    expect(st.flash?.text).toBe("Deselected Deneb (click)");
+  });
+
+  it("a click made before the scene opened doesn't act", () => {
+    const st = createSkyNavState();
+    st.view = { w: W, h: H };
+    clickStep(st, pointerOn(st, star("vega").x, star("vega").y), 3, 1000);
+    expect(st.selectedId).toBeNull();
+  });
+});
