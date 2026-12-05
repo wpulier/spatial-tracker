@@ -236,3 +236,53 @@ test("a withdrawal covers that experiment's results in its time range, logged be
   assert.equal(withdrawalOf(later, [...log, later]), null);
   assert.equal(withdrawalOf(later, [{ ...w, from: null, to: null }, later]), null);
 });
+
+test("splitHalves and scoreHalf keep select/drag release transitions intact without boundary phantom selects", async () => {
+  const { getScorer } = await import("./scorers/index.mjs");
+  const ge = getScorer("gesture-events");
+  const events = {
+    fps: 50,
+    windows: [
+      { kind: "aim", startSec: 0, endSec: 1 },
+      { kind: "select", startSec: 1, endSec: 1.3 },
+      { kind: "aim", startSec: 1.3, endSec: 2.5 },
+      { kind: "drag", startSec: 2.5, endSec: 3.5 },
+      { kind: "aim", startSec: 3.5, endSec: 4.5 },
+      { kind: "select", startSec: 4.5, endSec: 4.8 },
+      { kind: "aim", startSec: 4.8, endSec: 6.0 },
+      { kind: "drag", startSec: 6.0, endSec: 7.0 },
+      { kind: "aim", startSec: 7.0, endSec: 8.0 },
+    ],
+  };
+  const halves = splitHalves(events.windows, 8);
+  // 4 active gestures -> first 2 end at 3.5, trailing aim ends at 4.5 -> cut cleanly at 4.5!
+  assert.deepEqual(halves, { tune: [0, 4.5], check: [4.5, 8], cutSec: 4.5 });
+
+  // Fire clean selects at 1.32 and 4.82 (right inside check half, within tune's +0.8 s trace buffer!)
+  const rows = [];
+  let selectSeq = 0;
+  for (let n = 0; n <= 400; n++) {
+    const t = Number((n / 50).toFixed(3));
+    if (Math.abs(t - 1.32) < 0.005 || Math.abs(t - 4.82) < 0.005) selectSeq++;
+    const inPan = (t >= 2.56 && t < 3.5) || (t >= 6.06 && t < 7.0);
+    rows.push({
+      videoTimeSec: t,
+      gesture: inPan ? "grab-pan" : "point",
+      activeChannel: inPan ? "pan" : "aim",
+      handsCount: 1,
+      selectSeq,
+      deselectSeq: 0,
+      pointerNorm: { x: 0.5, y: 0.5 },
+      controls: { gesture: inPan ? "grab-pan" : "point", activeChannel: inPan ? "pan" : "aim", pinchActive: inPan },
+    });
+  }
+
+  const tune = scoreHalf(ge, rows, events, halves.tune);
+  const check = scoreHalf(ge, rows, events, halves.check);
+  assert.equal(tune.metrics.selectMisses, 0);
+  assert.equal(tune.metrics.phantomSelects, 0, "select at 4.82 in second half must not leak into first half as phantom");
+  assert.equal(tune.metrics.dragMisses, 0);
+  assert.equal(check.metrics.selectMisses, 0);
+  assert.equal(check.metrics.phantomSelects, 0);
+  assert.equal(check.metrics.dragMisses, 0);
+});

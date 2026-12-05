@@ -11,15 +11,31 @@ import {
 } from "../in-out-matcher.mjs";
 
 export const id = "gesture-events";
+// ge.2: distinguish real pan (grab-pan) from held pinch (pinch-tap); measure dragMisses, selectsDuringDrags,
+// selectsThatPanned, medianDragTakeHoldMs, medianCursorReturnMs, zoomMisses, falsePans.
+const GE_SCORER_VERSION = `${SCORER_VERSION}+ge.2`;
 const PAD_SEC = 0.35;
 
 const METRIC_KEYS = [
   "selectExpected",
   "selectMisses",
   "phantomSelects",
+  "selectsDuringDrags",
+  "selectsThatPanned",
   "dismissExpected",
   "dismissMisses",
   "phantomDismisses",
+  "dragExpected",
+  "dragHits",
+  "dragMisses",
+  "medianDragTakeHoldMs",
+  "zoomExpected",
+  "zoomHits",
+  "zoomMisses",
+  "falsePans",
+  "medianCursorReturnMs",
+  "p90CursorReturnMs",
+  "cursorReturnCount",
   "activeEventExpected",
   "activeEventMisses",
   "eventMatchRate",
@@ -45,7 +61,7 @@ export function score({ traceRows, eventsJson = null, timelineJson = null, sourc
   if (evalDoc.metrics?.debouncedMacroF1 != null) metrics.debouncedMacroF1 = evalDoc.metrics.debouncedMacroF1;
   return {
     scorer: id,
-    scorerVersion: SCORER_VERSION,
+    scorerVersion: GE_SCORER_VERSION,
     labelMode: evalDoc.labelMode,
     composite: evalDoc.compositeScore,
     grade: evalDoc.grade ?? gradeOf(evalDoc.compositeScore),
@@ -112,12 +128,18 @@ export function toWorkstation(result, traceRows, { eventsJson = null } = {}) {
     );
   }
   rows.sort((a, b) => (a.idealInSec ?? a.actualInSec ?? 0) - (b.idealInSec ?? b.actualInSec ?? 0));
+  const usesDetailed =
+    Array.isArray(eventsJson?.windows) &&
+    eventsJson.windows.some((w) => ["drag", "zoom"].includes(String(w.kind || "").toLowerCase()));
+  const laneSegments = usesDetailed
+    ? (actual.detailedSegments || []).map((s) => ({ start: s.actualInSec, end: s.actualOutSec, kind: s.state }))
+    : (ev.actualSegments || []).map((s) => ({ start: s.inSec, end: s.outSec, kind: s.state }));
   return {
     lanes: [
       {
         id: "actual",
         label: "What the app did",
-        segments: (ev.actualSegments || []).map((s) => ({ start: s.inSec, end: s.outSec, kind: s.state })),
+        segments: laneSegments,
       },
     ],
     ticks,
