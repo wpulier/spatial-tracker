@@ -1967,6 +1967,13 @@ export interface SpatialCalibrationConfig {
    * actively aiming hand over an idle resting hand. Gesture engine only (tape-replayable).
    */
   ignoreUnboundFistHandSwitch?: boolean;
+  /**
+   * Moving OK-sign pinch entry: don't let the lateral open-hand wave shield reject firm moving
+   * pinches (when back 3 fingers are relaxed open) unless swipe-away close is bound and pinch
+   * contact is marginal. Off (default): fast pinch-drags with open back fingers stall in arming
+   * for 150–500 ms. Gesture engine only (tape-replayable).
+   */
+  allowMovingPinchEntry?: boolean;
 }
 
 export interface SpatialTrackerConfig {
