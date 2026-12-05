@@ -6,7 +6,7 @@ import {
   stepNavMastery,
   type NavMasteryState,
 } from "../../../processors/scenarios-multimodal";
-import { fillRoundRect, strokeRoundRect } from "../../helpers";
+import { fillRoundRect, projectCover, strokeRoundRect } from "../../helpers";
 
 /**
  * Things to select, at four zoom levels: bright stars always (minZoom 0, shown as 1×), fainter ones from 4×, a
@@ -43,8 +43,8 @@ export interface SkyNavState extends NavMasteryState {
   pinch: { startMs: number; panned: boolean; tapSeqBefore: number; startPtr: { x: number; y: number } | null; travel: number } | null;
   /** Pinches that ended without counting as a select, and why. */
   pinchesNotCounted: { panned: number; heldTooLong: number; other: number };
-  /** The last drawn stage size (the hit test needs the aspect ratio). */
-  view: { w: number; h: number };
+  /** The last drawn stage (size, and the camera frame it shows in Live AR): the hit test maps the pointer the way the cursor is drawn. */
+  view: { w: number; h: number; srcW?: number; srcH?: number; isAr?: boolean };
 }
 
 /** The zoom level a star belongs to, as shown to the person (the always-there stars are "1×"). */
@@ -58,12 +58,21 @@ function toScreen(st: SkyNavState, x: number, y: number, w: number, h: number): 
   return { x: w * 0.5 + (x + st.panX) * scale, y: h * 0.5 + (y + st.panY) * scale };
 }
 
+/** Where the pointer is on the stage, in pixels, exactly where Studio draws the cursor (cover-fit in Live AR). */
+function pointerOnStage(st: SkyNavState, ptr: { x: number; y: number }): { x: number; y: number } {
+  const { w, h, srcW = 0, srcH = 0, isAr = false } = st.view;
+  return projectCover(ptr.x, ptr.y, w, h, srcW, srcH, isAr);
+}
+
 /** The visible star under the pointer, if any (generous radius: a hand isn't a mouse). */
 export function starUnderPointer(st: SkyNavState, pointer: { x: number; y: number } | null): (typeof SKY_STARS)[number] | null {
-  if (!pointer) return null;
+  return pointer ? starAt(st, pointerOnStage(st, pointer)) : null;
+}
+
+/** The visible star within reach of a point on the stage (pixels). */
+function starAt(st: SkyNavState, at: { x: number; y: number }): (typeof SKY_STARS)[number] | null {
   const { w, h } = st.view;
-  const px = pointer.x * w;
-  const py = pointer.y * h;
+  const { x: px, y: py } = at;
   const reach = Math.max(22, Math.min(w, h) * 0.05);
   let best: (typeof SKY_STARS)[number] | null = null;
   let bestD = Infinity;
@@ -107,9 +116,14 @@ const SLIPPED_TAP_MAX_TRAVEL = 0.08;
 
 /** A select / deselect at a point on the stage (normalized 0–1), from a pinch tap or a mouse click. */
 function selectAt(state: SkyNavState, ptr: { x: number; y: number } | null, nowMs: number, via: "pinch" | "click"): void {
-  const at = ptr ? { x: ptr.x * state.view.w, y: ptr.y * state.view.h } : { x: state.view.w / 2, y: state.view.h / 2 };
+  // A click is already a point on the stage; a pinch's pointer is mapped the way the cursor is drawn.
+  const at = !ptr
+    ? { x: state.view.w / 2, y: state.view.h / 2 }
+    : via === "click"
+      ? { x: ptr.x * state.view.w, y: ptr.y * state.view.h }
+      : pointerOnStage(state, ptr);
   const how = via === "click" ? " (click)" : "";
-  const star = starUnderPointer(state, ptr);
+  const star = starAt(state, at);
   if (star) {
     if (state.selectedId !== star.id) {
       state.selectedId = star.id;
@@ -149,8 +163,7 @@ function watchPinch(state: SkyNavState, frame: SpatialFrame, nowMs: number, tapS
   state.pinch = null;
   if (c.primaryTapSeq > p.tapSeqBefore || state.lastTapAtMs >= p.startMs - 300) return; // it counted
   const heldMs = nowMs - p.startMs;
-  const ptr = c.pointer;
-  const at = ptr ? { x: ptr.x * state.view.w, y: ptr.y * state.view.h } : { x: state.view.w / 2, y: state.view.h / 2 };
+  const at = c.pointer ? pointerOnStage(state, c.pointer) : { x: state.view.w / 2, y: state.view.h / 2 };
   let text: string;
   if (p.panned) {
     if (heldMs > SLIPPED_TAP_MAX_MS || p.travel > SLIPPED_TAP_MAX_TRAVEL) return; // a deliberate pan
@@ -227,8 +240,8 @@ export const stackSkyNavScenario: GymScenarioPlugin<SkyNavState> = {
       hitContext: { hoveringGrabbable: false, continuousStrokeMode: false },
     };
   },
-  render: (ctx, st, frame, { width: w, height: h }) => {
-    st.view = { w, h };
+  render: (ctx, st, frame, { width: w, height: h, srcWidth, srcHeight, isAr }) => {
+    st.view = { w, h, srcW: srcWidth, srcH: srcHeight, isAr };
     // The same clock the step used (frame time), so a flash lasts as long live as in a replay.
     const nowMs = frame.timestampMs || (typeof performance !== "undefined" ? performance.now() : Date.now());
     const scale = Math.min(w, h) * 0.88 * st.zoom;

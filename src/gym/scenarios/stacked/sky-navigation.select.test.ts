@@ -133,3 +133,23 @@ describe("Sky Navigation mouse click (Studio's stage click)", () => {
     expect(st.selectedId).toBeNull();
   });
 });
+
+describe("Sky Navigation in Live AR (camera cover-fit)", () => {
+  it("hits the star under the cursor as Studio draws it, not the raw pointer", () => {
+    const st = createSkyNavState();
+    // A wide stage showing a 16:9 camera cover-fit: the camera's top and bottom are cropped.
+    st.view = { w: 1200, h: 400, srcW: 1280, srcH: 720, isAr: true };
+    const vega = star("vega");
+    const scale = Math.min(1200, 400) * 0.88 * st.zoom;
+    const sx = 600 + vega.x * scale;
+    const sy = 200 + vega.y * scale;
+    // Invert the cover fit: stage px -> camera-normalized pointer.
+    const k = Math.max(1200 / 1280, 400 / 720);
+    const dw = 1280 * k;
+    const dh = 720 * k;
+    const ptr = { x: (sx - (1200 - dw) / 2) / dw, y: (sy - (400 - dh) / 2) / dh, confidence: 1 };
+    const f = frameWith(ptr, 1);
+    stackSkyNavScenario.step(st, f, { ...ctxBase, dtSec: 0.016, nowMs: 1000 });
+    expect(st.selectedId).toBe("vega");
+  });
+});
