@@ -104,11 +104,23 @@ export const soloObjectsTriggerScenario: GymScenarioPlugin<ObjectsTriggerState> 
   }),
   step: (state, frame, { dtSec, nowMs }) => {
     const safeDt = Math.max(0.008, Math.min(0.1, dtSec));
-    const rawPrompts = frame.routingStatus?.objects?.appliedParams?.openVocabPrompts;
-    const appliedPrompts = Array.isArray(rawPrompts)
-      ? rawPrompts.map((p) => String(p).trim()).filter(Boolean)
-      : [];
-    const targetPrompts = appliedPrompts.length > 0 ? appliedPrompts : [...DEFAULT_PROMPTS];
+    const applied = frame.routingStatus?.objects?.appliedParams;
+    const rawExemplars = applied?.exemplarBound ? applied?.activeExemplarLabels : null;
+    const rawCustomClasses = applied?.classes;
+    const rawPrompts = applied?.openVocabPrompts;
+    const cleanList = (src: unknown): string[] =>
+      Array.isArray(src) ? src.map((p) => String(p).trim()).filter(Boolean) : [];
+    const exemplarLabels = cleanList(rawExemplars);
+    const customClasses = cleanList(rawCustomClasses);
+    const appliedPrompts = cleanList(rawPrompts);
+    const targetPrompts =
+      exemplarLabels.length > 0
+        ? exemplarLabels
+        : customClasses.length > 0
+          ? customClasses
+          : appliedPrompts.length > 0
+            ? appliedPrompts
+            : [...DEFAULT_PROMPTS];
     const promptKey = targetPrompts.slice(0, 4).map(normalizePrompt).join("|");
     if (promptKey && promptKey !== state.appliedPromptKey) {
       state.appliedPromptKey = promptKey;

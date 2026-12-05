@@ -57,7 +57,7 @@ export function StudyPanel({ serviceUrl, studyRef, onSelectVideo }: { serviceUrl
               <p className="mt-0.5 text-[12px] leading-relaxed text-white/60">{r.ask}</p>
             </div>
             {gym && (
-              <a href={studyRecordLink(studyRef, r.id)} className="shrink-0 rounded-lg bg-sky-500 px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-sky-400">
+              <a href={studyRecordLink(studyRef, r.id)} className="shrink-0 rounded-[4px] bg-[#ff7a2c] px-3.5 py-2 text-[12px] font-semibold text-[#1d1d1d] transition hover:opacity-90">
                 Record
               </a>
             )}

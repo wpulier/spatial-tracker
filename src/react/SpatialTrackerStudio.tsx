@@ -10,7 +10,7 @@ import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
 import { ProjectContextBar } from "./ProjectContextBar";
 import { useSpatialTracker, useSpatialTrackerActions } from "./provider";
-import { SandboxView } from "./SandboxView";
+import { SandboxView, type SandboxLaunchIntent } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
 import { GymSimLiveRunner, readGymSimLiveRequest } from "./datasets/GymSimLiveRunner";
@@ -98,6 +98,7 @@ export function SpatialTrackerStudio({
   const [hardwareModalOpen, setHardwareModalOpen] = useState(false);
   const [forkModalSeed, setForkModalSeed] = useState<ForkToProjectSeed | null>(null);
   const [forkModalOpen, setForkModalOpen] = useState(false);
+  const [sandboxLaunchIntent, setSandboxLaunchIntent] = useState<SandboxLaunchIntent | null>(null);
   const openForkModal = (seed?: ForkToProjectSeed) => {
     setForkModalSeed(seed ?? null);
     setForkModalOpen(true);
@@ -171,6 +172,7 @@ export function SpatialTrackerStudio({
   }, []);
 
   const handleTabChange = (tab: StudioTabId) => {
+    setSandboxLaunchIntent(null);
     setActiveTab(tab);
     if (tab === "gym") {
       if (gymTarget.mode === "solo") {
@@ -235,6 +237,46 @@ export function SpatialTrackerStudio({
         tracker.updateSessionModelParams(modelId, { enabled: true });
       }
     }
+    setActiveTab("sandbox");
+  };
+
+  const handleOpenTeachInSandbox = (projectId?: string) => {
+    if (projectId && projectId !== "studio" && projectId !== "tracker") {
+      setFocusedProjectId(projectId);
+      tracker.enterProjectSandbox(projectId);
+    } else if (focusedProjectId) {
+      tracker.enterProjectSandbox(focusedProjectId);
+    } else {
+      tracker.enterSandbox();
+    }
+    tracker.toggleSessionCategory("objects", true);
+    const preferredYoloe =
+      tracker.engines.find((e) => e.id === "backend:yoloe-26" && e.available)?.id ??
+      tracker.engines.find((e) => e.id === "backend:yoloe-26m" && e.available)?.id ??
+      null;
+    if (preferredYoloe) {
+      tracker.switchSessionModel("objects", preferredYoloe);
+    }
+    setSandboxLaunchIntent((prev) => ({ kind: "teach-object", seq: (prev?.seq ?? 0) + 1 }));
+    setActiveTab("sandbox");
+  };
+
+  const handleLaunchDiscoverWorkflow = (workflow: "teach-object" | "spatial-recipe" | "train-model") => {
+    if (workflow === "train-model") {
+      setFocusedDatasetId(null);
+      setActiveTab("datasets");
+      return;
+    }
+    if (workflow === "teach-object") {
+      handleOpenTeachInSandbox(focusedProjectId ?? undefined);
+      return;
+    }
+    if (focusedProjectId) {
+      tracker.enterProjectSandbox(focusedProjectId);
+    } else {
+      tracker.enterSandbox();
+    }
+    setSandboxLaunchIntent((prev) => ({ kind: "spatial-recipe", seq: (prev?.seq ?? 0) + 1 }));
     setActiveTab("sandbox");
   };
 
@@ -318,6 +360,7 @@ export function SpatialTrackerStudio({
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
             onForkToProject={openForkModal}
+            onLaunchDiscoverWorkflow={handleLaunchDiscoverWorkflow}
           />
         )}
 
@@ -325,6 +368,7 @@ export function SpatialTrackerStudio({
           <SandboxView
             activeProjectId={activeContextProject?.id ?? null}
             activeProjectName={activeContextProject?.name ?? null}
+            launchIntent={sandboxLaunchIntent}
             onTestStackInGym={() => {
               setGymTarget((prev) => ({
                 ...prev,
@@ -337,6 +381,10 @@ export function SpatialTrackerStudio({
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
             onForkToProject={openForkModal}
+            onOpenTrainingStudio={() => {
+              setFocusedDatasetId(null);
+              setActiveTab("datasets");
+            }}
           />
         )}
 
@@ -361,6 +409,7 @@ export function SpatialTrackerStudio({
               onLoadIntoGym={handleLoadDatasetInGym}
               onLoadIntoSandbox={handleLoadDatasetInSandbox}
               onTestCustomModelInSandbox={handleTestCustomModelInSandbox}
+              onOpenTeachInSandbox={handleOpenTeachInSandbox}
               onUntaggedCountChange={setUntaggedDatasetsCount}
             />
           </Suspense>

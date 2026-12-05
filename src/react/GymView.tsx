@@ -67,6 +67,7 @@ export interface GymViewProps {
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
   onForkToProject?: (seed: ForkToProjectSeed) => void;
+  onLaunchDiscoverWorkflow?: (workflow: "teach-object" | "spatial-recipe" | "train-model") => void;
   consumerName: string;
   initialMode?: "solo" | "stacks";
   initialSoloCategoryId?: CategoryId;
@@ -272,6 +273,7 @@ export function GymView({
   onOpenHardwareModal,
   onOpenDataset,
   onForkToProject,
+  onLaunchDiscoverWorkflow,
   consumerName,
   initialMode,
   initialSoloCategoryId,
@@ -795,6 +797,10 @@ export function GymView({
           <GymDiscoverGallery
             onLaunchSolo={handleLaunchFromDiscoverSolo}
             onLaunchStack={handleLaunchFromDiscoverStack}
+            onLaunchWorkflow={(wf) => {
+              setDiscoverOpen(false);
+              onLaunchDiscoverWorkflow?.(wf);
+            }}
             onClose={() => setDiscoverOpen(false)}
           />
         ) : (

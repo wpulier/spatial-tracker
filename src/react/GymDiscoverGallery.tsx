@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Compass, Hand, Layers, ScanEye, Sparkles, UserRound } from "lucide-react";
+import { ArrowUpRight, Compass, Cpu, Hand, Layers, ScanEye, Sparkles, UserRound } from "lucide-react";
 import { findNativeModelsForDimension, getModelsForCategory } from "../core/registry";
 import type { CategoryId, RouterEngineDescriptor } from "../protocol";
 import { getHumanEngineNameById } from "./human-labels";
@@ -16,6 +16,10 @@ export type DiscoverCardTarget =
   | {
       readonly kind: "stack";
       readonly stackId: string;
+    }
+  | {
+      readonly kind: "workflow";
+      readonly workflow: "teach-object" | "spatial-recipe" | "train-model";
     };
 
 export interface DiscoverCardSpec {
@@ -30,7 +34,7 @@ export interface DiscoverGroupSpec {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly icon: "hands" | "hands-free" | "objects" | "body-ar";
+  readonly icon: "hands" | "hands-free" | "objects" | "body-ar" | "create";
   readonly cards: readonly DiscoverCardSpec[];
 }
 
@@ -255,6 +259,54 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       },
     ],
   },
+  {
+    id: "create-zone-train",
+    title: "Create, Zone & Train",
+    subtitle: "Starfield select & drag, interactive zones & GPU gates, instant object teaching, and local ONNX training",
+    icon: "create",
+    cards: [
+      {
+        id: "discover-sky-nav",
+        title: "Sky Navigation (Select & Drag)",
+        description: "One-pinch star selection and smooth sky panning across 4 zoom tiers (1×–40×) with clear miss feedback.",
+        gestureHint: "Pinch tap select · pinch drag pan",
+        target: {
+          kind: "stack",
+          stackId: "sky-navigation",
+        },
+      },
+      {
+        id: "discover-spatial-recipe",
+        title: "Zones, Tripwires & GPU Gates",
+        description: "Draw 2D polygons or tripwires in Sandbox and wake heavy models only when a hand or object enters.",
+        gestureHint: "Sandbox · Spatial Recipe",
+        target: {
+          kind: "workflow",
+          workflow: "spatial-recipe",
+        },
+      },
+      {
+        id: "discover-teach-object",
+        title: "Teach Any Custom Object",
+        description: "Hold any real prop up to the camera, drag a box to freeze & name it, or bake a portable web ONNX model.",
+        gestureHint: "Sandbox · Instant Visual Pack",
+        target: {
+          kind: "workflow",
+          workflow: "teach-object",
+        },
+      },
+      {
+        id: "discover-train-custom",
+        title: "Train Your Own AI Model",
+        description: "Train custom gestures, taught-object classifiers, or YOLO / CoreML ANE detectors locally on Apple Silicon.",
+        gestureHint: "Studies · Custom Model Training",
+        target: {
+          kind: "workflow",
+          workflow: "train-model",
+        },
+      },
+    ],
+  },
 ];
 
 export interface GymDiscoverGalleryProps {
@@ -264,6 +316,7 @@ export interface GymDiscoverGalleryProps {
     preferredModelId?: string | null,
   ) => void;
   onLaunchStack: (stackId: string) => void;
+  onLaunchWorkflow?: (workflow: "teach-object" | "spatial-recipe" | "train-model") => void;
   onClose: () => void;
 }
 
@@ -328,17 +381,35 @@ function GroupIcon({ icon }: { icon: DiscoverGroupSpec["icon"] }) {
       return <Sparkles size={13} className="text-amber-300" />;
     case "body-ar":
       return <UserRound size={13} className="text-violet-300" />;
+    case "create":
+      return <Cpu size={13} className="text-[#ff7a2c]" />;
   }
 }
 
 export function GymDiscoverGallery({
   onLaunchSolo,
   onLaunchStack,
+  onLaunchWorkflow,
   onClose,
 }: GymDiscoverGalleryProps) {
   const tracker = useSpatialTracker();
 
   const resolveCard = (card: DiscoverCardSpec): ResolvedCardReadiness => {
+    if (card.target.kind === "workflow") {
+      const needsHub = card.target.workflow === "teach-object" || card.target.workflow === "train-model";
+      const ready = !needsHub || tracker.serviceConnected;
+      return {
+        ready,
+        badgeText: ready ? "Ready now" : "Needs Hub (:8770)",
+        engineLabel:
+          card.target.workflow === "spatial-recipe"
+            ? "Sandbox Recipe"
+            : card.target.workflow === "teach-object"
+              ? "YOLOE / Few-Shot"
+              : "Apple Silicon Trainer",
+        preferredModelId: null,
+      };
+    }
     if (card.target.kind === "solo") {
       return resolveSoloCardReadiness(
         card.target,
@@ -426,8 +497,10 @@ export function GymDiscoverGallery({
                           card.target.scenarioId,
                           status.preferredModelId,
                         );
-                      } else {
+                      } else if (card.target.kind === "stack") {
                         onLaunchStack(card.target.stackId);
+                      } else {
+                        onLaunchWorkflow?.(card.target.workflow);
                       }
                     }}
                     className="group flex flex-col justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3.5 text-left transition hover:border-[#ff7a2c] hover:bg-[#23201e]"

@@ -29,6 +29,7 @@ export interface ExemplarPackResponse {
 
 export interface ExemplarTeachOverlayProps {
   active: boolean;
+  cameraRunning?: boolean;
   serviceUrl: string;
   projectId: string;
   engineId?: string | null;
@@ -108,6 +109,7 @@ function captureCurrentFrameBase64(
  */
 export function ExemplarTeachOverlay({
   active,
+  cameraRunning = true,
   serviceUrl,
   projectId,
   engineId = null,
@@ -319,17 +321,21 @@ export function ExemplarTeachOverlay({
       {/* Top hint bar */}
       <div
         data-teach-ui="1"
-        className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between rounded-[6px] border border-[#ff7a2c]/50 bg-[#1d1d1d]/94 px-3 py-1.5 text-[11px] backdrop-blur-md"
+        className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between gap-2 rounded-[6px] border border-[#ff7a2c]/50 bg-[#1d1d1d]/94 px-3 py-1.5 text-[11px] backdrop-blur-md"
       >
-        <div className="flex items-center gap-2 text-[#e8e8e8]">
-          <Crosshair size={13} className="text-[#ff7a2c]" />
+        <div className="flex flex-wrap items-center gap-2 text-[#e8e8e8]">
+          <Crosshair size={13} className="shrink-0 text-[#ff7a2c]" />
           <span className="font-semibold">Teach Object ({projectId})</span>
-          <span className="text-[#aaaaaa]">Drag a box around any object to add it to this project’s persistent pack.</span>
+          <span className="text-[#aaaaaa]">
+            {cameraRunning
+              ? "Drag a box around any object — freezes the frame so you can name it cleanly."
+              : "Start your camera above first, then drag a box around any object to teach it."}
+          </span>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-0.5 text-[10.5px] text-[#dddddd] hover:border-[#555555]"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-0.5 text-[10.5px] text-[#dddddd] hover:border-[#555555]"
         >
           <X size={11} /> Done
         </button>
@@ -388,10 +394,12 @@ export interface ExemplarPackStripProps {
   serviceUrl: string;
   projectId: string;
   engineId?: string | null;
+  cameraRunning?: boolean;
   teaching: boolean;
   pack: ExemplarPackResponse | null;
   onPackChange: (pack: ExemplarPackResponse | null) => void;
   onToggleTeach: () => void;
+  onOpenTrainingStudio?: () => void;
 }
 
 /**
@@ -401,10 +409,12 @@ export function ExemplarPackStrip({
   serviceUrl,
   projectId,
   engineId = null,
+  cameraRunning = true,
   teaching,
   pack,
   onPackChange,
   onToggleTeach,
+  onOpenTrainingStudio,
 }: ExemplarPackStripProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fewShotMsg, setFewShotMsg] = useState<string | null>(null);
@@ -545,7 +555,7 @@ export function ExemplarPackStrip({
   return (
     <div className="mt-2 space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#202020] px-2.5 py-2 text-[11px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="teach-object-btn"
@@ -557,8 +567,16 @@ export function ExemplarPackStrip({
             }`}
           >
             <Crosshair size={11} />
-            {teaching ? "Drawing Exemplar…" : "Teach Object"}
+            {teaching ? "Drag Box on Video…" : "Teach Object"}
           </button>
+
+          {items.length === 0 && (
+            <span className="text-[10.5px] text-[#888888]">
+              {cameraRunning
+                ? "Drag a box around any custom prop — detects live instantly, or bake a web model with 2+ objects."
+                : "Start camera above to freeze a frame and teach custom props."}
+            </span>
+          )}
 
           {items.length > 0 && (
             <button
@@ -578,18 +596,29 @@ export function ExemplarPackStrip({
           )}
         </div>
 
-        {uniqueClasses.length >= 2 && (
-          <button
-            type="button"
-            disabled={busyId === "__fewshot__"}
-            onClick={() => void handleTrainFewShot()}
-            className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] font-medium text-[#dddddd] hover:border-[#ff7a2c] disabled:opacity-50"
-            title="Train a standalone-web portable few-shot ONNX classifier from these exemplar crops"
-          >
-            {busyId === "__fewshot__" ? <Loader2 size={10} className="animate-spin" /> : <Cpu size={10} />}
-            Export Few-Shot ONNX
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {uniqueClasses.length >= 2 && (
+            <button
+              type="button"
+              disabled={busyId === "__fewshot__"}
+              onClick={() => void handleTrainFewShot()}
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#ff7a2c]/50 bg-[#23201e] px-2 py-1 text-[10.5px] font-medium text-[#ff7a2c] hover:bg-[#ff7a2c]/15 disabled:opacity-50"
+              title="Train a standalone-web portable few-shot ONNX classifier from these exemplar crops"
+            >
+              {busyId === "__fewshot__" ? <Loader2 size={10} className="animate-spin" /> : <Cpu size={10} />}
+              Bake Web ONNX
+            </button>
+          )}
+          {onOpenTrainingStudio && (
+            <button
+              type="button"
+              onClick={onOpenTrainingStudio}
+              className="rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] text-[#aaaaaa] transition hover:border-[#555555] hover:text-[#e8e8e8]"
+            >
+              Training Studio →
+            </button>
+          )}
+        </div>
       </div>
 
       {fewShotMsg && <div className="text-[10.5px] text-[#dddddd]">{fewShotMsg}</div>}

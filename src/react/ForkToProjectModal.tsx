@@ -141,8 +141,8 @@ export function ForkToProjectModal({
       <div className="w-full max-w-[540px] rounded-2xl border border-white/14 bg-[#242424] p-5 text-white shadow-[0_32px_96px_rgba(0,0,0,0.85)]">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-white">
-              <FolderPlus size={15} className="text-emerald-300" />
+            <div className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#e8e8e8]">
+              <FolderPlus size={15} className="text-[#ff7a2c]" />
               Fork to Standalone Project
             </div>
             <p className="mt-0.5 text-[11.5px] text-white/55">
@@ -221,33 +221,33 @@ export function ForkToProjectModal({
                 <button
                   type="button"
                   onClick={() => setRuntimeMode("hybrid")}
-                  className={`rounded-xl border px-3 py-2 text-left text-[11.5px] transition ${
+                  className={`rounded-[6px] border px-3 py-2 text-left text-[11.5px] transition ${
                     runtimeMode === "hybrid"
-                      ? "border-emerald-400/45 bg-emerald-500/14 text-emerald-100"
-                      : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
+                      ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                      : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:text-[#e8e8e8]"
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
-                    <Globe size={12} /> Hub + Standalone Web
+                    <Globe size={12} className={runtimeMode === "hybrid" ? "text-[#ff7a2c]" : ""} /> Hub + Standalone Web
                   </div>
-                  <div className="mt-0.5 text-[10px] opacity-75">
-                    Local :8770 in dev, zero-network `serviceUrl: null` on deploy
+                  <div className="mt-0.5 text-[10px] text-[#888888]">
+                    Local :8770 in dev, zero-network web fallback on deploy
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setRuntimeMode("local")}
-                  className={`rounded-xl border px-3 py-2 text-left text-[11.5px] transition ${
+                  className={`rounded-[6px] border px-3 py-2 text-left text-[11.5px] transition ${
                     runtimeMode === "local"
-                      ? "border-sky-400/45 bg-sky-500/14 text-sky-100"
-                      : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white"
+                      ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                      : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:text-[#e8e8e8]"
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
-                    <Layers size={12} /> Local Hub Only
+                    <Layers size={12} className={runtimeMode === "local" ? "text-[#ff7a2c]" : ""} /> Local Hub Only
                   </div>
-                  <div className="mt-0.5 text-[10px] opacity-75">
-                    Mac ANE, CoreML, MLX & Blackmagic installation focus
+                  <div className="mt-0.5 text-[10px] text-[#888888]">
+                    Mac ANE, CoreML, MLX &amp; Blackmagic installation focus
                   </div>
                 </button>
               </div>
