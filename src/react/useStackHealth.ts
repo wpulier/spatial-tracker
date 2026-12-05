@@ -34,7 +34,7 @@ export interface StackLaneHealthSnapshot {
   requestedModelName: string;
   actualModelId: string | null;
   actualModelName: string | null;
-  source: "project-override" | "tracker-default";
+  source: "project-override" | "tracker-default" | "production-override";
   uiState: StackLaneUiState;
   latencyMs: number | null;
   reason: string | null;

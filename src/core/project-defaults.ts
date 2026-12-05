@@ -12,7 +12,10 @@ import type {
   SpatialCalibrationConfig,
 } from "../protocol";
 import type { StackActionBinding, StackInteractionConfig } from "./defaults-store";
-import type { SpatialProjectManifest } from "./projects-store";
+import type {
+  SpatialProjectConfigRecord,
+  SpatialProjectManifest,
+} from "./projects-store";
 import type { SpatialCoordinateGraph } from "./spatial-transforms";
 import {
   ZOOM_CURVE_PRESETS,
@@ -30,6 +33,8 @@ export interface ProjectDefaultsFile {
   bundledHash?: string;
   categories?: CategoryId[];
   modelOverrides?: Partial<Record<CategoryId, string>>;
+  /** Optional explicit browser model per category for standalone web deploys (`null` = disable on web) */
+  productionModels?: Partial<Record<CategoryId, string | null>>;
   modelParamOverrides?: ModelParamsMap;
   actions?: ExperienceActionId[];
   actionBindings?: Partial<Record<ExperienceActionId, StackActionBinding>>;
@@ -120,6 +125,17 @@ export function manifestFromDefaults(
     }
   }
 
+  const productionModels: Partial<Record<CategoryId, string | null>> = {};
+  if (defaults.productionModels) {
+    for (const [k, v] of Object.entries(defaults.productionModels)) {
+      if (v === null) {
+        productionModels[k as CategoryId] = null;
+      } else if (typeof v === "string" && v.trim()) {
+        productionModels[k as CategoryId] = v.trim();
+      }
+    }
+  }
+
   let defaultActionShapers: Partial<ActionShapersConfig> | undefined;
   const presetKey = defaults.zoomCurvePreset;
   const zoomPreset =
@@ -166,6 +182,7 @@ export function manifestFromDefaults(
     ...(meta.launchPath ? { launchPath: meta.launchPath } : {}),
     categories,
     ...(Object.keys(recommendedModels).length > 0 ? { recommendedModels } : {}),
+    ...(Object.keys(productionModels).length > 0 ? { productionModels } : {}),
     ...(defaultModelParams ? { defaultModelParams } : {}),
     actions,
     ...(defaults.actionBindings && Object.keys(defaults.actionBindings).length > 0
@@ -180,5 +197,74 @@ export function manifestFromDefaults(
     ...(meta.defaultsPath ? { defaultsPath: meta.defaultsPath } : {}),
     ...(meta.qaDir ? { qaDir: meta.qaDir } : {}),
     ...(meta.surfaces ? { surfaces: [...meta.surfaces] } : {}),
+  };
+}
+
+/**
+ * Serializes a live `SpatialProjectConfigRecord` back into a canonical `ProjectDefaultsFile`
+ * with a deterministically computed `bundledHash` suitable for writing to
+ * `src/tracker-project.defaults.json`.
+ */
+export function projectRecordToDefaultsFile(
+  project: SpatialProjectConfigRecord,
+  existing?: Partial<ProjectDefaultsFile> | null,
+): ProjectDefaultsFile {
+  const cleanOverrides: Partial<Record<CategoryId, string>> = {};
+  for (const [k, v] of Object.entries(project.modelOverrides ?? {})) {
+    if (typeof v === "string" && v.trim()) {
+      cleanOverrides[k as CategoryId] = v.trim();
+    }
+  }
+
+  const cleanProdModels: Partial<Record<CategoryId, string | null>> = {};
+  for (const [k, v] of Object.entries(project.productionModels ?? {})) {
+    if (v === null) {
+      cleanProdModels[k as CategoryId] = null;
+    } else if (typeof v === "string" && v.trim()) {
+      cleanProdModels[k as CategoryId] = v.trim();
+    }
+  }
+
+  const cleanModelParams: ModelParamsMap = {};
+  for (const [k, v] of Object.entries(project.modelParamOverrides ?? {})) {
+    if (v && typeof v === "object" && Object.keys(v).length > 0) {
+      cleanModelParams[k] = { ...v };
+    }
+  }
+
+  const cleanActionBindings: Partial<Record<ExperienceActionId, StackActionBinding>> = {};
+  for (const [k, v] of Object.entries(project.actionBindings ?? {})) {
+    if (v && typeof v.primitiveId === "string") {
+      cleanActionBindings[k as ExperienceActionId] = {
+        enabled: Boolean(v.enabled),
+        primitiveId: v.primitiveId,
+      };
+    }
+  }
+
+  const baseDoc: ProjectDefaultsFile = {
+    schemaVersion: existing?.schemaVersion ?? "1.0",
+    id: existing?.id ?? `${project.id}-defaults`,
+    ...(existing?.label ? { label: existing.label } : { label: `${project.name} project defaults` }),
+    projectId: project.id,
+    categories: [...(project.categories.length > 0 ? project.categories : (["hands"] as CategoryId[]))],
+    modelOverrides: cleanOverrides,
+    ...(Object.keys(cleanProdModels).length > 0 ? { productionModels: cleanProdModels } : {}),
+    modelParamOverrides: cleanModelParams,
+    actions: [...(project.actions ?? [])],
+    actionBindings: cleanActionBindings,
+    activeStackId: project.activeStackId ?? null,
+    ...(project.interactionConfig ? { interactionConfig: { ...project.interactionConfig } } : {}),
+    ...(project.calibrationOverrides
+      ? { calibrationOverrides: { ...project.calibrationOverrides } }
+      : {}),
+    ...(existing?.coordinateGraph ? { coordinateGraph: existing.coordinateGraph } : {}),
+    ...(existing?.zoomCurvePreset ? { zoomCurvePreset: existing.zoomCurvePreset } : {}),
+    ...(project.actionShapers ? { actionShapers: { ...project.actionShapers } } : {}),
+  };
+
+  return {
+    ...baseDoc,
+    bundledHash: computeProjectDefaultsHash(baseDoc),
   };
 }

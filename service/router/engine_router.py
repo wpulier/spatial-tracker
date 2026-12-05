@@ -21,6 +21,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
@@ -43,6 +44,64 @@ MODELS_DIR = SERVICE_ROOT / "models"
 APPLE_VISION_BIN = SERVICE_ROOT / "native" / "apple-vision-worker" / "apple-vision-worker"
 LEGACY_LOCAL_DATA_DIR = SERVICE_ROOT.parent.parent / ".local-data"
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def _normalize_js_json(value: Any) -> Any:
+    """Normalizes Python values to match JS `JSON.stringify` (e.g. `1.0` -> `1`)."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            return int(value)
+        return value
+    if isinstance(value, list):
+        return [_normalize_js_json(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _normalize_js_json(v) for k, v in value.items()}
+    return value
+
+
+def compute_project_defaults_hash(defaults: dict[str, Any]) -> str:
+    """Deterministic FNV-1a content fingerprint matching TS `computeProjectDefaultsHash()` 1:1."""
+    rest = {str(k): v for k, v in defaults.items() if k != "bundledHash"}
+    serialized = json.dumps(
+        _normalize_js_json(rest),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    raw_u16 = serialized.encode("utf-16-le")
+    h = 0x811C9DC5
+    for i in range(0, len(raw_u16), 2):
+        code_unit = raw_u16[i] | (raw_u16[i + 1] << 8)
+        h ^= code_unit
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    return f"fnv1a-{h:08x}"
+
+
+def _clean_production_models(raw: Any) -> dict[str, str | None]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str | None] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.strip():
+            continue
+        ck = k.strip()
+        if v is None:
+            out[ck] = None
+        elif isinstance(v, str) and v.strip():
+            out[ck] = v.strip()
+    return out
+
+
+def _clean_model_params_map(raw: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and k.strip() and isinstance(v, dict) and v:
+            out[k.strip()] = dict(v)
+    return out
 
 _JPEG_SOF_MARKERS = frozenset({
     0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
@@ -485,6 +544,8 @@ class PerceptionRouter:
         self._broadcast_listeners: list[Any] = []
         self._frame_variant_listeners: list[Any] = []
         self._binary_field_listeners: list[Any] = []
+        self._project_readouts: dict[str, dict[str, Any]] = {}
+        self._project_readout_emit_state: dict[str, tuple[float, str]] = {}
         self._ws_sub_summary: dict[str, Any] = {
             "wantsBinaryFields": False,
             "fieldsClients": 0,
@@ -750,6 +811,13 @@ class PerceptionRouter:
         declared_actions = [str(a).strip() for a in raw_actions if isinstance(a, str) and a.strip()] if isinstance(raw_actions, list) else []
 
         rec_models = manifest.get("recommendedModels") if isinstance(manifest.get("recommendedModels"), dict) else {}
+        prod_models = _clean_production_models(manifest.get("productionModels"))
+        default_model_params = _clean_model_params_map(manifest.get("defaultModelParams"))
+        if isinstance(manifest.get("defaultCalibration"), dict):
+            cal_mp = _clean_model_params_map(manifest["defaultCalibration"].get("modelParams"))
+            for mk, mv in cal_mp.items():
+                default_model_params.setdefault(mk, {}).update(mv)
+        bundled_hash = str(manifest.get("bundledHash") or "").strip()[:80] or None
         default_bindings = manifest.get("defaultActionBindings") if isinstance(manifest.get("defaultActionBindings"), dict) else {}
         repo_path = str(manifest.get("repoPath") or "").strip()[:300] or None
         defaults_path = str(manifest.get("defaultsPath") or "").strip()[:200] or None
@@ -761,44 +829,67 @@ class PerceptionRouter:
             else None
         )
 
+        manifest_snapshot: dict[str, Any] = {
+            "categories": list(dict.fromkeys(declared_cats)),
+            "recommendedModels": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
+            "actions": list(dict.fromkeys(declared_actions)),
+            "defaultActionBindings": dict(default_bindings),
+            "defaultStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
+            "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
+            "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
+            "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
+        }
+        if prod_models:
+            manifest_snapshot["productionModels"] = dict(prod_models)
+        if default_model_params:
+            manifest_snapshot["defaultModelParams"] = {k: dict(v) for k, v in default_model_params.items()}
+        if bundled_hash:
+            manifest_snapshot["bundledHash"] = bundled_hash
+
         with self._lock:
             existing = self._projects.get(pid)
-            if existing is None:
+            bundled_changed = bool(
+                existing is not None
+                and bundled_hash
+                and existing.get("bundledHash")
+                and str(existing.get("bundledHash")) != bundled_hash
+            )
+            if existing is None or bundled_changed:
+                prev_updated = int(existing.get("updatedAtMs") or 0) if existing is not None else 0
                 record: dict[str, Any] = {
                     "id": pid,
-                    "name": str(manifest.get("name") or pid).strip()[:80],
+                    "name": str(manifest.get("name") or (existing.get("name") if existing else pid)).strip()[:80],
                     "description": str(manifest.get("description") or "").strip()[:240],
-                    "url": str(manifest.get("url") or "").strip()[:260] or None,
+                    "url": (str(manifest.get("url") or "").strip()[:260] or (existing.get("url") if existing else None)),
                     "categories": list(dict.fromkeys(declared_cats)),
                     "modelOverrides": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
-                    "modelParamOverrides": {},
+                    "modelParamOverrides": {k: dict(v) for k, v in default_model_params.items()},
                     "actions": list(dict.fromkeys(declared_actions)),
                     "actionBindings": dict(default_bindings),
                     "interactionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
                     "calibrationOverrides": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
                     "actionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
                     "activeStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
-                    "manifestDefaults": {
-                        "categories": list(dict.fromkeys(declared_cats)),
-                        "recommendedModels": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
-                        "actions": list(dict.fromkeys(declared_actions)),
-                        "defaultActionBindings": dict(default_bindings),
-                        "defaultStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
-                        "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
-                        "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
-                        "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
-                    },
+                    "manifestDefaults": manifest_snapshot,
                     "lastSeenAtMs": now_ms,
-                    "updatedAtMs": now_ms,
+                    "updatedAtMs": max(now_ms, prev_updated + 1) if bundled_changed else now_ms,
                 }
-                if repo_path:
-                    record["repoPath"] = repo_path
-                if defaults_path:
-                    record["defaultsPath"] = defaults_path
-                if qa_dir:
-                    record["qaDir"] = qa_dir
-                if surfaces:
-                    record["surfaces"] = surfaces
+                if prod_models:
+                    record["productionModels"] = dict(prod_models)
+                if bundled_hash:
+                    record["bundledHash"] = bundled_hash
+                eff_repo = repo_path or (existing.get("repoPath") if existing else None)
+                eff_defaults = defaults_path or (existing.get("defaultsPath") if existing else None)
+                eff_qa = qa_dir or (existing.get("qaDir") if existing else None)
+                eff_surfaces = surfaces or (existing.get("surfaces") if existing else None)
+                if eff_repo:
+                    record["repoPath"] = eff_repo
+                if eff_defaults:
+                    record["defaultsPath"] = eff_defaults
+                if eff_qa:
+                    record["qaDir"] = eff_qa
+                if eff_surfaces:
+                    record["surfaces"] = eff_surfaces
                 self._projects[pid] = record
                 changed_persisted = True
             else:
@@ -811,6 +902,8 @@ class PerceptionRouter:
                 prev_defaults_path = updated.get("defaultsPath")
                 prev_qa_dir = updated.get("qaDir")
                 prev_surfaces = updated.get("surfaces")
+                prev_hash = updated.get("bundledHash")
+                prev_prod = updated.get("productionModels")
                 if isinstance(manifest.get("name"), str) and manifest["name"].strip():
                     updated["name"] = manifest["name"].strip()[:80]
                 if isinstance(manifest.get("description"), str):
@@ -825,6 +918,8 @@ class PerceptionRouter:
                     updated["qaDir"] = qa_dir
                 if surfaces:
                     updated["surfaces"] = surfaces
+                if bundled_hash and not updated.get("bundledHash"):
+                    updated["bundledHash"] = bundled_hash
                 # Merge any newly declared categories or actions without clobbering existing pins/bindings
                 merged_cats = list(dict.fromkeys([*(updated.get("categories") or []), *declared_cats]))
                 merged_actions = list(dict.fromkeys([*(updated.get("actions") or []), *declared_actions]))
@@ -832,19 +927,18 @@ class PerceptionRouter:
                 for aid, bind in default_bindings.items():
                     if aid not in merged_bindings and isinstance(bind, dict):
                         merged_bindings[aid] = bind
+                merged_prod = dict(prod_models)
+                merged_prod.update(_clean_production_models(updated.get("productionModels")))
+                merged_mp = {k: dict(v) for k, v in default_model_params.items()}
+                for mk, mv in _clean_model_params_map(updated.get("modelParamOverrides")).items():
+                    merged_mp.setdefault(mk, {}).update(mv)
                 updated["categories"] = merged_cats
                 updated["actions"] = merged_actions
                 updated["actionBindings"] = merged_bindings
-                updated["manifestDefaults"] = {
-                    "categories": list(dict.fromkeys(declared_cats)),
-                    "recommendedModels": {str(k): str(v) for k, v in rec_models.items() if isinstance(k, str) and isinstance(v, str) and v},
-                    "actions": list(dict.fromkeys(declared_actions)),
-                    "defaultActionBindings": dict(default_bindings),
-                    "defaultStackId": manifest.get("defaultStackId") if isinstance(manifest.get("defaultStackId"), str) else None,
-                    "defaultCalibration": manifest.get("defaultCalibration") if isinstance(manifest.get("defaultCalibration"), dict) else None,
-                    "defaultActionShapers": manifest.get("defaultActionShapers") if isinstance(manifest.get("defaultActionShapers"), dict) else None,
-                    "defaultInteractionConfig": manifest.get("defaultInteractionConfig") if isinstance(manifest.get("defaultInteractionConfig"), dict) else None,
-                }
+                updated["modelParamOverrides"] = merged_mp
+                if merged_prod:
+                    updated["productionModels"] = merged_prod
+                updated["manifestDefaults"] = manifest_snapshot
                 updated["lastSeenAtMs"] = now_ms
                 changed_persisted = (
                     updated.get("url") != prev_url
@@ -854,6 +948,8 @@ class PerceptionRouter:
                     or updated.get("defaultsPath") != prev_defaults_path
                     or updated.get("qaDir") != prev_qa_dir
                     or updated.get("surfaces") != prev_surfaces
+                    or updated.get("bundledHash") != prev_hash
+                    or updated.get("productionModels") != prev_prod
                     or updated["categories"] != (existing.get("categories") or [])
                     or updated["actions"] != (existing.get("actions") or [])
                 )
@@ -886,7 +982,13 @@ class PerceptionRouter:
                 md = existing["manifestDefaults"]
                 updated["categories"] = list(md.get("categories") or ["hands"])
                 updated["modelOverrides"] = dict(md.get("recommendedModels") or {})
-                updated["modelParamOverrides"] = {}
+                if isinstance(md.get("productionModels"), dict) and md["productionModels"]:
+                    updated["productionModels"] = _clean_production_models(md["productionModels"])
+                else:
+                    updated.pop("productionModels", None)
+                updated["modelParamOverrides"] = _clean_model_params_map(md.get("defaultModelParams"))
+                if md.get("bundledHash"):
+                    updated["bundledHash"] = md["bundledHash"]
                 updated["actions"] = list(md.get("actions") or [])
                 updated["actionBindings"] = dict(md.get("defaultActionBindings") or {})
                 updated["activeStackId"] = md.get("defaultStackId")
@@ -900,7 +1002,9 @@ class PerceptionRouter:
                     "url",
                     "categories",
                     "modelOverrides",
+                    "productionModels",
                     "modelParamOverrides",
+                    "bundledHash",
                     "actions",
                     "actionBindings",
                     "interactionConfig",
@@ -909,7 +1013,14 @@ class PerceptionRouter:
                     "activeStackId",
                 ):
                     if key in patch:
-                        updated[key] = patch[key]
+                        if key == "productionModels":
+                            cleaned_pm = _clean_production_models(patch[key])
+                            if cleaned_pm:
+                                updated["productionModels"] = cleaned_pm
+                            else:
+                                updated.pop("productionModels", None)
+                        else:
+                            updated[key] = patch[key]
             updated["updatedAtMs"] = max(now_ms, int(existing.get("updatedAtMs") or 0) + 1)
             self._projects[pid] = updated
             self._persist_projects_unlocked()
@@ -920,6 +1031,336 @@ class PerceptionRouter:
             )
         self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "updatedAtMs": out_record["updatedAtMs"]})
         return {"ok": True, "project": out_record, "projects": out_all}
+
+    def _resolve_project_defaults_file(self, project: dict[str, Any]) -> tuple[Path | None, str | None]:
+        repo_raw = str(project.get("repoPath") or "").strip()
+        defaults_raw = str(project.get("defaultsPath") or "").strip()
+        if not repo_raw or not defaults_raw:
+            return None, "Project does not declare both repoPath and defaultsPath"
+        if Path(defaults_raw).is_absolute():
+            return None, "defaultsPath must be relative to repoPath"
+        repo_root = Path(repo_raw).expanduser().resolve()
+        if not repo_root.is_dir():
+            return None, f"Project repoPath does not exist: {repo_root}"
+        target = (repo_root / defaults_raw).resolve()
+        try:
+            target.relative_to(repo_root)
+        except ValueError:
+            return None, "defaultsPath escapes project repoPath"
+        if target == repo_root or target.suffix.lower() != ".json":
+            return None, "defaultsPath must point to a .json file inside repoPath"
+        return target, None
+
+    def write_project_defaults_to_repo(
+        self,
+        project_id: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically writes a project's Studio-tuned settings back to `tracker-project.defaults.json`.
+
+        Enforces path containment inside `repoPath` and optimistic concurrency via
+        `expectedBundledHash` (returning `status=409, conflict=True` if disk changed).
+        """
+        pid = project_id.strip().lower()
+        body = payload if isinstance(payload, dict) else {}
+        expected_hash = str(body.get("expectedBundledHash") or "").strip() or None
+        force = bool(body.get("force", False))
+        override_patch = body.get("patch") if isinstance(body.get("patch"), dict) else None
+        now_ms = int(time.time() * 1000)
+
+        with self._lock:
+            existing = self._projects.get(pid)
+            if existing is None:
+                return {"ok": False, "status": 404, "error": f"Project '{pid}' not found"}
+            project_snap = dict(existing)
+
+        target, err = self._resolve_project_defaults_file(project_snap)
+        if err or target is None:
+            return {"ok": False, "status": 400, "error": err or "Invalid defaults path"}
+
+        disk_doc: dict[str, Any] | None = None
+        disk_hash: str | None = None
+        if target.is_file():
+            try:
+                parsed = json.loads(target.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    disk_doc = parsed
+                    disk_hash = compute_project_defaults_hash(disk_doc)
+            except Exception as exc:
+                return {"ok": False, "status": 400, "error": f"Could not parse existing defaults file: {exc}"}
+
+        if disk_doc is not None and expected_hash and not force and disk_hash != expected_hash:
+            return {
+                "ok": False,
+                "status": 409,
+                "conflict": True,
+                "error": "Defaults file on disk changed since last sync; reload from disk or force overwrite.",
+                "diskBundledHash": disk_hash,
+                "expectedBundledHash": expected_hash,
+                "diskDefaults": disk_doc,
+            }
+
+        # Apply optional inline patch to the snapshot before serializing
+        merged_proj = dict(project_snap)
+        if override_patch:
+            for key in (
+                "categories",
+                "modelOverrides",
+                "productionModels",
+                "modelParamOverrides",
+                "actions",
+                "actionBindings",
+                "interactionConfig",
+                "calibrationOverrides",
+                "actionShapers",
+                "activeStackId",
+            ):
+                if key in override_patch:
+                    if key == "productionModels":
+                        pm = _clean_production_models(override_patch[key])
+                        if pm:
+                            merged_proj["productionModels"] = pm
+                        else:
+                            merged_proj.pop("productionModels", None)
+                    else:
+                        merged_proj[key] = override_patch[key]
+
+        # Start from existing disk doc to preserve app-only keys (e.g. coordinateGraph, zoomCurvePreset, recipe)
+        out_doc: dict[str, Any] = dict(disk_doc) if disk_doc is not None else {}
+        out_doc.setdefault("schemaVersion", "1.0")
+        out_doc.setdefault("id", f"{pid}-defaults")
+        out_doc.setdefault("label", f"{merged_proj.get('name') or pid} project defaults")
+        out_doc["projectId"] = pid
+        out_doc["categories"] = list(merged_proj.get("categories") or ["hands"])
+        out_doc["modelOverrides"] = {
+            str(k): str(v)
+            for k, v in (merged_proj.get("modelOverrides") or {}).items()
+            if isinstance(k, str) and isinstance(v, str) and v.strip()
+        }
+        clean_pm = _clean_production_models(merged_proj.get("productionModels"))
+        if clean_pm:
+            out_doc["productionModels"] = clean_pm
+        else:
+            out_doc.pop("productionModels", None)
+        out_doc["modelParamOverrides"] = _clean_model_params_map(merged_proj.get("modelParamOverrides"))
+        out_doc["actions"] = list(merged_proj.get("actions") or [])
+        out_doc["actionBindings"] = dict(merged_proj.get("actionBindings") or {})
+        out_doc["activeStackId"] = merged_proj.get("activeStackId")
+        if isinstance(merged_proj.get("interactionConfig"), dict):
+            out_doc["interactionConfig"] = dict(merged_proj["interactionConfig"])
+        if isinstance(merged_proj.get("calibrationOverrides"), dict):
+            out_doc["calibrationOverrides"] = dict(merged_proj["calibrationOverrides"])
+        if isinstance(merged_proj.get("actionShapers"), dict):
+            out_doc["actionShapers"] = dict(merged_proj["actionShapers"])
+
+        new_hash = compute_project_defaults_hash(out_doc)
+        out_doc["bundledHash"] = new_hash
+
+        # Atomic write via temp file in the target directory
+        tmp_path: Path | None = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(target.parent),
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tf:
+                tf.write(json.dumps(out_doc, indent=2, ensure_ascii=False) + "\n")
+                tf.flush()
+                os.fsync(tf.fileno())
+                tmp_path = Path(tf.name)
+            os.replace(str(tmp_path), str(target))
+            tmp_path = None
+        except OSError as exc:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            return {"ok": False, "status": 500, "error": f"Failed writing defaults file: {exc}"}
+
+        with self._lock:
+            cur = self._projects.get(pid)
+            if cur is not None:
+                updated = dict(cur)
+                for key in (
+                    "categories",
+                    "modelOverrides",
+                    "modelParamOverrides",
+                    "actions",
+                    "actionBindings",
+                    "interactionConfig",
+                    "calibrationOverrides",
+                    "actionShapers",
+                    "activeStackId",
+                ):
+                    if key in merged_proj:
+                        updated[key] = merged_proj[key]
+                if clean_pm:
+                    updated["productionModels"] = clean_pm
+                else:
+                    updated.pop("productionModels", None)
+                updated["bundledHash"] = new_hash
+                updated["updatedAtMs"] = max(now_ms, int(cur.get("updatedAtMs") or 0) + 1)
+                self._projects[pid] = updated
+                self._persist_projects_unlocked()
+                out_record = dict(updated)
+            else:
+                out_record = dict(merged_proj, bundledHash=new_hash, updatedAtMs=now_ms)
+            out_all = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+
+        self.broadcast_control_event(
+            {
+                "type": "project_defaults_synced",
+                "projectId": pid,
+                "bundledHash": new_hash,
+                "defaultsPath": str(project_snap.get("defaultsPath") or ""),
+                "updatedAtMs": out_record["updatedAtMs"],
+            }
+        )
+        self.broadcast_control_event(
+            {"type": "projects_updated", "projectId": pid, "updatedAtMs": out_record["updatedAtMs"]}
+        )
+        return {
+            "ok": True,
+            "status": 200,
+            "projectId": pid,
+            "bundledHash": new_hash,
+            "defaultsPath": str(target),
+            "defaults": out_doc,
+            "project": out_record,
+            "projects": out_all,
+        }
+
+    def reload_project_defaults_from_repo(self, project_id: str) -> dict[str, Any]:
+        """Reloads a project's on-disk `tracker-project.defaults.json` cleanly into the Hub."""
+        pid = project_id.strip().lower()
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            existing = self._projects.get(pid)
+            if existing is None:
+                return {"ok": False, "status": 404, "error": f"Project '{pid}' not found"}
+            project_snap = dict(existing)
+
+        target, err = self._resolve_project_defaults_file(project_snap)
+        if err or target is None:
+            return {"ok": False, "status": 400, "error": err or "Invalid defaults path"}
+        if not target.is_file():
+            return {"ok": False, "status": 404, "error": f"Defaults file not found: {target}"}
+
+        try:
+            disk_doc = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(disk_doc, dict):
+                return {"ok": False, "status": 400, "error": "Defaults file must contain a JSON object"}
+        except Exception as exc:
+            return {"ok": False, "status": 400, "error": f"Could not parse defaults file: {exc}"}
+
+        disk_hash = compute_project_defaults_hash(disk_doc)
+        cats = [str(c).strip() for c in (disk_doc.get("categories") or []) if isinstance(c, str) and c.strip()]
+        if not cats:
+            cats = list((disk_doc.get("modelOverrides") or {}).keys()) or ["hands"]
+        overrides = {
+            str(k): str(v)
+            for k, v in (disk_doc.get("modelOverrides") or {}).items()
+            if isinstance(k, str) and isinstance(v, str) and v.strip()
+        }
+        prod_models = _clean_production_models(disk_doc.get("productionModels"))
+        model_params = _clean_model_params_map(disk_doc.get("modelParamOverrides"))
+        actions = [str(a).strip() for a in (disk_doc.get("actions") or []) if isinstance(a, str) and a.strip()]
+        bindings = dict(disk_doc.get("actionBindings") or {}) if isinstance(disk_doc.get("actionBindings"), dict) else {}
+
+        with self._lock:
+            cur = self._projects.get(pid)
+            if cur is None:
+                return {"ok": False, "status": 404, "error": f"Project '{pid}' not found"}
+            updated = dict(cur)
+            updated["categories"] = list(dict.fromkeys(cats))
+            updated["modelOverrides"] = overrides
+            if prod_models:
+                updated["productionModels"] = prod_models
+            else:
+                updated.pop("productionModels", None)
+            updated["modelParamOverrides"] = model_params
+            updated["actions"] = list(dict.fromkeys(actions))
+            updated["actionBindings"] = bindings
+            updated["activeStackId"] = disk_doc.get("activeStackId") if isinstance(disk_doc.get("activeStackId"), str) else None
+            updated["interactionConfig"] = disk_doc.get("interactionConfig") if isinstance(disk_doc.get("interactionConfig"), dict) else None
+            updated["calibrationOverrides"] = disk_doc.get("calibrationOverrides") if isinstance(disk_doc.get("calibrationOverrides"), dict) else None
+            updated["actionShapers"] = disk_doc.get("actionShapers") if isinstance(disk_doc.get("actionShapers"), dict) else None
+            updated["bundledHash"] = disk_hash
+            updated["updatedAtMs"] = max(now_ms, int(cur.get("updatedAtMs") or 0) + 1)
+            self._projects[pid] = updated
+            self._persist_projects_unlocked()
+            out_record = dict(updated)
+            out_all = sorted(
+                (dict(p) for p in self._projects.values()),
+                key=lambda p: (-(int(p.get("lastSeenAtMs") or 0)), str(p.get("id") or "")),
+            )
+
+        self.broadcast_control_event(
+            {
+                "type": "project_defaults_synced",
+                "projectId": pid,
+                "bundledHash": disk_hash,
+                "defaultsPath": str(project_snap.get("defaultsPath") or ""),
+                "reloaded": True,
+                "updatedAtMs": out_record["updatedAtMs"],
+            }
+        )
+        self.broadcast_control_event(
+            {"type": "projects_updated", "projectId": pid, "updatedAtMs": out_record["updatedAtMs"]}
+        )
+        return {
+            "ok": True,
+            "status": 200,
+            "projectId": pid,
+            "bundledHash": disk_hash,
+            "defaults": disk_doc,
+            "project": out_record,
+            "projects": out_all,
+        }
+
+    def relay_project_readout(self, project_id: str, readout: dict[str, Any] | None) -> dict[str, Any]:
+        """Latest-wins ~10Hz cross-tab Readout relay (strictly silent in hub logs)."""
+        pid = project_id.strip().lower()
+        if not pid or not PROJECT_ID_RE.match(pid):
+            return {"ok": False, "error": "Invalid projectId"}
+        if not isinstance(readout, dict) or not isinstance(readout.get("verdict"), str):
+            return {"ok": False, "error": "Readout payload must be an object with a verdict string"}
+        now_ms = int(time.time() * 1000)
+        now_mono = time.monotonic()
+        clean_readout = dict(readout)
+        clean_readout.setdefault("id", pid)
+        sig = f"{clean_readout.get('id')}|{clean_readout.get('state')}|{clean_readout.get('verdict')}|{clean_readout.get('reason')}"
+        should_emit = False
+        with self._lock:
+            self._project_readouts[pid] = clean_readout
+            last_mono, last_sig = self._project_readout_emit_state.get(pid, (0.0, ""))
+            if sig != last_sig or (now_mono - last_mono) >= 0.10:
+                self._project_readout_emit_state[pid] = (now_mono, sig)
+                should_emit = True
+        if should_emit:
+            self.broadcast_control_event(
+                {
+                    "type": "project_readout",
+                    "projectId": pid,
+                    "readout": clean_readout,
+                    "updatedAtMs": now_ms,
+                }
+            )
+        return {"ok": True, "projectId": pid, "relayed": should_emit}
+
+    def get_project_readout(self, project_id: str) -> dict[str, Any]:
+        pid = project_id.strip().lower()
+        with self._lock:
+            ro = self._project_readouts.get(pid)
+            return {"ok": True, "projectId": pid, "readout": dict(ro) if isinstance(ro, dict) else None}
 
     def heartbeat_project(self, project_id: str, url: str | None = None) -> dict[str, Any]:
         pid = project_id.strip().lower()

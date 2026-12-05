@@ -11,6 +11,7 @@
  *   installed in a stdlib-only Python runtime or the WS handshake fails/times out.
  */
 import type { SpatialProjectConfigRecord } from "../core/projects-store";
+import type { ReadoutFrame } from "../core/readout";
 import type { RouterEngineDescriptor } from "../protocol";
 import type {
   BackendModelSlot,
@@ -73,6 +74,20 @@ export type HubControlEvent =
       type: "stage_calibration_updated";
       rigId?: string;
       projectId?: string | null;
+      updatedAtMs?: number;
+    }
+  | {
+      type: "project_defaults_synced";
+      projectId?: string;
+      bundledHash?: string;
+      defaultsPath?: string;
+      reloaded?: boolean;
+      updatedAtMs?: number;
+    }
+  | {
+      type: "project_readout";
+      projectId?: string;
+      readout?: ReadoutFrame;
       updatedAtMs?: number;
     };
 
@@ -173,6 +188,31 @@ export function parseHubControlEvent(raw: unknown): HubControlEvent | null {
         projectId: typeof rec.projectId === "string" ? rec.projectId : null,
         updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
       };
+    case "project_defaults_synced":
+      return {
+        type: "project_defaults_synced",
+        projectId: typeof rec.projectId === "string" ? rec.projectId : undefined,
+        bundledHash: typeof rec.bundledHash === "string" ? rec.bundledHash : undefined,
+        defaultsPath: typeof rec.defaultsPath === "string" ? rec.defaultsPath : undefined,
+        reloaded: typeof rec.reloaded === "boolean" ? rec.reloaded : undefined,
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
+    case "project_readout": {
+      const pid = typeof rec.projectId === "string" ? rec.projectId.trim() : "";
+      const ro =
+        rec.readout &&
+        typeof rec.readout === "object" &&
+        typeof (rec.readout as { verdict?: unknown }).verdict === "string"
+          ? (rec.readout as ReadoutFrame)
+          : null;
+      if (!pid || !ro) return null;
+      return {
+        type: "project_readout",
+        projectId: pid,
+        readout: ro,
+        updatedAtMs: typeof rec.updatedAtMs === "number" ? rec.updatedAtMs : undefined,
+      };
+    }
     default:
       return null;
   }

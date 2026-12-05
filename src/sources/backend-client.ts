@@ -4,10 +4,12 @@ import {
   type DecodedStfdPacket,
   type SpatialBinaryFieldEntry,
 } from "../runtime/binary-field-codec";
+import type { ProjectDefaultsFile } from "../core/project-defaults";
 import type {
   SpatialProjectConfigRecord,
   SpatialProjectManifest,
 } from "../core/projects-store";
+import type { ReadoutFrame } from "../core/readout";
 import type { SpatialCoordinateGraph } from "../core/spatial-transforms";
 import {
   DEFAULT_TRACKER_SERVICE_URL,
@@ -121,6 +123,22 @@ export interface TrackerBlackmagicDoctor {
   quality?: string | null;
   cadence?: TrackerBlackmagicCadence;
   phone?: TrackerBlackmagicPhoneState;
+}
+
+export interface WriteProjectDefaultsResult {
+  ok: boolean;
+  status?: number;
+  conflict?: boolean;
+  projectId?: string;
+  bundledHash?: string;
+  defaultsPath?: string;
+  diskBundledHash?: string;
+  expectedBundledHash?: string;
+  diskDefaults?: ProjectDefaultsFile;
+  defaults?: ProjectDefaultsFile;
+  project?: SpatialProjectConfigRecord;
+  projects?: SpatialProjectConfigRecord[];
+  error?: string;
 }
 
 export interface TrackerServiceHealth {
@@ -1209,6 +1227,90 @@ export class SpatialTrackerServiceClient {
     error?: string;
   }> {
     return this.deleteJson(`/api/projects/${encodeURIComponent(projectId)}`, 3500);
+  }
+
+  async writeProjectDefaultsToRepo(
+    projectId: string,
+    opts?: {
+      expectedBundledHash?: string | null;
+      force?: boolean;
+      patch?: Partial<SpatialProjectConfigRecord>;
+    },
+  ): Promise<WriteProjectDefaultsResult> {
+    const pathname = `/api/projects/${encodeURIComponent(projectId)}/write-defaults`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const res = await fetch(this.url(pathname), {
+        method: "POST",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-SpatialTracker": "control",
+        },
+        body: JSON.stringify({
+          ...(opts?.expectedBundledHash ? { expectedBundledHash: opts.expectedBundledHash } : {}),
+          ...(opts?.force ? { force: true } : {}),
+          ...(opts?.patch ? { patch: opts.patch } : {}),
+        }),
+      });
+      this.emitTransport({ ok: true, pathname, status: res.status });
+      let parsed: WriteProjectDefaultsResult;
+      try {
+        parsed = (await res.json()) as WriteProjectDefaultsResult;
+      } catch {
+        parsed = { ok: false, error: `Invalid JSON response (${res.status})` };
+      }
+      return {
+        ...parsed,
+        status: parsed.status ?? res.status,
+      };
+    } catch (err) {
+      const classified = classifyTransportError(err, {
+        timeoutMs: 5000,
+        pathname,
+        endpointLabel: this.endpointLabel(),
+      });
+      this.emitTransport({ ok: false, kind: classified.kind, pathname });
+      return { ok: false, error: classified.message };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  reloadProjectDefaultsFromRepo(projectId: string): Promise<WriteProjectDefaultsResult> {
+    return this.postJson<WriteProjectDefaultsResult>(
+      `/api/projects/${encodeURIComponent(projectId)}/reload-defaults`,
+      {},
+      { timeoutMs: 4000, throwOnOkFalse: false },
+    );
+  }
+
+  relayProjectReadout(
+    projectId: string,
+    readout: ReadoutFrame,
+  ): Promise<{ ok: boolean; projectId?: string; relayed?: boolean }> {
+    return this.executeJsonRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/readout`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-SpatialTracker": "control",
+        },
+        body: JSON.stringify({ readout }),
+      },
+      { timeoutMs: 1500, throwOnOkFalse: false, skipTransportEvent: true },
+    );
+  }
+
+  getProjectReadout(
+    projectId: string,
+  ): Promise<{ ok: boolean; projectId?: string; readout: ReadoutFrame | null }> {
+    return this.getJson(`/api/projects/${encodeURIComponent(projectId)}/readout`, 2000, {
+      skipTransportEvent: true,
+    });
   }
 
   private deriveWsUrl(explicitWsPort?: number): string | null {

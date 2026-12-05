@@ -7,6 +7,7 @@ import { DefaultsHubView } from "./DefaultsHubView";
 import { GymView } from "./GymView";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
+import { ProjectContextBar } from "./ProjectContextBar";
 import { useSpatialTracker, useSpatialTrackerActions } from "./provider";
 import { SandboxView } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
@@ -73,9 +74,10 @@ export function SpatialTrackerStudio({
   const tracker = useSpatialTracker();
   const actions = useSpatialTrackerActions();
   const [activeTab, setActiveTab] = useState<StudioTabId>(() => resolveInitialTab(initialTab));
-  const [focusedProjectId] = useState<string | undefined>(() =>
-    resolveInitialProjectId(initialProjectId),
-  );
+  const [focusedProjectId, setFocusedProjectId] = useState<string | null>(() => {
+    const init = resolveInitialProjectId(initialProjectId);
+    return init ? init.trim().toLowerCase() : null;
+  });
   const [gymTarget, setGymTarget] = useState<{
     mode: "solo" | "stacks";
     categoryId: CategoryId;
@@ -219,6 +221,31 @@ export function SpatialTrackerStudio({
     void tracker.loadVideoUrl(videoUrl, title, { loop: true, playbackRate: 1, autoPlay: true });
   };
 
+  const handleSelectProjectContext = (projectId: string | null) => {
+    const cleanId = projectId ? projectId.trim().toLowerCase() : null;
+    setFocusedProjectId(cleanId);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (cleanId) url.searchParams.set("project", cleanId);
+        else url.searchParams.delete("project");
+        window.history.replaceState(null, "", url.toString());
+      } catch {
+        // ignore URL update failures in restricted environments
+      }
+    }
+    if (cleanId) {
+      if (activeTab === "sandbox" || activeTab === "defaults") {
+        setActiveTab("sandbox");
+        tracker.enterProjectSandbox(cleanId);
+      }
+    }
+  };
+
+  const activeContextProject = focusedProjectId
+    ? (tracker.projects.find((p) => p.id === focusedProjectId) ?? null)
+    : null;
+
   const handleLoadDatasetInSandbox = (videoUrl: string, title: string) => {
     tracker.enterSandbox();
     setActiveTab("sandbox");
@@ -233,9 +260,22 @@ export function SpatialTrackerStudio({
         onOpenHardwareModal={() => setHardwareModalOpen(true)}
         untaggedDatasetsCount={untaggedDatasetsCount}
         consumerAction={consumerAction}
+        activeProjectContextId={focusedProjectId}
+        onSelectProjectContext={handleSelectProjectContext}
       />
 
       <main className="mx-auto max-w-[1520px] px-4 py-4">
+        {activeContextProject && (
+          <ProjectContextBar
+            project={activeContextProject}
+            onEnsureStageTab={() => {
+              if (activeTab !== "sandbox" && activeTab !== "gym") {
+                setActiveTab("sandbox");
+              }
+            }}
+            onExitContext={() => handleSelectProjectContext(null)}
+          />
+        )}
         {activeTab === "gym" && (
           <GymView
             key={gymMount.key}
@@ -253,6 +293,8 @@ export function SpatialTrackerStudio({
 
         {activeTab === "sandbox" && (
           <SandboxView
+            activeProjectId={activeContextProject?.id ?? null}
+            activeProjectName={activeContextProject?.name ?? null}
             onTestStackInGym={() => {
               setGymTarget((prev) => ({
                 ...prev,
@@ -305,7 +347,7 @@ export function SpatialTrackerStudio({
 
         {activeTab === "powering" && (
           <PoweringView
-            initialProjectId={focusedProjectId}
+            initialProjectId={focusedProjectId ?? undefined}
             onOpenDefaults={() => handleTabChange("defaults")}
           />
         )}
