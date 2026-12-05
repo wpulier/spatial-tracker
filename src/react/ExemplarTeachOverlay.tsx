@@ -319,17 +319,17 @@ export function ExemplarTeachOverlay({
       {/* Top hint bar */}
       <div
         data-teach-ui="1"
-        className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between rounded-xl border border-orange-400/35 bg-[#0A0E17]/92 px-3 py-1.5 text-[11px] backdrop-blur-md"
+        className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between rounded-[6px] border border-[#ff7a2c]/50 bg-[#1d1d1d]/94 px-3 py-1.5 text-[11px] backdrop-blur-md"
       >
-        <div className="flex items-center gap-2 text-orange-100">
-          <Crosshair size={13} className="text-orange-300" />
+        <div className="flex items-center gap-2 text-[#e8e8e8]">
+          <Crosshair size={13} className="text-[#ff7a2c]" />
           <span className="font-semibold">Teach Object ({projectId})</span>
-          <span className="text-white/60">Drag a box around any object to add it to this project’s persistent pack.</span>
+          <span className="text-[#aaaaaa]">Drag a box around any object to add it to this project’s persistent pack.</span>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-0.5 text-[10.5px] text-white/80 hover:bg-white/12"
+          className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-0.5 text-[10.5px] text-[#dddddd] hover:border-[#555555]"
         >
           <X size={11} /> Done
         </button>
@@ -340,7 +340,7 @@ export function ExemplarTeachOverlay({
         <form
           data-teach-ui="1"
           onSubmit={handleSave}
-          className="absolute right-2.5 bottom-2.5 left-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-orange-400/40 bg-[#0A0E17]/95 px-3 py-2 text-[11px] shadow-2xl backdrop-blur-md"
+          className="absolute right-2.5 bottom-2.5 left-2.5 flex flex-wrap items-center gap-2 rounded-[6px] border border-[#ff7a2c]/60 bg-[#1d1d1d]/95 px-3 py-2 text-[11px] shadow-xl backdrop-blur-md"
         >
           <input
             type="text"
@@ -348,9 +348,9 @@ export function ExemplarTeachOverlay({
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="Object label (e.g. controller, mug, laser-wand)…"
-            className="min-w-[180px] flex-1 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-white outline-none focus:border-orange-400/60"
+            className="min-w-[180px] flex-1 rounded-[4px] border border-[#333333] bg-[#141414] px-2.5 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
           />
-          <label className="flex items-center gap-1.5 text-[10.5px] text-white/70">
+          <label className="flex items-center gap-1.5 text-[10.5px] text-[#aaaaaa]">
             <span>Conf {Math.round(threshold * 100)}%</span>
             <input
               type="range"
@@ -359,13 +359,13 @@ export function ExemplarTeachOverlay({
               step={0.05}
               value={threshold}
               onChange={(e) => setThreshold(Number(e.target.value))}
-              className="w-20 accent-orange-400"
+              className="w-20 accent-[#ff7a2c]"
             />
           </label>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1 rounded-lg bg-orange-400 px-3 py-1 font-semibold text-[#0A0E17] hover:bg-orange-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-3 py-1 font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
           >
             {saving ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
             Save to Project
@@ -373,7 +373,7 @@ export function ExemplarTeachOverlay({
           <button
             type="button"
             onClick={() => setDraftBox(null)}
-            className="rounded-lg border border-white/12 px-2 py-1 text-white/65 hover:text-white"
+            className="rounded-[4px] border border-[#333333] px-2 py-1 text-[#aaaaaa] hover:text-[#e8e8e8]"
           >
             Redraw
           </button>
@@ -543,17 +543,17 @@ export function ExemplarPackStrip({
   };
 
   return (
-    <div className="mt-2 space-y-1.5 rounded-xl border border-white/[0.07] bg-black/25 px-2.5 py-2 text-[11px]">
+    <div className="mt-2 space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#202020] px-2.5 py-2 text-[11px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
             data-testid="teach-object-btn"
             onClick={onToggleTeach}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition ${
               teaching
-                ? "border-orange-400/60 bg-orange-400 text-[#0A0E17]"
-                : "border-orange-400/35 bg-orange-500/12 text-orange-100 hover:bg-orange-500/22"
+                ? "border-[#ff7a2c] bg-[#ff7a2c] text-[#1d1d1d]"
+                : "border-[#333333] bg-[#242424] text-[#dddddd] hover:border-[#ff7a2c]"
             }`}
           >
             <Crosshair size={11} />
@@ -565,10 +565,10 @@ export function ExemplarPackStrip({
               type="button"
               disabled={busyId === "__active__"}
               onClick={() => void handleToggleActive()}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[10.5px] font-medium transition ${
                 pack?.active
-                  ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
-                  : "border-white/12 bg-white/[0.03] text-white/60 hover:text-white"
+                  ? "border-[#32b877]/45 bg-[#32b877]/12 text-[#7ce2ad]"
+                  : "border-[#333333] bg-[#242424] text-[#aaaaaa] hover:text-[#e8e8e8]"
               }`}
               title="Toggle persistent visual exemplar pack (decoupled from text prompts)"
             >
@@ -583,7 +583,7 @@ export function ExemplarPackStrip({
             type="button"
             disabled={busyId === "__fewshot__"}
             onClick={() => void handleTrainFewShot()}
-            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2 py-1 text-[10.5px] font-medium text-sky-100 hover:bg-sky-500/22 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] font-medium text-[#dddddd] hover:border-[#ff7a2c] disabled:opacity-50"
             title="Train a standalone-web portable few-shot ONNX classifier from these exemplar crops"
           >
             {busyId === "__fewshot__" ? <Loader2 size={10} className="animate-spin" /> : <Cpu size={10} />}
@@ -592,14 +592,14 @@ export function ExemplarPackStrip({
         )}
       </div>
 
-      {fewShotMsg && <div className="text-[10.5px] text-sky-200">{fewShotMsg}</div>}
+      {fewShotMsg && <div className="text-[10.5px] text-[#dddddd]">{fewShotMsg}</div>}
 
       {items.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {items.map((it) => (
             <div
               key={it.id}
-              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0D111C] pr-1.5 pl-1 py-1"
+              className="flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#242424] py-1 pr-1.5 pl-1"
             >
               <img
                 src={`${base}${it.imageUrl}`}
@@ -607,11 +607,11 @@ export function ExemplarPackStrip({
                 style={{
                   objectPosition: `${Math.round((it.bboxNorm.x + it.bboxNorm.w / 2) * 100)}% ${Math.round((it.bboxNorm.y + it.bboxNorm.h / 2) * 100)}%`,
                 }}
-                className="h-7 w-7 rounded object-cover border border-white/10"
+                className="h-7 w-7 rounded-[3px] border border-[#333333] object-cover"
               />
               <div className="flex flex-col leading-tight">
-                <span className="text-[10.5px] font-medium text-white/90">{it.label}</span>
-                <label className="flex items-center gap-1 text-[9.5px] text-white/50">
+                <span className="text-[10.5px] font-medium text-[#e8e8e8]">{it.label}</span>
+                <label className="flex items-center gap-1 text-[9.5px] text-[#888888]">
                   <span>{Math.round(it.threshold * 100)}%</span>
                   <input
                     type="range"
@@ -620,7 +620,7 @@ export function ExemplarPackStrip({
                     step={0.05}
                     value={it.threshold}
                     onChange={(e) => void handleThreshold(it.id, Number(e.target.value))}
-                    className="h-1 w-12 accent-orange-400"
+                    className="h-1 w-12 accent-[#ff7a2c]"
                   />
                 </label>
               </div>
@@ -628,7 +628,7 @@ export function ExemplarPackStrip({
                 type="button"
                 disabled={busyId === it.id}
                 onClick={() => void handleDelete(it.id)}
-                className="rounded p-0.5 text-white/40 hover:bg-white/10 hover:text-rose-300"
+                className="rounded p-0.5 text-[#777777] hover:bg-[#333333] hover:text-rose-300"
                 title={`Remove ${it.label}`}
               >
                 <Trash2 size={10} />

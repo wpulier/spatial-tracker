@@ -282,7 +282,7 @@ export function SpatialTrackerStudio({
   };
 
   return (
-    <div className="min-h-screen bg-[#06080E] text-white selection:bg-emerald-400/30 selection:text-white">
+    <div className="min-h-screen bg-[#202020] text-[#dddddd] selection:bg-[#ff7a2c]/30 selection:text-[#e8e8e8]">
       <StudioTopBar
         activeTab={activeTab}
         onChangeTab={handleTabChange}
@@ -293,7 +293,7 @@ export function SpatialTrackerStudio({
         onSelectProjectContext={handleSelectProjectContext}
       />
 
-      <main className="mx-auto max-w-[1520px] px-4 py-4">
+      <main className="mx-auto max-w-[1680px] px-3 py-3">
         {activeContextProject && (
           <ProjectContextBar
             project={activeContextProject}
@@ -351,7 +351,7 @@ export function SpatialTrackerStudio({
         {activeTab === "datasets" && (
           <Suspense
             fallback={
-              <div className="grid min-h-[320px] place-items-center rounded-2xl border border-white/[0.08] bg-[#0B0F18] text-xs text-white/60">
+              <div className="grid min-h-[320px] place-items-center rounded-[6px] border border-[#333333] bg-[#242424] text-xs text-[#888888]">
                 Loading Ground-Truth Datasets Workbench…
               </div>
             }

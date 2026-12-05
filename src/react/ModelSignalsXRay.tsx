@@ -213,10 +213,10 @@ function FaceLiveInstrument({ frame }: { frame: SpatialFrame }) {
   return (
     <div className="space-y-2.5">
       {/* Top Hero: Eye Gaze Mini-Radar + Head Attitude */}
-      <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+      <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
         {/* Live 2D Eye Gaze Radar */}
         <div className="flex flex-col items-center justify-between">
-          <div className="relative h-[58px] w-[84px] overflow-hidden rounded-lg border border-sky-400/25 bg-[#04070D]">
+          <div className="relative h-[58px] w-[84px] overflow-hidden rounded-lg border border-sky-400/25 bg-[#141414]">
             <div className="absolute inset-x-0 top-1/2 h-px bg-white/10" />
             <div className="absolute inset-y-0 left-1/2 w-px bg-white/10" />
             <div
@@ -286,7 +286,7 @@ function FaceLiveInstrument({ frame }: { frame: SpatialFrame }) {
 
       {/* Live 52 ARKit Facial Expressions */}
       {blendEntries.length > 0 && (
-        <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-2 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -378,7 +378,7 @@ function HandsLiveInstrument({ frame }: { frame: SpatialFrame }) {
   return (
     <div className="space-y-2.5">
       {/* Gesture FSM Banner */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#070A12] px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] px-2.5 py-2">
         <div className="flex items-center gap-2">
           <span
             className={`h-2 w-2 rounded-full ${
@@ -398,7 +398,7 @@ function HandsLiveInstrument({ frame }: { frame: SpatialFrame }) {
 
       {/* Live 5-Finger Curl Meters */}
       {curls && (
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <div className="flex items-center justify-between text-[9.5px]">
             <span className="font-semibold text-white/85">Finger Curls</span>
             <span className="text-white/45">Green = straight · Blue = curled</span>
@@ -529,7 +529,7 @@ function PoseLiveInstrument({ frame }: { frame: SpatialFrame }) {
       )}
 
       {angles.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <div className="text-[9.5px] font-semibold text-white/80">Joint Angles</div>
           {angles.slice(0, 6).map(([k, deg]) => (
             <MeterBar
@@ -563,7 +563,7 @@ function SubjectsLiveInstrument({ frame }: { frame: SpatialFrame }) {
           className={`space-y-1 rounded-xl border p-2 ${
             sub.isPrimaryOperator
               ? "border-emerald-400/40 bg-emerald-500/[0.09]"
-              : "border-white/[0.07] bg-[#070A12]"
+              : "border-white/[0.07] bg-[#1d1d1d]"
           }`}
         >
           <div className="flex items-center justify-between gap-2 text-[10.5px]">
@@ -630,7 +630,7 @@ function ObjectsLiveInstrument({
           Hold up an object or printed AprilTag to inspect live confidence &amp; 6DoF distance.
         </div>
       ) : (
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           {objs.slice(0, 8).map((obj) => (
             <MeterBar
               key={`${obj.trackId}-${obj.label}`}
@@ -685,7 +685,7 @@ function GenericCategoryInstrument({
     if (!d) return <EmptyWaiting label="depth map" />;
     return (
       <div className="space-y-2">
-        <div className="rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <MeterBar
             label="Subject Closeness"
             value={d.subjectDepthNorm}
@@ -721,7 +721,7 @@ function GenericCategoryInstrument({
     if (!s) return <EmptyWaiting label="foreground cutout" />;
     return (
       <div className="space-y-2">
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <MeterBar
             label="Foreground Area"
             value={s.coverage}
@@ -751,7 +751,7 @@ function GenericCategoryInstrument({
     if (!mf) return <EmptyWaiting label="motion flow" />;
     return (
       <div className="space-y-2">
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <MeterBar
             label="Motion Energy"
             value={clamp01(mf.magnitude / 12)}
@@ -784,7 +784,7 @@ function GenericCategoryInstrument({
     return (
       <div className="space-y-2">
         {edgeDensity != null && (
-          <div className="rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+          <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
             <MeterBar
               label="Edge Density"
               value={edgeDensity}
@@ -815,7 +815,7 @@ function GenericCategoryInstrument({
     if (!pre) return <EmptyWaiting label="scene brightness" />;
     return (
       <div className="space-y-2">
-        <div className="rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <MeterBar
             label="Scene Luma"
             value={clamp01(pre.meanLuma / 255)}
@@ -856,7 +856,7 @@ function GenericCategoryInstrument({
           </div>
         )}
         {ocr.length > 0 && (
-          <div className="space-y-1 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+          <div className="space-y-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
             <div className="text-[9.5px] font-semibold text-white/75">
               Live OCR Text ({ocr.length})
             </div>
@@ -873,7 +873,7 @@ function GenericCategoryInstrument({
           </div>
         )}
         {tags.length > 0 && (
-          <div className="space-y-1 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+          <div className="space-y-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
             {tags.slice(0, 5).map((t) => (
               <MeterBar
                 key={t.label}
@@ -899,7 +899,7 @@ function GenericCategoryInstrument({
     return (
       <div className="space-y-2">
         {au && (
-          <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+          <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
             <MeterBar
               label="Mic Level"
               value={dbNorm}
@@ -922,7 +922,7 @@ function GenericCategoryInstrument({
           </div>
         )}
         {ac?.topClasses && ac.topClasses.length > 0 && (
-          <div className="space-y-1 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+          <div className="space-y-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
             {ac.topClasses.slice(0, 5).map((c) => (
               <MeterBar
                 key={c.label}
@@ -948,7 +948,7 @@ function GenericCategoryInstrument({
           <StatTile label="Blinks/min" value={`${Math.round(af.blinkRatePerMin)}`} accent="text-sky-200" />
           <StatTile label="Nod / Shake" value={`${af.nodSeq} / ${af.shakeSeq}`} accent="text-white" />
         </div>
-        <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5">
+        <div className="space-y-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5">
           <BipolarMeter label="Valence" value={af.valence} maxAbs={1} unit="" color="#34d399" />
           <MeterBar label="Arousal" value={af.arousal} display={`${Math.round(af.arousal * 100)}%`} color="#fbbf24" />
           <MeterBar label="Focus" value={af.focusScore} display={`${Math.round(af.focusScore * 100)}%`} color="#38bdf8" />
@@ -980,7 +980,7 @@ function GenericCategoryInstrument({
           />
         </div>
         {bio.waveform.length > 4 && (
-          <div className="rounded-xl border border-white/[0.07] bg-[#070A12] p-2">
+          <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2">
             <svg viewBox="0 0 240 44" className="h-11 w-full">
               <polyline
                 fill="none"
@@ -1071,7 +1071,7 @@ function GenericCategoryInstrument({
   const customOut = frame.customOutputs?.[catId];
   if (customOut) {
     return (
-      <div className="rounded-xl border border-white/[0.07] bg-[#070A12] p-2.5 text-[10.5px] text-white/80">
+      <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] p-2.5 text-[10.5px] text-white/80">
         {customOut.label
           ? `${customOut.label}${customOut.scalar != null ? `: ${customOut.scalar}${customOut.scalarUnit ?? ""}` : ""}`
           : `${customOut.boxes?.length ?? 0} detections · ${customOut.points?.length ?? 0} points`}
@@ -1143,7 +1143,7 @@ export function ModelSignalsXRay({
 
   if (targetCategories.length === 0) {
     return (
-      <div className="rounded-xl border border-white/[0.08] bg-[#0F131D] p-3 text-[11px] text-white/55">
+      <div className="rounded-[6px] border border-[#333333] bg-[#242424] p-3 text-[11px] text-white/55">
         Enable any category to inspect its live model signals.
       </div>
     );
@@ -1154,7 +1154,7 @@ export function ModelSignalsXRay({
       className={
         embedded
           ? "space-y-3"
-          : "space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0F131D] p-3"
+          : "space-y-2.5 rounded-[6px] border border-[#333333] bg-[#242424] p-3"
       }
     >
       {!embedded && (
@@ -1201,7 +1201,7 @@ export function ModelSignalsXRay({
           return (
             <section
               key={catId}
-              className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0B0F19] p-3"
+              className="space-y-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3"
             >
               {/* Model Header Strip */}
               <div className="flex items-center justify-between gap-2">
@@ -1338,7 +1338,7 @@ export function ModelSignalsXRay({
       </div>
 
       {/* Collapsible Developer Raw Signals + Model Contract & :8770 Audit */}
-      <div className="rounded-xl border border-white/[0.07] bg-[#070A12] px-2.5 py-2">
+      <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] px-2.5 py-2">
         <button
           type="button"
           onClick={() => setRawOpen((v) => !v)}

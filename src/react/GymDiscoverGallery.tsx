@@ -372,28 +372,28 @@ export function GymDiscoverGallery({
   return (
     <section
       aria-label="Discover capabilities"
-      className="flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#0B0E17] p-4 sm:p-5"
+      className="flex flex-col gap-4 rounded-[6px] border border-[#333333] bg-[#242424] p-4 sm:p-5"
     >
       {/* Calm monochrome header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#333333] pb-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Compass size={15} className="text-white/85" />
-            <h2 className="text-[15px] font-semibold tracking-tight text-white">
+            <Compass size={14} className="text-[#ff7a2c]" />
+            <h2 className="text-[14px] font-semibold tracking-tight text-[#e8e8e8]">
               Discover what your camera can do
             </h2>
-            <span className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-white/60">
+            <span className="font-mono text-[10px] text-[#888888]">
               {readyCount}/{totalCount} ready now
             </span>
           </div>
-          <p className="mt-1 text-[12px] text-white/55">
+          <p className="mt-1 text-[12px] text-[#888888]">
             Pick an outcome below — Studio automatically activates the best live model and controls with zero setup.
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="shrink-0 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-1.5 text-[11.5px] font-medium text-white/80 transition hover:bg-white/[0.10] hover:text-white"
+          className="shrink-0 rounded-[4px] border border-[#333333] bg-[#202020] px-3 py-1.5 text-[11px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
         >
           Back to Stage
         </button>
@@ -406,9 +406,9 @@ export function GymDiscoverGallery({
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-center gap-2">
                 <GroupIcon icon={group.icon} />
-                <h3 className="text-[12.5px] font-semibold text-white">{group.title}</h3>
+                <h3 className="text-[12.5px] font-semibold text-[#e8e8e8]">{group.title}</h3>
               </div>
-              <p className="text-[11px] text-white/45">{group.subtitle}</p>
+              <p className="text-[11px] text-[#777777]">{group.subtitle}</p>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -430,52 +430,50 @@ export function GymDiscoverGallery({
                         onLaunchStack(card.target.stackId);
                       }
                     }}
-                    className="group flex flex-col justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#07090F] p-3.5 text-left transition hover:border-white/22 hover:bg-white/[0.04]"
+                    className="group flex flex-col justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3.5 text-left transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-[13px] font-semibold text-white">
+                          <span className="truncate text-[13px] font-semibold text-[#e8e8e8]">
                             {card.title}
                           </span>
                           {isStack && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[9.5px] font-medium text-white/65">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[#333333] bg-[#272727] px-1.5 py-0.25 font-mono text-[9px] text-[#aaaaaa]">
                               <Layers size={9} />
                               Stack
                             </span>
                           )}
                         </div>
                         <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                            status.ready
-                              ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300"
-                              : "border-amber-400/25 bg-amber-500/10 text-amber-200/85"
+                          className={`inline-flex shrink-0 items-center gap-1 font-mono text-[10px] ${
+                            status.ready ? "text-[#7ce2ad]" : "text-amber-200/85"
                           }`}
                         >
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
-                              status.ready ? "bg-emerald-400" : "bg-amber-400"
+                              status.ready ? "bg-[#32b877]" : "bg-amber-400"
                             }`}
                           />
                           {status.badgeText}
                         </span>
                       </div>
-                      <p className="text-[11.5px] leading-relaxed text-white/55">
+                      <p className="text-[11.5px] leading-relaxed text-[#aaaaaa]">
                         {card.description}
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.05] pt-2 text-[10.5px]">
-                      <div className="flex min-w-0 items-center gap-1.5 truncate text-white/45">
-                        <span className="truncate font-medium text-white/70">
+                    <div className="flex items-center justify-between gap-2 border-t border-[#2c2c2c] pt-2 text-[10.5px]">
+                      <div className="flex min-w-0 items-center gap-1.5 truncate text-[#777777]">
+                        <span className="truncate font-medium text-[#bbbbbb]">
                           {card.gestureHint}
                         </span>
-                        <span className="text-white/25">·</span>
-                        <span className="truncate font-mono text-[10px] text-white/40">
+                        <span className="text-[#555555]">·</span>
+                        <span className="truncate font-mono text-[10px] text-[#777777]">
                           {status.engineLabel}
                         </span>
                       </div>
-                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-white/60 transition group-hover:text-white">
+                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[#888888] transition group-hover:text-[#ff7a2c]">
                         Try
                         <ArrowUpRight size={12} />
                       </span>

@@ -38,15 +38,15 @@ export function StudiesTree({
       key={d.id}
       type="button"
       onClick={() => onSelectVideo(d.id, ref)}
-      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] ${
-        d.id === selectedVideo ? "bg-white/[0.09] text-white" : "text-white/70 hover:bg-white/[0.05] hover:text-white"
+      className={`flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] transition ${
+        d.id === selectedVideo ? "bg-[#23201e] text-[#e8e8e8]" : "text-[#bbbbbb] hover:bg-[#202020] hover:text-[#e8e8e8]"
       }`}
     >
-      <Video size={11} className="shrink-0 text-white/45" />
+      <Video size={11} className="shrink-0 text-[#777777]" />
       <span className="line-clamp-1 flex-1">{d.title}</span>
       <span
         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-          d.clipStatus?.status === "VALID" ? "bg-emerald-400" : d.clipStatus?.status === "INVALID" ? "bg-rose-400" : "bg-white/30"
+          d.clipStatus?.status === "VALID" ? "bg-[#32b877]" : d.clipStatus?.status === "INVALID" ? "bg-rose-400" : "bg-[#585858]"
         }`}
         title={d.clipStatus?.status === "VALID" ? "Gold" : d.clipStatus?.status === "INVALID" ? "Labels changed: not trusted" : "Not gold yet"}
       />
@@ -54,11 +54,11 @@ export function StudiesTree({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {ordered.map(([key, g]) => (
         <div key={key}>
-          <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[10.5px] font-semibold text-white/50">
-            {g.gym ? <Dumbbell size={11} /> : <FolderOpen size={11} />} {g.label}
+          <div className="mb-1.5 flex items-center gap-1.5 px-1 font-mono text-[10px] font-medium uppercase tracking-wider text-[#777777]">
+            {g.gym ? <Dumbbell size={10} /> : <FolderOpen size={10} />} {g.label}
           </div>
           <div className="space-y-1">
             {g.studies.map((s) => {
@@ -67,14 +67,14 @@ export function StudiesTree({
               const next = (s.loop || []).find((x) => x.state === "you");
               const vids = videosOf(ref);
               return (
-                <div key={ref} className={`rounded-xl border ${open ? "border-sky-400/40 bg-sky-500/[0.07]" : "border-white/[0.07] bg-white/[0.02]"}`}>
+                <div key={ref} className={`rounded-[6px] border ${open ? "border-[#ff7a2c] bg-[#23201e]" : "border-[#333333] bg-[#202020]"}`}>
                   <button type="button" onClick={() => onSelectStudy(ref)} className="flex w-full items-start gap-2 p-2.5 text-left">
-                    {open ? <ChevronDown size={13} className="mt-0.5 shrink-0 text-white/50" /> : <ChevronRight size={13} className="mt-0.5 shrink-0 text-white/50" />}
+                    {open ? <ChevronDown size={12} className="mt-0.5 shrink-0 text-[#ff7a2c]" /> : <ChevronRight size={12} className="mt-0.5 shrink-0 text-[#777777]" />}
                     <span className="min-w-0 flex-1">
-                      <span className="line-clamp-2 text-[12px] font-semibold text-white">{s.title || s.id}</span>
-                      <span className="mt-0.5 block text-[10.5px] text-white/50">
+                      <span className="line-clamp-2 text-[12px] font-semibold text-[#e8e8e8]">{s.title || s.id}</span>
+                      <span className="mt-0.5 block text-[10.5px] text-[#888888]">
                         {vids.length} video{vids.length === 1 ? "" : "s"}
-                        {next ? <span className="text-sky-300"> · Next: {next.todo || next.short}</span> : null}
+                        {next ? <span className="text-[#ff7a2c]"> · Next: {next.todo || next.short}</span> : null}
                       </span>
                     </span>
                   </button>
@@ -87,12 +87,12 @@ export function StudiesTree({
       ))}
       {loose.length > 0 && (
         <div>
-          <div className="mb-1.5 px-1 text-[10.5px] font-semibold text-white/50">Not in a study</div>
+          <div className="mb-1.5 px-1 font-mono text-[10px] font-medium uppercase tracking-wider text-[#777777]">Not in a study</div>
           <div className="space-y-0.5">{loose.map((d) => videoRow(d, null))}</div>
         </div>
       )}
       {!studies.length && !loose.length && (
-        <div className="rounded-xl border border-dashed border-white/12 p-4 text-center text-[11.5px] text-white/55">
+        <div className="rounded-[6px] border border-dashed border-[#333333] p-4 text-center text-[11.5px] text-[#888888]">
           No studies yet. Record from the Gym and the recording starts one.
         </div>
       )}

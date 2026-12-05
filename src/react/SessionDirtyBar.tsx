@@ -69,20 +69,20 @@ export function SessionDirtyBar({
 
   if (justSaved && !diff.isDirty) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-[11.5px] text-emerald-200">
+      <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[#32b877]/35 bg-[#32b877]/10 px-3 py-1.5 text-[11px] text-[#7ce2ad]">
         <span className="inline-flex items-center gap-1.5 font-medium">
-          <Check size={13} /> Saved to Defaults
+          <Check size={12} /> Saved to Defaults
         </span>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-[11.5px]">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-1.5 text-[11px]">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-300" />
-        <span className="font-medium text-white">Testing changes:</span>
-        <span className="truncate text-white/70">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff7a2c]" />
+        <span className="font-medium text-[#e8e8e8]">Testing changes:</span>
+        <span className="truncate text-[#aaaaaa]">
           {summaryBits.join(" · ") || "Session customized"}
         </span>
       </div>
@@ -91,9 +91,9 @@ export function SessionDirtyBar({
         <button
           type="button"
           onClick={() => tracker.revertSession()}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-white/75 transition hover:bg-white/10 hover:text-white"
+          className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[10.5px] font-medium text-[#bbbbbb] transition hover:border-[#555555] hover:text-[#e8e8e8]"
         >
-          <RotateCcw size={11} />
+          <RotateCcw size={10} />
           Reset
         </button>
 
@@ -104,9 +104,9 @@ export function SessionDirtyBar({
               tracker.saveSessionAsCategoryDefault(soloCategoryId);
               flashSaved("Saved Category Default");
             }}
-            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#07090F] transition hover:bg-emerald-300"
+            className="inline-flex h-6 items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
           >
-            <Star size={11} className="fill-current" />
+            <Star size={10} className="fill-current" />
             Make Default
           </button>
         ) : namingNew ? (
@@ -128,18 +128,18 @@ export function SessionDirtyBar({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="New stack name…"
-              className="w-36 rounded-lg border border-white/20 bg-black/50 px-2 py-1 text-[11px] text-white outline-none focus:border-emerald-400/60"
+              className="h-6 w-36 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
             />
             <button
               type="submit"
-              className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-semibold text-[#05080D] hover:bg-emerald-300"
+              className="h-6 rounded-[4px] bg-[#ff7a2c] px-2.5 text-[10.5px] font-semibold text-[#1d1d1d] hover:opacity-90"
             >
               Create
             </button>
             <button
               type="button"
               onClick={() => setNamingNew(false)}
-              className="rounded-lg px-1.5 py-1 text-[11px] text-white/60 hover:text-white"
+              className="h-6 rounded-[4px] px-1.5 text-[10.5px] text-[#888888] hover:text-[#e8e8e8]"
             >
               Cancel
             </button>
@@ -153,18 +153,18 @@ export function SessionDirtyBar({
                   tracker.saveSessionToStack(stackId);
                   flashSaved("Saved Stack Default");
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#07090F] transition hover:bg-emerald-300"
+                className="inline-flex h-6 items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
               >
-                <Save size={11} />
+                <Save size={10} />
                 Save to Stack
               </button>
             )}
             <button
               type="button"
               onClick={() => setNamingNew(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-white/14"
+              className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[10.5px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
             >
-              <Plus size={11} />
+              <Plus size={10} />
               Save as New Stack
             </button>
           </>

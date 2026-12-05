@@ -18,14 +18,14 @@ export function StudyPanel({ serviceUrl, studyRef, onSelectVideo }: { serviceUrl
     };
   }, [serviceUrl, studyRef]);
 
-  if (!rec) return <div className="grid min-h-[320px] place-items-center rounded-2xl border border-white/[0.09] bg-[#0B0F18] text-xs text-white/55">Loading the study…</div>;
+  if (!rec) return <div className="grid min-h-[320px] place-items-center rounded-[6px] border border-[#333333] bg-[#242424] text-xs text-white/55">Loading the study…</div>;
   const pains = rec.feel?.pains?.length ? rec.feel.pains.map((p) => p.text) : rec.clips.map((c) => c.context?.feelsWrong).filter((x): x is string => Boolean(x));
   const gym = Boolean(rec.study.defaultsTarget);
   const open = rec.requests.filter((r) => r.state === "open");
   const page = `${serviceUrl.replace(/\/+$/, "")}/api/studies/${studyRef}/index.html`;
   const label = "text-[11px] font-semibold text-white/45";
   return (
-    <div className="space-y-6 rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-6">
+    <div className="space-y-6 rounded-[6px] border border-[#333333] bg-[#242424] p-6">
       <div className="flex items-start justify-between gap-4">
         <h2 className="text-[20px] font-semibold leading-tight text-white">{rec.study.title || rec.study.id}</h2>
         <a href={`${page}#system`} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-white/45 hover:text-white">

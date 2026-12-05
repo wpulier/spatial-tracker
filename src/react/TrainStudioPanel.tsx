@@ -550,7 +550,7 @@ export function TrainStudioPanel({
   return (
     <section
       data-testid="train-studio-panel"
-      className="mt-4 rounded-2xl border border-white/[0.09] bg-[#0B0F19] p-4 text-white"
+      className="mt-4 rounded-2xl border border-white/[0.09] bg-[#242424] p-4 text-white"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
         <div>
@@ -626,10 +626,10 @@ export function TrainStudioPanel({
                 onChange={(e) => setFeatureProfile(e.target.value as TemporalFeatureProfile)}
                 className="w-full rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[11px] text-white outline-none"
               >
-                <option value="hand-v1" className="bg-[#0B0F19]">hand-v1 (76D · 3D hand + curls + pinch)</option>
-                <option value="pose-v1" className="bg-[#0B0F19]">pose-v1 (42D · upper-body joints)</option>
-                <option value="hand+pose-v1" className="bg-[#0B0F19]">hand+pose-v1 (118D · combined)</option>
-                <option value="face-bs-v1" className="bg-[#0B0F19]">face-bs-v1 (58D · 52 blendshapes + Euler)</option>
+                <option value="hand-v1" className="bg-[#242424]">hand-v1 (76D · 3D hand + curls + pinch)</option>
+                <option value="pose-v1" className="bg-[#242424]">pose-v1 (42D · upper-body joints)</option>
+                <option value="hand+pose-v1" className="bg-[#242424]">hand+pose-v1 (118D · combined)</option>
+                <option value="face-bs-v1" className="bg-[#242424]">face-bs-v1 (58D · 52 blendshapes + Euler)</option>
               </select>
               <div className="flex items-center gap-2">
                 <input
@@ -781,7 +781,7 @@ export function TrainStudioPanel({
                     ? engines
                     : [{ id: "yolo26n", label: "YOLO26n (Local MPS · NMS-free ONNX)", available: true }]
                   ).map((eng) => (
-                    <option key={eng.id} value={eng.id} disabled={!eng.available} className="bg-[#0B0F19]">
+                    <option key={eng.id} value={eng.id} disabled={!eng.available} className="bg-[#242424]">
                       {eng.label}
                       {!eng.available ? " (not installed)" : ""}
                     </option>
@@ -897,10 +897,10 @@ export function TrainStudioPanel({
                 onChange={(e) => setImportFormat(e.target.value as "auto" | "yolo-e2e" | "yolo-v8" | "rf-detr")}
                 className="rounded-lg border border-white/15 bg-black/50 px-2 py-1 text-white outline-none"
               >
-                <option value="auto" className="bg-[#0B0F19]">Auto format</option>
-                <option value="yolo-e2e" className="bg-[#0B0F19]">YOLO26 E2E</option>
-                <option value="yolo-v8" className="bg-[#0B0F19]">YOLOv8 / v11</option>
-                <option value="rf-detr" className="bg-[#0B0F19]">RF-DETR</option>
+                <option value="auto" className="bg-[#242424]">Auto format</option>
+                <option value="yolo-e2e" className="bg-[#242424]">YOLO26 E2E</option>
+                <option value="yolo-v8" className="bg-[#242424]">YOLOv8 / v11</option>
+                <option value="rf-detr" className="bg-[#242424]">RF-DETR</option>
               </select>
               <button
                 type="submit"
@@ -920,7 +920,7 @@ export function TrainStudioPanel({
         <div className="mt-3 space-y-1 rounded-xl border border-white/[0.08] bg-black/35 px-3 py-2 font-mono text-[10px] text-white/70">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full bg-emerald-400 transition-all"
+              className="h-full bg-[#ff7a2c] transition-all"
               style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }}
             />
           </div>
@@ -1021,7 +1021,7 @@ export function TrainStudioPanel({
                     }
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                       m.promotable
-                        ? "bg-emerald-400 text-[#05080D] hover:bg-emerald-300"
+                        ? "bg-[#ff7a2c] text-[#1d1d1d] hover:opacity-90"
                         : "bg-amber-400 text-[#05080D] hover:bg-amber-300"
                     }`}
                   >

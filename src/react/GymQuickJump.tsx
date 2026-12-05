@@ -161,13 +161,13 @@ export function GymQuickJump({ onSelectDimension, onSelectStack }: GymQuickJumpP
           setSelectedIdx(0);
           setOpen(true);
         }}
-        className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-[#07090F] px-2.5 py-1.5 text-[11px] text-white/55 transition hover:border-white/22 hover:text-white/90"
+        className="flex w-full items-center justify-between gap-2 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1.5 text-[11px] text-[#888888] transition hover:border-[#555555] hover:text-[#e8e8e8]"
       >
         <span className="inline-flex items-center gap-1.5 truncate">
-          <Search size={11} className="shrink-0 text-emerald-300/80" />
+          <Search size={11} className="shrink-0 text-[#888888]" />
           <span className="truncate">Search models or views…</span>
         </span>
-        <kbd className="shrink-0 rounded border border-white/12 bg-white/[0.05] px-1 py-0.5 font-mono text-[9px] text-white/50">
+        <kbd className="shrink-0 rounded-[3px] border border-[#333333] bg-[#272727] px-1 py-0.25 font-mono text-[9px] text-[#777777]">
           ⌘K
         </kbd>
       </button>
@@ -178,11 +178,11 @@ export function GymQuickJump({ onSelectDimension, onSelectStack }: GymQuickJumpP
           onClick={() => setOpen(false)}
         >
           <div
-            className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-white/15 bg-[#0A0E18] shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+            className="w-full max-w-[540px] overflow-hidden rounded-[6px] border border-[#333333] bg-[#242424] shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
-              <Search size={14} className="shrink-0 text-emerald-300" />
+            <div className="flex items-center gap-2 border-b border-[#333333] px-3.5 py-2.5">
+              <Search size={13} className="shrink-0 text-[#ff7a2c]" />
               <input
                 ref={inputRef}
                 type="text"
@@ -260,7 +260,7 @@ export function GymQuickJump({ onSelectDimension, onSelectStack }: GymQuickJumpP
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-white/[0.07] bg-[#07090F] px-3.5 py-1.5 font-mono text-[9.5px] text-white/45">
+            <div className="flex items-center justify-between border-t border-[#333333] bg-[#1d1d1d] px-3.5 py-1.5 font-mono text-[9.5px] text-[#777777]">
               <span>{items.length} lenses & stacks indexed</span>
               <span>↑↓ navigate · ↵ open · esc close</span>
             </div>

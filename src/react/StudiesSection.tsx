@@ -90,7 +90,7 @@ function AddFootage({ study, serviceUrl, onDone }: { study: StudySummary; servic
   };
 
   return (
-    <div className="space-y-2 rounded-2xl border border-white/[0.07] bg-black/20 p-3">
+    <div className="space-y-2 rounded-[6px] border border-[#333333] bg-[#202020] p-3">
       <div className="text-[12px] font-medium text-white/70">Add footage recorded outside the app</div>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -101,9 +101,9 @@ function AddFootage({ study, serviceUrl, onDone }: { study: StudySummary; servic
           className="max-w-[240px] text-[11.5px] text-white/60 file:mr-2 file:rounded-full file:border-0 file:bg-white/[0.08] file:px-3 file:py-1 file:text-[11.5px] file:text-white/80"
         />
         <select aria-label="Was the footage mirrored?" value={mirror} onChange={(e) => setMirror(e.target.value as "" | "1" | "0")} className={inputCls}>
-          <option value="" className="bg-[#0F131F]">Mirrored? (required)</option>
-          <option value="1" className="bg-[#0F131F]">Mirrored (selfie view)</option>
-          <option value="0" className="bg-[#0F131F]">Not mirrored</option>
+          <option value="" className="bg-[#242424]">Mirrored? (required)</option>
+          <option value="1" className="bg-[#242424]">Mirrored (selfie view)</option>
+          <option value="0" className="bg-[#242424]">Not mirrored</option>
         </select>
         <input
           aria-label="What was performed"
@@ -188,8 +188,8 @@ function NewStudyForm({
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label="Label kinds" placeholder="label kinds, comma separated" value={kinds} onChange={(e) => setKinds(e.target.value)} className={`${inputCls} w-[260px]`} />
         <select aria-label="Label mode" value={mode} onChange={(e) => setMode(e.target.value as "event_windows" | "frame_exact")} className={inputCls}>
-          <option value="event_windows" className="bg-[#0F131F]">IN/OUT windows</option>
-          <option value="frame_exact" className="bg-[#0F131F]">Frame by frame</option>
+          <option value="event_windows" className="bg-[#242424]">IN/OUT windows</option>
+          <option value="frame_exact" className="bg-[#242424]">Frame by frame</option>
         </select>
         <button type="button" disabled={!id || question.trim().length < 8 || busy} onClick={() => void submit()} className={buttonCls}>
           {busy ? "Creating…" : `Create ${id || "study"}`}

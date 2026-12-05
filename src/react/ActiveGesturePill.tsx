@@ -403,16 +403,16 @@ export function ActiveGesturePill({
 
   const baseStyles =
     variant === "floating"
-      ? "rounded-xl border px-2.5 py-1 shadow-[0_10px_28px_rgba(0,0,0,0.52)] backdrop-blur-xl"
-      : "rounded-lg border px-2.5 py-1";
+      ? "rounded-[4px] border px-2 py-0.5 shadow-[0_8px_22px_rgba(0,0,0,0.45)] backdrop-blur-md"
+      : "rounded-[4px] border px-2 py-0.5";
 
   const surfaceStyles = isActiveHighlight
-    ? "border-white/20 bg-[#0B111E]/92 text-white"
+    ? "border-[#555555] bg-[#1d1d1d]/92 text-[#e8e8e8]"
     : isBlocked
-      ? "border-amber-400/30 bg-amber-950/55 text-amber-100"
+      ? "border-amber-400/30 bg-amber-950/60 text-amber-100"
       : variant === "floating"
-        ? "border-white/[0.12] bg-[#070A12]/84 text-white/85"
-        : "border-white/[0.08] bg-white/[0.03] text-white/75";
+        ? "border-[#333333] bg-[#151515]/82 text-[#dddddd]"
+        : "border-[#333333] bg-[#202020] text-[#bbbbbb]";
 
   return (
     <div

@@ -896,6 +896,12 @@ export class ProjectsDefaultsController {
     this.host.scheduleNativeAneReconfig();
     if (this.host.isServiceOnline()) {
       void this.host.serviceBridge.syncRouterConfig({ ...this.config, router: next.router });
+    } else if (
+      Object.values(next.router).some(
+        (slot) => slot?.enabled && isBackendEngineId(slot.primaryEngineId),
+      )
+    ) {
+      this.host.probeServiceSilent();
     }
   }
 
@@ -976,6 +982,8 @@ export class ProjectsDefaultsController {
     this.host.scheduleNativeAneReconfig();
     if (this.host.isServiceOnline()) {
       void this.host.serviceBridge.syncRouterConfig({ ...this.config, router: next.router });
+    } else if (desired && isBackendEngineId(next.router[categoryId]?.primaryEngineId)) {
+      this.host.probeServiceSilent();
     }
   }
 

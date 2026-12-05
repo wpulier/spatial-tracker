@@ -79,7 +79,7 @@ function AppleSwitch({
       aria-label={label}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 ${
-        checked ? "bg-emerald-500" : "bg-white/15"
+        checked ? "bg-[#ff7a2c]" : "bg-[#585858]"
       }`}
     >
       <span
@@ -155,11 +155,11 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
   return (
     <div className="mx-auto max-w-[1040px] py-3">
       {tracker.projects.length === 0 ? (
-        <div className="mx-auto max-w-lg rounded-[24px] border border-white/[0.08] bg-white/[0.025] px-8 py-14 text-center">
-          <h2 className="text-[19px] font-semibold tracking-tight text-white">
+        <div className="mx-auto max-w-lg rounded-[6px] border border-[#333333] bg-[#242424] px-8 py-12 text-center">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[#e8e8e8]">
             No Projects Connected
           </h2>
-          <p className="mt-2 text-[13px] leading-relaxed text-white/55">
+          <p className="mt-2 text-[12.5px] leading-relaxed text-[#888888]">
             Apps powered by Spatial Tracker appear here automatically so you can tailor each
             project&rsquo;s tracking models and gestures in one place.
           </p>
@@ -171,18 +171,18 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                 onClick={() =>
                   onForkToProject({ suggestedName: "New Spatial App", blueprintId: "tabletop-zones" })
                 }
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-[12.5px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+                className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-4 py-2 text-[12px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
               >
-                <FolderPlus size={14} />
+                <FolderPlus size={13} />
                 New Project
               </button>
             )}
             <button
               type="button"
               onClick={() => setConnectModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-4 py-2 text-[12px] font-medium text-[#e8e8e8] transition hover:border-[#555555]"
             >
-              <Plus size={14} />
+              <Plus size={13} />
               Connect a Project
             </button>
           </div>
@@ -240,17 +240,15 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                       setSelectedId(proj.id);
                       setMenuOpen(false);
                     }}
-                    className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left transition ${
+                    className={`flex w-full items-center gap-3 rounded-[6px] border px-3 py-2.5 text-left transition ${
                       active
-                        ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                        : "text-white/75 hover:bg-white/[0.04] hover:text-white"
+                        ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                        : "border-transparent bg-[#242424] text-[#bbbbbb] hover:border-[#333333] hover:text-[#e8e8e8]"
                     }`}
                   >
                     <span
                       className={`h-2 w-2 shrink-0 rounded-full ${
-                        live
-                          ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]"
-                          : "bg-white/20"
+                        live ? "bg-[#32b877]" : "bg-[#585858]"
                       }`}
                     />
                     <div className="min-w-0 flex-1">
@@ -315,7 +313,7 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                     </button>
 
                     {menuOpen && (
-                      <div className="absolute top-10 right-0 z-30 w-48 rounded-2xl border border-white/[0.12] bg-[#111521]/96 p-1.5 shadow-2xl backdrop-blur-2xl">
+                      <div className="absolute top-10 right-0 z-30 w-48 rounded-2xl border border-white/[0.12] bg-[#242424] p-1.5 shadow-2xl backdrop-blur-2xl">
                         <button
                           type="button"
                           onClick={() => {
@@ -402,14 +400,14 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                           }
                           className="cursor-pointer rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition hover:bg-white/[0.09] focus:border-white/25"
                         >
-                          <option value="__inherit__" className="bg-[#0F131F] text-white">
+                          <option value="__inherit__" className="bg-[#242424] text-white">
                             Tracker Default · {getModelDisplayName(trackerDefaultId, tracker.engines)}
                           </option>
                           {options.map((opt) => (
                             <option
                               key={opt.id}
                               value={opt.id}
-                              className="bg-[#0F131F] text-white"
+                              className="bg-[#242424] text-white"
                             >
                               {getHumanEngineNameById(opt.id, tracker.engines)}
                               {!opt.available ? " (Offline)" : ""}
@@ -450,14 +448,14 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                         }}
                         className="cursor-pointer rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] font-medium text-white outline-none transition hover:bg-white/[0.09] focus:border-white/25"
                       >
-                        <option value="__custom__" className="bg-[#0F131F] text-white/75">
+                        <option value="__custom__" className="bg-[#242424] text-white/75">
                           Custom
                         </option>
                         {steeringPresets.map((preset) => (
                           <option
                             key={preset.id}
                             value={preset.id}
-                            className="bg-[#0F131F] text-white"
+                            className="bg-[#242424] text-white"
                           >
                             {preset.name.split("(")[0].trim()}
                           </option>
@@ -508,7 +506,7 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
                               className="cursor-pointer rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               {primitives.map((p) => (
-                                <option key={p.id} value={p.id} className="bg-[#0F131F] text-white">
+                                <option key={p.id} value={p.id} className="bg-[#242424] text-white">
                                   {p.label}
                                 </option>
                               ))}
@@ -545,7 +543,7 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
           onClick={() => setConnectModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-[24px] border border-white/[0.12] bg-[#0E121D] p-6 shadow-2xl"
+            className="w-full max-w-lg rounded-[6px] border border-[#333333] bg-[#242424] p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

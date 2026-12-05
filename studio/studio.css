@@ -1,10 +1,92 @@
 @import "tailwindcss";
 @source "../src";
 
+:root {
+  --st-bg: #202020;
+  --st-bar: #1d1d1d;
+  --st-panel: #242424;
+  --st-card: #252525;
+  --st-stack: #272727;
+  --st-row: #202020;
+  --st-row-active: #23201e;
+  --st-input: #1c1c1c;
+
+  --st-ink-primary: #e8e8e8;
+  --st-ink-ui: #dddddd;
+  --st-ink-copy: #bbbbbb;
+  --st-ink-muted: #aaaaaa;
+  --st-ink-dim: #888888;
+  --st-ink-chip: #777777;
+
+  --st-rule: #333333;
+  --st-rule-subtle: #2c2c2c;
+  --st-rule-warm: #555555;
+
+  --st-accent: #ff7a2c;
+  --st-accent-dim: rgba(255, 122, 44, 0.14);
+  --st-green: #32b877;
+  --st-off: #585858;
+}
+
 html,
 body,
 #root {
   min-height: 100%;
-  background: #06080e;
-  color: #ffffff;
+  background: var(--st-bg);
+  color: var(--st-ink-ui);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Subtle charcoal scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+
+/* Tactile burnt-tangerine indeterminate loading rail (GPU-composited) */
+@keyframes st-shimmer-slide {
+  0% {
+    transform: translateX(-105%);
+  }
+  100% {
+    transform: translateX(265%);
+  }
+}
+
+@keyframes st-shimmer-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.st-shimmer-rail {
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 122, 44, 0.78) 45%,
+    #ff7a2c 55%,
+    transparent 100%
+  );
+  animation: st-shimmer-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-shimmer-rail {
+    width: 100%;
+    background: rgba(255, 122, 44, 0.72);
+    animation: st-shimmer-pulse 1.6s ease-in-out infinite;
+  }
 }

@@ -373,7 +373,7 @@ export function SessionRecordControl({
       {ask && ask.state !== "skipped" && (
         <div
           data-testid="gym-context-ask"
-          className="absolute right-0 top-full z-40 mt-2 w-[320px] space-y-2 rounded-xl border border-white/15 bg-[#0b0e14]/95 p-3 text-[11.5px] text-white/85 shadow-xl"
+          className="absolute right-0 top-full z-40 mt-2 w-[320px] space-y-2 rounded-[6px] border border-[#333333] bg-[#242424] p-3 text-[11.5px] text-[#dddddd] shadow-xl"
         >
           {ask.state === "saved" ? (
             <div className="flex items-center justify-between gap-2">

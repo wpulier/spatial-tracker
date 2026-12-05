@@ -138,7 +138,7 @@ export function ForkToProjectModal({
       data-testid="fork-to-project-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
     >
-      <div className="w-full max-w-[540px] rounded-2xl border border-white/14 bg-[#0A0E18] p-5 text-white shadow-[0_32px_96px_rgba(0,0,0,0.85)]">
+      <div className="w-full max-w-[540px] rounded-2xl border border-white/14 bg-[#242424] p-5 text-white shadow-[0_32px_96px_rgba(0,0,0,0.85)]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-white">
@@ -173,7 +173,7 @@ export function ForkToProjectModal({
                 className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-[12px] text-white outline-none focus:border-emerald-400/50"
               >
                 {PROJECT_BLUEPRINTS.map((bp) => (
-                  <option key={bp.id} value={bp.id} className="bg-[#0A0E18]">
+                  <option key={bp.id} value={bp.id} className="bg-[#242424]">
                     {bp.name} — {bp.tagline}
                   </option>
                 ))}
@@ -302,7 +302,7 @@ export function ForkToProjectModal({
                 data-testid="confirm-spawn-project-btn"
                 disabled={!canSpawn}
                 onClick={() => void handleSpawn()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-1.5 text-[12px] font-semibold text-[#05080D] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-4 py-1.5 text-[12px] font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {spawning ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
                 {spawning ? "Spawning Repo…" : "Create Project Repo"}
@@ -357,7 +357,7 @@ export function ForkToProjectModal({
                     onOpenProjectContext(result.projectId!);
                     onClose();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-1.5 text-[12px] font-semibold text-[#05080D] hover:bg-emerald-300"
+                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-4 py-1.5 text-[12px] font-semibold text-[#1d1d1d] hover:opacity-90"
                 >
                   Open Project Context
                 </button>

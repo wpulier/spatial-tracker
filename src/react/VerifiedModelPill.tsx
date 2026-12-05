@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, PowerOff, Radio, Sparkles, Star, Wrench } from "lucide-react";
 import type { CategoryRoutingStatus, RouterEngineDescriptor } from "../protocol";
+import { getModelLoadingPhase } from "../runtime/model-loading-presenter";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import { getHumanEngineNameById } from "./human-labels";
 
@@ -100,6 +101,32 @@ export function VerifiedModelPill({
 
   const unavailable = descriptor ? !descriptor.available : false;
   const isBusy = state === "switching" || state === "warming";
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!isBusy) {
+      const clearT = window.setTimeout(() => setElapsedMs(0), 0);
+      return () => window.clearTimeout(clearT);
+    }
+    const resetT = window.setTimeout(() => setElapsedMs(0), 0);
+    const tickId = window.setInterval(() => {
+      setElapsedMs((prev) => prev + 150);
+    }, 150);
+    return () => {
+      window.clearTimeout(resetT);
+      window.clearInterval(tickId);
+    };
+  }, [isBusy, modelId, routingStatus?.epoch]);
+
+  const loadingPhase = isBusy
+    ? getModelLoadingPhase({
+        modelId,
+        status: routingStatus,
+        descriptor,
+        elapsedMs,
+      })
+    : null;
+
   const unavailPres =
     state === "unavailable"
       ? getUnavailablePresentation(routingStatus, { serviceConnected, localSupported })
@@ -128,36 +155,46 @@ export function VerifiedModelPill({
       disabled={disabled}
       onClick={onClick}
       title={tooltipLines.join("\n")}
-      className={`group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border transition-all duration-200 ${
-        compact ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5 text-[11.5px]"
+      className={`group relative inline-flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-[4px] border transition-all duration-150 ${
+        compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-[11.5px]"
       } ${
         swapPulse
-          ? "border-emerald-300 bg-emerald-400/20 text-white shadow-[0_0_0_2px_rgba(52,211,153,0.45)]"
+          ? "border-[#32b877] bg-[#1f2622] text-[#e8e8e8] shadow-[0_0_0_1px_rgba(50,184,119,0.35)]"
           : selected
             ? isErrorFault
-              ? "border-rose-400/50 bg-rose-500/15 text-rose-100"
+              ? "border-rose-400/50 bg-rose-500/12 text-rose-100"
               : isNotLive
                 ? unavailPres?.kind === "awaiting-input"
-                  ? "border-indigo-400/45 bg-indigo-500/12 text-indigo-100"
-                  : "border-amber-400/45 bg-amber-500/12 text-amber-100"
-                : "border-white/30 bg-white/[0.11] text-white shadow-[0_6px_20px_rgba(0,0,0,0.28)]"
+                  ? "border-indigo-400/45 bg-indigo-500/10 text-indigo-100"
+                  : "border-amber-400/45 bg-amber-500/10 text-amber-100"
+                : isBusy
+                  ? "border-[#ff7a2c]/70 bg-[#25211e] text-[#e8e8e8]"
+                  : "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
             : unavailable
-              ? "border-white/[0.06] bg-white/[0.02] text-white/45 hover:border-amber-400/25 hover:text-white/75"
-              : "border-white/[0.08] bg-white/[0.03] text-white/75 hover:border-white/18 hover:bg-white/[0.07] hover:text-white"
+              ? "border-[#2c2c2c] bg-[#202020] text-[#777777] hover:border-amber-400/30 hover:text-[#bbbbbb]"
+              : "border-[#333333] bg-[#202020] text-[#bbbbbb] hover:border-[#555555] hover:text-[#e8e8e8]"
       } disabled:cursor-not-allowed disabled:opacity-45`}
     >
+      {isBusy && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[#ff7a2c]/15"
+        >
+          <span className="st-shimmer-rail block h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[#ff7a2c] to-transparent" />
+        </span>
+      )}
       {/* Calm status indicator dot */}
       {isBusy ? (
-        <Loader2 size={11} className="shrink-0 animate-spin text-sky-300" />
+        <Loader2 size={10} className="shrink-0 animate-spin text-[#ff7a2c]" />
       ) : isErrorFault ? (
-        <AlertCircle size={11} className="shrink-0 text-rose-300" />
+        <AlertCircle size={10} className="shrink-0 text-rose-300" />
       ) : isNotLive ? (
         unavailPres?.kind === "setup-required" ? (
-          <Wrench size={11} className="shrink-0 text-amber-300" />
+          <Wrench size={10} className="shrink-0 text-amber-300" />
         ) : unavailPres?.kind === "awaiting-input" ? (
-          <Radio size={11} className="shrink-0 text-indigo-300" />
+          <Radio size={10} className="shrink-0 text-indigo-300" />
         ) : (
-          <PowerOff size={11} className="shrink-0 text-amber-300" />
+          <PowerOff size={10} className="shrink-0 text-amber-300" />
         )
       ) : selected ? (
         <span
@@ -165,47 +202,44 @@ export function VerifiedModelPill({
             isSim
               ? "bg-amber-400"
               : state === "live"
-                ? "bg-emerald-400"
-                : "bg-sky-300"
+                ? "bg-[#32b877]"
+                : "bg-[#ff7a2c]"
           }`}
         />
       ) : null}
 
       <span className="truncate font-medium">{label}</span>
 
-      <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] text-white/55">
+      <span className={`shrink-0 font-mono text-[9.5px] ${selected ? "text-[#aaaaaa]" : "text-[#777777]"}`}>
         {runtimeBadge}
         {latencyMs !== null && !isBusy && !isNotLive ? ` · ${latencyMs}ms` : ""}
       </span>
 
-      {isBusy && (
-        <span className="shrink-0 text-[9.5px] font-medium text-sky-300">
-          {state === "switching" ? "Switching…" : "Loading…"}
+      {isBusy && loadingPhase && (
+        <span
+          className="shrink-0 font-mono text-[9.5px] text-[#ff7a2c] tabular-nums"
+          title={loadingPhase.detailLine}
+        >
+          {loadingPhase.elapsedLabel || loadingPhase.shortBadge}
         </span>
       )}
       {isOnDemand && (
-        <span className="shrink-0 rounded bg-indigo-400/18 px-1 py-0.5 text-[9px] font-medium text-indigo-200">
-          Ready
-        </span>
+        <span className="shrink-0 font-mono text-[9px] text-[#aaaaaa]">Ready</span>
       )}
       {isSim && (
-        <span className="shrink-0 rounded bg-amber-400/15 px-1 py-0.5 text-[9px] font-medium text-amber-200">
-          Simulated
-        </span>
+        <span className="shrink-0 font-mono text-[9px] text-amber-200">Simulated</span>
       )}
       {state === "fallback" && (
-        <span className="shrink-0 rounded bg-rose-400/20 px-1 py-0.5 text-[9px] font-medium text-rose-200">
-          Fallback
-        </span>
+        <span className="shrink-0 font-mono text-[9px] text-rose-200">Fallback</span>
       )}
       {state === "unavailable" && unavailPres && (
         <span
-          className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-medium ${
+          className={`shrink-0 font-mono text-[9px] ${
             !unavailPres.isNotLive
-              ? "bg-rose-400/20 text-rose-200"
+              ? "text-rose-200"
               : unavailPres.kind === "awaiting-input"
-                ? "bg-indigo-400/20 text-indigo-200"
-                : "bg-amber-400/20 text-amber-200"
+                ? "text-indigo-200"
+                : "text-amber-200"
           }`}
         >
           {unavailPres.pillBadge}
@@ -214,13 +248,13 @@ export function VerifiedModelPill({
 
       {isDefault && (
         <Star
-          size={11}
-          className="shrink-0 fill-amber-300 text-amber-300"
+          size={10}
+          className="shrink-0 fill-[#ff7a2c] text-[#ff7a2c]"
           aria-label="Category default"
         />
       )}
       {isPinned && !isDefault && (
-        <Sparkles size={10} className="shrink-0 text-sky-300" aria-label="Pinned in stack" />
+        <Sparkles size={10} className="shrink-0 text-[#ff7a2c]" aria-label="Pinned in stack" />
       )}
     </button>
   );

@@ -137,7 +137,7 @@ export function BlackmagicConnectCard({
               type="button"
               disabled={tracker.bridgeStarting}
               onClick={() => void tracker.connectBlackmagic()}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[10px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#ff7a2c] px-2.5 py-1 text-[10px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
             >
               <Server size={10} />
               {tracker.bridgeStarting ? "Starting…" : "Start & Connect"}
@@ -325,9 +325,9 @@ export function BlackmagicConnectCard({
   return (
     <div
       data-testid="blackmagic-connect-card"
-      className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#05070D]/88 p-4 backdrop-blur-md"
+      className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#141414]/88 p-4 backdrop-blur-md"
     >
-      <div className="flex max-h-full w-full max-w-[460px] flex-col items-center gap-3 overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#0A0E18]/96 p-5 text-center shadow-[0_24px_72px_rgba(0,0,0,0.75)]">
+      <div className="flex max-h-full w-full max-w-[460px] flex-col items-center gap-3 overflow-y-auto rounded-[6px] border border-[#333333] bg-[#242424] p-5 text-center shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
         {/* Status Icon + Headline */}
         <div className="flex flex-col items-center gap-1.5">
           <div
@@ -423,7 +423,7 @@ export function BlackmagicConnectCard({
                 type="button"
                 disabled={tracker.bridgeStarting}
                 onClick={() => void tracker.connectBlackmagic()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-5 py-1.5 text-[11.5px] font-semibold text-[#05080D] shadow-lg shadow-emerald-400/20 transition hover:bg-emerald-300 disabled:opacity-55"
+                className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-5 py-1.5 text-[11.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:opacity-55"
               >
                 {tracker.bridgeStarting ? (
                   <RefreshCw size={12} className="animate-spin" />

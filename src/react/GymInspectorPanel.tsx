@@ -162,8 +162,8 @@ export function GymInspectorPanel({
           isFiring
             ? "border-emerald-400/60 bg-emerald-500/[0.12] shadow-[0_0_16px_rgba(52,211,153,0.14)]"
             : on
-              ? "border-white/[0.10] bg-[#0B101B]"
-              : "border-white/[0.05] bg-[#070A11] opacity-65 hover:opacity-100"
+              ? "border-white/[0.10] bg-[#202020]"
+              : "border-white/[0.05] bg-[#1c1c1c] opacity-65 hover:opacity-100"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -207,7 +207,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, aim: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="palm-center">Open Hand (Palm)</option>
               <option value="relaxed-hand">Relaxed Hand</option>
@@ -227,7 +227,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, select: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="pinch-down">Instant Pinch (0ms)</option>
               <option value="pinch-release">Pinch Tap (release)</option>
@@ -257,7 +257,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, pan: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="fist-drag">Closed Fist (1:1)</option>
               <option value="pinch-drag">Pinch &amp; Drag</option>
@@ -275,7 +275,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, zoom: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="two-hand-pinch">2-Hand Pinch</option>
               <option value="two-hand-palm">2-Hand Palms</option>
@@ -294,7 +294,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, grabThrow: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="pinch-grab">Pinch Grab</option>
               <option value="fist-grab">Closed Fist Grab</option>
@@ -311,7 +311,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, close: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="swipe-away">Quick Swipe Away</option>
               <option value="open-palm-hold">Open Palm Hold</option>
@@ -330,7 +330,7 @@ export function GymInspectorPanel({
                   bindings: { ...prev.bindings, walkDepth: val },
                 }));
               }}
-              className="max-w-[144px] rounded-lg border border-white/12 bg-[#07090F] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+              className="max-w-[144px] rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
             >
               <option value="proxemic-scale">Shoulders + Face</option>
               <option value="body-3d-depth">3D Body Depth</option>
@@ -345,7 +345,7 @@ export function GymInspectorPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 text-[11px]">
       {/* LIVE STATUS STRIP (Anchored cleanly to current Gym stage & active gesture!) */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B101B] px-3 py-2">
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#202020] px-3 py-2">
         <div className="min-w-0">
           <div className="text-[9.5px] font-medium tracking-wider text-white/45 uppercase">
             {contextTitle ? `Active on ${contextTitle}` : "Live Input Status"}
@@ -373,7 +373,7 @@ export function GymInspectorPanel({
       </div>
 
       {/* SECTION 1: ACTIONS & GESTURE BINDINGS */}
-      <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#0F131D] p-3">
+      <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-white">
             <Sliders size={12} className="text-emerald-300" />
@@ -452,7 +452,7 @@ export function GymInspectorPanel({
                   pointerMapping: val,
                 }));
               }}
-              className="rounded-lg border border-white/12 bg-[#07090F] px-2 py-0.5 text-[10px] text-white"
+              className="rounded-lg border border-white/12 bg-[#1c1c1c] px-2 py-0.5 text-[10px] text-white"
             >
               <option value="comfort-box">Comfort Box (Relaxed)</option>
               <option value="full-frame">Full Camera (1:1 AR)</option>
@@ -516,7 +516,7 @@ export function GymInspectorPanel({
       </section>
 
       {/* SECTION 2: COMPACT PRESET SWITCHER & SAVE (No more 18-pill clutter!) */}
-      <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#0F131D] p-3">
+      <section className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-white">
             <Bookmark size={12} className="text-emerald-300" />
@@ -562,10 +562,10 @@ export function GymInspectorPanel({
                 announce(`Switched preset → ${chosen.name}`);
               }
             }}
-            className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#07090F] px-2.5 py-1.5 text-[11px] font-medium text-white outline-none focus:border-emerald-400/50"
+            className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#1c1c1c] px-2.5 py-1.5 text-[11px] font-medium text-white outline-none focus:border-emerald-400/50"
           >
             {tracker.uxProfiles.map((p) => (
-              <option key={p.id} value={p.id} className="bg-[#07090F] text-white">
+              <option key={p.id} value={p.id} className="bg-[#1c1c1c] text-white">
                 {p.name}
               </option>
             ))}
@@ -596,7 +596,7 @@ export function GymInspectorPanel({
             value={saveName}
             onChange={(e) => setSaveName(e.target.value)}
             placeholder="Name & save current bindings…"
-            className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#07090F] px-2.5 py-1.5 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+            className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#1c1c1c] px-2.5 py-1.5 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
           />
           <button
             type="button"
@@ -605,7 +605,7 @@ export function GymInspectorPanel({
               setSaveName("");
               announce(`Saved "${saved.name}" as active default`);
             }}
-            className="shrink-0 rounded-xl bg-emerald-400 px-3 py-1.5 text-[10.5px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+            className="shrink-0 rounded-xl bg-[#ff7a2c] px-3 py-1.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
           >
             Save
           </button>
@@ -620,7 +620,7 @@ export function GymInspectorPanel({
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               placeholder="Paste exported Preset JSON…"
-              className="w-full rounded-xl border border-white/12 bg-[#07090F] p-2 font-mono text-[9.5px] text-white outline-none"
+              className="w-full rounded-xl border border-white/12 bg-[#1c1c1c] p-2 font-mono text-[9.5px] text-white outline-none"
             />
             <button
               type="button"

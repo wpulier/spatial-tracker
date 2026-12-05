@@ -198,15 +198,18 @@ export class ModelSwitchController {
     hooks.flushBrowserCategory(categoryId);
     hooks.resetGestureCategory(categoryId);
 
+    const desc = catalog?.find((e) => e.id === nextModelId);
+    const isOnDemand = desc?.lane === "on-demand";
+
     return {
       requestedModelId: nextModelId,
       actualModelId: null,
       runtimeTag: getModelRuntimeTag(nextModelId, catalog),
-      state: "switching",
+      state: isOnDemand ? "on-demand" : "switching",
       epoch: nextEpoch,
       framesFromModel: 0,
       latencyMs: null,
-      reason: "Switching model…",
+      reason: isOnDemand ? "Ready — trigger on demand" : "Switching model…",
     };
   }
 
