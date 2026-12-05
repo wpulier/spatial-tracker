@@ -137,6 +137,10 @@ export function GpuScenarioStage({
     let latestFrame: SpatialFrame = channel.getLatestFrame();
     let lastCapturedFrameId = -1;
 
+    // Demand-driven signal: subscribing tells FramePipeline to request high-res STFD/1 binary planes
+    // (`Accept: application/x-stfd` + `fieldProfile: "gpu-hq"` + `:8771/?channel=fields`).
+    const unsubBank = channel.getFieldBank?.().subscribe(() => {});
+
     const unsub = channel.subscribe((frame) => {
       latestFrame = frame;
       const src = previewRef.current;
@@ -277,6 +281,7 @@ export function GpuScenarioStage({
     return () => {
       window.cancelAnimationFrame(rafId);
       unsub();
+      unsubBank?.();
       syncBuffer.dispose();
       syncBufRef.current = null;
       pipeline.dispose();

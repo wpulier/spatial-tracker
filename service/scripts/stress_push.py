@@ -33,6 +33,10 @@ from typing import Any
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 SERVER_SCRIPT = SERVICE_ROOT / "server.py"
+if str(SERVICE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SERVICE_ROOT))
+
+from router.field_codec import STFD_MIME, unpack_stfd_packet
 
 SKIP_ENGINE_IDS = {
     "backend:arkit-vmc-body",
@@ -562,6 +566,218 @@ def run_phase3_replace_chaos(jpg: bytes) -> dict[str, Any]:
                             pass
 
 
+def run_phase4_stfd_and_ws_fields(
+    host: str,
+    port: int,
+    jpg1: bytes,
+    jpg2: bytes,
+) -> dict[str, Any]:
+    """Benchmarks Phase 2/4/5 live primitives: STFD/1 binary field plane, mixed WS clients, OSC & Calibration."""
+    conn = http.client.HTTPConnection(host, port, timeout=25)
+    try:
+        st_h, _hh, health = _http_json(conn, "GET", "/api/health")
+        st_r, _hr, router_state = _http_json(conn, "GET", "/api/router")
+        if st_h != 200 or st_r != 200:
+            return {"ok": False, "error": f"health={st_h} router={st_r}"}
+
+        avail_ids = {
+            str(e.get("id") or "")
+            for e in (router_state.get("engines") or [])
+            if e.get("available")
+        }
+
+        # Pick live available depth, seg & motion models to benchmark STFD/1 binary field delivery
+        candidates: list[tuple[str, str, str, str]] = []
+        for eid, task in (
+            ("backend:da2-coreml", "depth"),
+            ("backend:depth-anything-v2-onnx", "depth"),
+        ):
+            if eid in avail_ids:
+                candidates.append(("depth", eid, task, "depth"))
+                break
+        for eid, task in (
+            ("backend:rvm", "rvm"),
+            ("backend:apple-vision-seg", "seg"),
+        ):
+            if eid in avail_ids:
+                candidates.append(("segmentation", eid, task, "segAlpha"))
+                break
+        for eid, task in (
+            ("backend:opencv-flow-lk", "flow"),
+            ("backend:apple-vision-flow", "flow"),
+        ):
+            if eid in avail_ids:
+                candidates.append(("motion", eid, task, "flow"))
+                break
+
+        stfd_rows: list[dict[str, Any]] = []
+        all_stfd_ok = True
+        for cat, eid, task, expected_kind in candidates:
+            latencies: list[float] = []
+            plane_info: dict[str, Any] | None = None
+            err: str | None = None
+            # Warm + 3 timed frames (optical flow needs 2 sequential frames to emit vectors)
+            for idx in range(4):
+                frame_jpg = jpg1 if idx % 2 == 0 else jpg2
+                meta = {
+                    "tasks": [task],
+                    "engines": {cat: eid},
+                    "mirrorX": True,
+                    "requestedSignals": ["depthNormals"] if cat == "depth" else [],
+                    "fieldProfile": "gpu-hq",
+                    "omitLegacyBase64": True,
+                    "sourceFrameId": 1000 + idx,
+                    "captureTsMs": round(time.time() * 1000.0, 2),
+                    "broadcast": False,
+                }
+                t0 = time.perf_counter()
+                conn.request(
+                    "POST",
+                    "/api/infer-bin",
+                    body=frame_jpg,
+                    headers={
+                        "Origin": "http://localhost:3000",
+                        "Content-Type": "image/jpeg",
+                        "Accept": STFD_MIME,
+                        "X-SpatialTracker": "control",
+                        "X-Spatial-Params": json.dumps(meta),
+                    },
+                )
+                resp = conn.getresponse()
+                raw = resp.read()
+                dt_ms = (time.perf_counter() - t0) * 1000.0
+                ctype = (resp.getheader("Content-Type") or "").lower()
+                if resp.status != 200 or STFD_MIME not in ctype:
+                    err = f"status={resp.status} content-type={ctype}"
+                    all_stfd_ok = False
+                    break
+                hdr, planes = unpack_stfd_packet(raw)
+                if idx > 0:
+                    latencies.append(dt_ms)
+                for desc, pbytes in planes:
+                    if desc.get("kind") == expected_kind:
+                        plane_info = {
+                            "kind": desc.get("kind"),
+                            "dims": f"{desc.get('width')}x{desc.get('height')}",
+                            "format": desc.get("format"),
+                            "kb": round(len(pbytes) / 1024.0, 1),
+                            "totalPacketKb": round(len(raw) / 1024.0, 1),
+                        }
+                if hdr.get("sourceFrameId") != 1000 + idx:
+                    err = f"sourceFrameId mismatch: {hdr.get('sourceFrameId')}"
+                    all_stfd_ok = False
+                    break
+            stfd_rows.append(
+                {
+                    "engineId": eid,
+                    "category": cat,
+                    "ok": err is None,
+                    "error": err,
+                    "p50Ms": round(statistics.median(latencies), 1) if latencies else None,
+                    "plane": plane_info,
+                }
+            )
+
+        # Verify live /api/osc and scoped /api/stage/calibration health
+        st_osc, _, osc_body = _http_json(conn, "GET", "/api/osc")
+        st_cal, _, cal_body = _http_json(conn, "GET", "/api/stage/calibration?rigId=default")
+        control_apis_ok = bool(st_osc == 200 and osc_body.get("ok") and st_cal == 200 and cal_body.get("ok"))
+
+        # Mixed legacy/GPU WS contention check against live wsPort (if websockets is installed)
+        ws_port = health.get("wsPort")
+        ws_check: dict[str, Any] = {"skipped": True, "ok": True}
+        if ws_port and candidates:
+            try:
+                import asyncio
+                import websockets  # type: ignore
+
+                async def _ws_mixed_test() -> dict[str, Any]:
+                    uri_legacy = f"ws://{host}:{ws_port}/?channel=frames"
+                    uri_gpu = f"ws://{host}:{ws_port}/?channel=frames+fields"
+                    hdrs = {"Origin": "http://localhost:3000"}
+                    async with (
+                        websockets.connect(uri_legacy, additional_headers=hdrs) as ws_leg,
+                        websockets.connect(uri_gpu, additional_headers=hdrs) as ws_gpu,
+                    ):
+                        await ws_gpu.send(
+                            json.dumps(
+                                {
+                                    "type": "subscribe",
+                                    "fields": {"profile": "gpu-hq"},
+                                    "omitLegacyBase64": True,
+                                }
+                            )
+                        )
+                        await asyncio.sleep(0.12)
+
+                        # Trigger a real broadcast frame on the first STFD candidate
+                        cat0, eid0, task0, _ = candidates[0]
+
+                        def _push_once(fid: int) -> None:
+                            c2 = http.client.HTTPConnection(host, port, timeout=15)
+                            try:
+                                _http_json(
+                                    c2,
+                                    "POST",
+                                    "/api/infer-bin",
+                                    body=jpg1,
+                                    headers={
+                                        "Content-Type": "image/jpeg",
+                                        "X-SpatialTracker": "control",
+                                        "X-Spatial-Params": json.dumps(
+                                            {
+                                                "tasks": [task0],
+                                                "engines": {cat0: eid0},
+                                                "mirrorX": True,
+                                                "fieldProfile": "gpu-hq",
+                                                "sourceFrameId": fid,
+                                                "broadcast": True,
+                                            }
+                                        ),
+                                    },
+                                )
+                            finally:
+                                c2.close()
+
+                        await asyncio.to_thread(_push_once, 2001)
+                        leg_msg = await asyncio.wait_for(ws_leg.recv(), timeout=4.0)
+                        got_gpu_text = 0
+                        got_gpu_bin = 0
+                        for _ in range(4):
+                            try:
+                                item = await asyncio.wait_for(ws_gpu.recv(), timeout=1.5)
+                                if isinstance(item, bytes):
+                                    got_gpu_bin += 1
+                                else:
+                                    got_gpu_text += 1
+                                if got_gpu_text >= 1 and got_gpu_bin >= 1:
+                                    break
+                            except asyncio.TimeoutError:
+                                break
+                        return {
+                            "skipped": False,
+                            "ok": isinstance(leg_msg, str) and got_gpu_text >= 1 and got_gpu_bin >= 1,
+                            "legacyReceivedText": isinstance(leg_msg, str),
+                            "gpuTextFrames": got_gpu_text,
+                            "gpuBinaryStfdFrames": got_gpu_bin,
+                        }
+
+                ws_check = asyncio.run(_ws_mixed_test())
+            except ImportError:
+                ws_check = {"skipped": True, "ok": True, "reason": "websockets not installed"}
+            except Exception as exc:
+                ws_check = {"skipped": False, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+        return {
+            "ok": all_stfd_ok and control_apis_ok and bool(ws_check.get("ok")),
+            "stfdRows": stfd_rows,
+            "controlApisOk": control_apis_ok,
+            "wsMixed": ws_check,
+        }
+    finally:
+        conn.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Live Multi-Model HTTP/1.1 Stress & Chaos Push Harness")
     parser.add_argument("--host", default="127.0.0.1")
@@ -587,6 +803,9 @@ def main() -> int:
     if not args.skip_chaos:
         chaos = run_phase3_replace_chaos(jpg1)
         ok3 = bool(chaos.get("ok"))
+
+    phase4 = run_phase4_stfd_and_ws_fields(args.host, args.port, jpg1, jpg2)
+    ok4 = bool(phase4.get("ok"))
 
     print("\n### Phase 1 — Live HTTP/1.1 `/api/infer-bin` Multi-Model Burst (Access-Control-Max-Age: 600 verified)")
     print("| Model | Category | Runtime | Parity | p50 ms | p95 ms | Est. Hz |")
@@ -623,7 +842,29 @@ def main() -> int:
             f"- Measured `--replace` recovery time: **{chaos.get('replaceRecoveryMs')} ms**"
         )
 
-    overall_ok = ok12 and ok3
+    print("\n### Phase 4 — Live `STFD/1` Binary GPU Field Plane, Mixed Legacy/GPU WS & OSC/Calibration")
+    for sr in phase4.get("stfdRows") or []:
+        pl = sr.get("plane")
+        pl_str = f"{pl['kind']} {pl['dims']} {pl['format']} ({pl['kb']} KB, pkt {pl['totalPacketKb']} KB)" if pl else "no plane"
+        print(
+            f"- `{sr['engineId']}` ({sr['category']}): **{'PASS' if sr['ok'] else 'FAIL'}** "
+            f"p50={sr['p50Ms']} ms · {pl_str}"
+            + (f" — {sr['error']}" if sr.get("error") else "")
+        )
+    ws_m = phase4.get("wsMixed") or {}
+    ws_str = (
+        f"SKIP ({ws_m.get('reason', 'ws unavailable')})"
+        if ws_m.get("skipped")
+        else (
+            f"PASS (legacyText={ws_m.get('legacyReceivedText')}, gpuText={ws_m.get('gpuTextFrames')}, gpuStfdBin={ws_m.get('gpuBinaryStfdFrames')})"
+            if ws_m.get("ok")
+            else f"FAIL ({ws_m.get('error') or ws_m})"
+        )
+    )
+    print(f"- Mixed WS (`?channel=frames` + `?channel=frames+fields` `omitLegacyBase64`): **{ws_str}**")
+    print(f"- Live `/api/osc` + scoped `/api/stage/calibration`: **{'PASS' if phase4.get('controlApisOk') else 'FAIL'}**")
+
+    overall_ok = ok12 and ok3 and ok4
     print(f"\nOverall Stress Push Verdict: **{'PASS' if overall_ok else 'FAIL'}**")
     return 0 if overall_ok else 1
 

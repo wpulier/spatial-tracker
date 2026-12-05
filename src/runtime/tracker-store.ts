@@ -326,6 +326,8 @@ export class TrackerStore {
           getAllowFallback: () => this.projectsDefaults.session.mode === "consumer",
           getServiceOnline: () => this.connection.isServiceOnline(),
           getServiceState: () => this.connection.serviceState,
+          getFieldsWsPort: () =>
+            this.isStandalone ? null : (this.connection.serviceHealth?.wsPort ?? null),
           getBackendEngines: () => this.connection.backendEngines,
           getAllEngines: () => this.getEngines(),
           getAbcState: () => ({

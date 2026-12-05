@@ -228,6 +228,7 @@ export interface PipelineCallbacks {
   getAllowFallback: () => boolean;
   getServiceOnline: () => boolean;
   getServiceState?: () => ServiceConnectionState;
+  getFieldsWsPort?: () => number | null;
   getBackendEngines: () => readonly RouterEngineDescriptor[];
   getAllEngines: () => readonly RouterEngineDescriptor[];
   getAbcState: () => {
@@ -353,6 +354,7 @@ export class SpatialRuntimePipeline {
     if (nextState === "reconnecting" || nextState === "offline") {
       this.abortAllBackendLanes();
       this.backendCache.bumpAll();
+      this.reconcileFieldsStream();
       for (const [cat, entry] of this.laneErrors.entries()) {
         if (entry.kind === "router-offline") {
           this.laneErrors.delete(cat);
@@ -365,6 +367,7 @@ export class SpatialRuntimePipeline {
       this.laneLastSent = { fast: 0, medium: 0, heavy: 0 };
       this.laneCooldownUntil = { fast: 0, medium: 0, heavy: 0 };
       this.backendCache.bumpAll();
+      this.reconcileFieldsStream();
     }
   }
 
@@ -431,6 +434,9 @@ export class SpatialRuntimePipeline {
   private lastRoutingStateSig = "";
   private lastTransitionHeartbeatMs = 0;
   private sseClose: (() => void) | null = null;
+  private fieldsWsClose: (() => void) | null = null;
+  private fieldsWsPortOpen: number | null = null;
+  private unsubFieldDemand: (() => void) | null = null;
   private latestBackendFrame: SpatialFrame | null = null;
   private latestBackendAudio: {
     audio: NonNullable<SpatialFrame["audio"]>;
@@ -455,6 +461,9 @@ export class SpatialRuntimePipeline {
       const rec = new EngineTapeRecorder(this.gestureEngine, onLine);
       rec.start(meta);
       return rec;
+    });
+    this.unsubFieldDemand = channel.getFieldBank().onDemandChange(() => {
+      this.reconcileFieldsStream();
     });
   }
 
@@ -504,12 +513,62 @@ export class SpatialRuntimePipeline {
         this.latestBackendFrame = { ...frame, timestampMs: performance.now() };
       },
     });
+    this.reconcileFieldsStream();
+  }
+
+  reconcileFieldsStream(): void {
+    const wantsFields =
+      this.channel.getFieldBank().listenerCount() > 0 || this.requestedSignals.has("gpuFields");
+    const wsPort = this.callbacks.getFieldsWsPort?.() ?? null;
+    const shouldBeOpen =
+      Boolean(this.sseClose) &&
+      wantsFields &&
+      wsPort !== null &&
+      wsPort > 0 &&
+      this.getResolvedServiceState() === "online";
+
+    if (!shouldBeOpen) {
+      if (this.fieldsWsClose) {
+        this.fieldsWsClose();
+        this.fieldsWsClose = null;
+        this.fieldsWsPortOpen = null;
+      }
+      return;
+    }
+    if (this.fieldsWsClose && this.fieldsWsPortOpen === wsPort) {
+      return;
+    }
+    if (this.fieldsWsClose) {
+      this.fieldsWsClose();
+      this.fieldsWsClose = null;
+    }
+    this.fieldsWsPortOpen = wsPort;
+    this.fieldsWsClose = this.serviceClient.openFieldsStream({
+      wsPort,
+      subscribe: { fields: { profile: "gpu-hq" } },
+      onPacket: (pkt) => {
+        if (pkt.fields.length > 0) {
+          this.channel.getFieldBank().putPacket(pkt, performance.now());
+        }
+      },
+      onClose: () => {
+        if (this.fieldsWsPortOpen === wsPort) {
+          this.fieldsWsClose = null;
+          this.fieldsWsPortOpen = null;
+        }
+      },
+    });
   }
 
   disconnectSse(): void {
     if (this.sseClose) {
       this.sseClose();
       this.sseClose = null;
+    }
+    if (this.fieldsWsClose) {
+      this.fieldsWsClose();
+      this.fieldsWsClose = null;
+      this.fieldsWsPortOpen = null;
     }
     this.sseWasOpen = false;
     this.latestBackendFrame = null;
@@ -992,6 +1051,8 @@ export class SpatialRuntimePipeline {
   dispose(): void {
     this.stopLoop();
     this.disconnectSse();
+    this.unsubFieldDemand?.();
+    this.unsubFieldDemand = null;
     this.audioVad?.stop();
     this.browserRouter?.dispose();
     this.browserRouter = null;

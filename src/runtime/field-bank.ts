@@ -29,6 +29,7 @@ export class SpatialFieldBank {
   private entries = new Map<BinaryFieldKind, StoredBinaryFieldEntry>();
   private versions = new Map<BinaryFieldKind, number>();
   private listeners = new Set<SpatialFieldBankListener>();
+  private demandListeners = new Set<(active: boolean) => void>();
 
   put(entry: SpatialBinaryFieldEntry, nowMs = Date.now()): StoredBinaryFieldEntry {
     const nextVersion = (this.versions.get(entry.kind) ?? 0) + 1;
@@ -76,9 +77,24 @@ export class SpatialFieldBank {
   }
 
   subscribe(listener: SpatialFieldBankListener): () => void {
+    const wasEmpty = this.listeners.size === 0;
     this.listeners.add(listener);
+    if (wasEmpty && this.listeners.size > 0) {
+      for (const cb of this.demandListeners) cb(true);
+    }
     return () => {
-      this.listeners.delete(listener);
+      const had = this.listeners.delete(listener);
+      if (had && this.listeners.size === 0) {
+        for (const cb of this.demandListeners) cb(false);
+      }
+    };
+  }
+
+  /** Notified whenever active field-bank demand crosses 0 <-> >=1 listeners. */
+  onDemandChange(listener: (active: boolean) => void): () => void {
+    this.demandListeners.add(listener);
+    return () => {
+      this.demandListeners.delete(listener);
     };
   }
 
