@@ -622,23 +622,27 @@ class BackendPluginRegistry:
                 self._last_used[p.id] = now_mono
                 actual = (sub.get("activeEngines") or {}).get(p.category)
                 raw_req = str((ctx.routing_snap.get(p.category) or {}).get("primaryEngineId") or p.id)
-                if actual or dt_ane is not None:
+                ane_meta = (sub.get("_auditMeta") or {}).get(p.category) or {}
+                ane_failed = bool(ane_meta.get("aneFailed"))
+                if (actual or dt_ane is not None) and not (ane_failed and not actual):
                     eff_actual = actual or p.id
+                    eff_runtime_tag = str(ane_meta.get("runtimeTagOverride") or p.runtime_tag)
                     sub.setdefault("activeEngines", {}).setdefault(p.category, eff_actual)
                     if dt_ane is not None:
                         sub.setdefault("timingsMs", {}).setdefault(eff_actual, round(dt_ane, 2))
                     det_count = _count_detections(p.category, sub)
                     applied: dict[str, Any] = {"mirrorX": ctx.mirror_x}
                     p_params = ctx.params_for(p.id, p.category)
-                    for k in ("maxHands", "ocrLevel", "ocrLangCorrection", "segQuality"):
+                    for k in ("maxHands", "ocrLevel", "ocrLangCorrection", "segQuality", "confThreshold"):
                         if k in p_params:
                             applied[k] = p_params[k]
+                    fb_reason = ane_meta.get("fallbackReason")
                     self.record_direct_run(p.id, dt_ane, det_count, applied_params=applied, ignored_params=[], error="")
-                    sub["routingStatus"][p.category] = {
+                    rs_entry: dict[str, Any] = {
                         "requestedModelId": raw_req,
                         "actualModelId": eff_actual,
-                        "runtimeTag": p.runtime_tag,
-                        "state": "live",
+                        "runtimeTag": eff_runtime_tag,
+                        "state": "fallback" if fb_reason else "live",
                         "epoch": 0,
                         "latencyMs": round(dt_ane, 2) if dt_ane is not None else None,
                         "framesFromModel": 1,
@@ -646,8 +650,11 @@ class BackendPluginRegistry:
                         "detectionsCount": det_count,
                         "appliedParams": applied,
                     }
+                    if fb_reason:
+                        rs_entry["reason"] = str(fb_reason)
+                    sub["routingStatus"][p.category] = rs_entry
                 else:
-                    err_msg = "Apple Vision ANE worker returned no frame"
+                    err_msg = str(ane_meta.get("lastError") or "Apple Vision ANE worker returned no frame")
                     self.record_direct_run(p.id, None, 0, error=err_msg)
                     sub["routingStatus"][p.category] = {
                         "requestedModelId": raw_req,

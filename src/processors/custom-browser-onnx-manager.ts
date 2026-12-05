@@ -52,6 +52,7 @@ interface VisualEntryState {
   inFlight: boolean;
   lastRunMs: number;
   lastLatencyMs: number;
+  framesCompleted: number;
   objects: SpatialObject[];
   customOutput?: CustomCategoryOutput;
 }
@@ -126,6 +127,7 @@ export class CustomBrowserOnnxManager {
         inFlight: false,
         lastRunMs: 0,
         lastLatencyMs: 0,
+        framesCompleted: 0,
         objects: [],
       };
       this.visualEntries.set(modelId, entry);
@@ -183,27 +185,37 @@ export class CustomBrowserOnnxManager {
           : undefined;
       const mirrorX = Boolean(cfg.calibration.mirrorX);
       const curEntry = entry;
-      void this.runVisualInference(curEntry, source, confOverride, mirrorX).finally(() => {
-        curEntry.inFlight = false;
-      });
+      void this.runVisualInference(curEntry, source, confOverride, mirrorX)
+        .catch((err: unknown) => {
+          if (this.disposed) return;
+          curEntry.state = "error";
+          curEntry.error = err instanceof Error ? err.message : String(err);
+          curEntry.objects = [];
+          curEntry.customOutput = undefined;
+        })
+        .finally(() => {
+          curEntry.inFlight = false;
+        });
     }
 
     const runtimeTag = entry.provider === "webgpu" ? "WebGPU ONNX" : "WASM ONNX";
+    const isLive = entry.framesCompleted > 0;
     return {
       objects: entry.objects,
       customOutputs: entry.customOutput ? { [modelId]: entry.customOutput } : {},
-      activeEngineId: modelId,
+      activeEngineId: isLive ? modelId : null,
       routingStatus: {
         requestedModelId: modelId,
-        actualModelId: modelId,
+        actualModelId: isLive ? modelId : null,
         runtimeTag,
-        state: "live",
+        state: isLive ? "live" : "warming",
         epoch: 0,
-        framesFromModel: 1,
-        latencyMs: entry.lastLatencyMs,
+        framesFromModel: entry.framesCompleted,
+        latencyMs: isLive ? entry.lastLatencyMs : null,
         detectionsCount: entry.objects.length,
+        ...(isLive ? {} : { reason: `Warming ${modelId} (${runtimeTag})…` }),
       },
-      timingsMs: { [modelId]: entry.lastLatencyMs },
+      timingsMs: isLive ? { [modelId]: entry.lastLatencyMs } : {},
     };
   }
 
@@ -423,6 +435,7 @@ export class CustomBrowserOnnxManager {
       const res = await entry.fewshot.classifyMediaSource(source, mirrorX);
       if (this.disposed || !res) return;
       entry.lastLatencyMs = res.latencyMs;
+      entry.framesCompleted += 1;
       entry.provider = res.provider === "webgpu" ? "webgpu" : "wasm";
       entry.customOutput = entry.fewshot.toCustomCategoryOutput(res);
       entry.objects = entry.fewshot.toSpatialObjects(res);
@@ -430,6 +443,7 @@ export class CustomBrowserOnnxManager {
       const res = await entry.detector.detectFromVideoOrCanvas(source, confOverride, { mirrorX });
       if (this.disposed) return;
       entry.lastLatencyMs = res.latencyMs;
+      entry.framesCompleted += 1;
       entry.objects = res.objects;
     }
   }

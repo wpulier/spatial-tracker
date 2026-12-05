@@ -153,7 +153,7 @@ final class VisionRuntimeState {
     var coremlDepthFailed: Set<String> = []
     var coremlDepthStates: [String: CoreMLDepthTemporalState] = [:]
     var coremlDetectorModels: [String: (mtime: Double, model: VNCoreMLModel)] = [:]
-    var coremlDetectorFailed: [String: Double] = [:]
+    var coremlDetectorFailed: [String: (mtime: Double, error: String)] = [:]
     var sequenceHandler = VNSequenceRequestHandler()
     var lastTrackedObs: VNDetectedObjectObservation? = nil
     var lastTrackTrail: [[String: Double]] = []
@@ -292,15 +292,15 @@ final class VisionRuntimeState {
 
     /// Loads & compiles a custom CoreML object detector (`.mlpackage` or `.mlmodelc`) on ANE,
     /// keyed by file modification time so newly re-trained models reload automatically without restart.
-    func ensureCoremlDetectorModel(path: String?) -> VNCoreMLModel? {
+    func ensureCoremlDetectorModel(path: String?) -> (model: VNCoreMLModel?, error: String?) {
         guard let rawPath = path?.trimmingCharacters(in: .whitespacesAndNewlines), !rawPath.isEmpty else {
-            return nil
+            return (nil, "Missing customDetectorPath for coreml-objects")
         }
         let fm = FileManager.default
         let url = URL(fileURLWithPath: rawPath).standardizedFileURL
         let cleanPath = url.path
         guard fm.fileExists(atPath: cleanPath) else {
-            return nil
+            return (nil, "CoreML detector model not found at \(cleanPath)")
         }
         // Compute effective mtime (checking Manifest.json for .mlpackage directories)
         var mtime: Double = 0
@@ -315,10 +315,10 @@ final class VisionRuntimeState {
         }
 
         if let cached = coremlDetectorModels[cleanPath], abs(cached.mtime - mtime) < 0.001 {
-            return cached.model
+            return (cached.model, nil)
         }
-        if let failedMtime = coremlDetectorFailed[cleanPath], abs(failedMtime - mtime) < 0.001 {
-            return nil
+        if let failed = coremlDetectorFailed[cleanPath], abs(failed.mtime - mtime) < 0.001 {
+            return (nil, failed.error)
         }
 
         do {
@@ -354,10 +354,11 @@ final class VisionRuntimeState {
             let vnModel = try VNCoreMLModel(for: mlModel)
             coremlDetectorModels[cleanPath] = (mtime: mtime, model: vnModel)
             coremlDetectorFailed.removeValue(forKey: cleanPath)
-            return vnModel
+            return (vnModel, nil)
         } catch {
-            coremlDetectorFailed[cleanPath] = mtime
-            return nil
+            let errText = "CoreML detector load failed: \(error.localizedDescription)"
+            coremlDetectorFailed[cleanPath] = (mtime: mtime, error: errText)
+            return (nil, errText)
         }
     }
 }
@@ -868,13 +869,17 @@ func runVisionRequests(
 
     // 19. Phase 6b Native CoreML ANE Custom Object Detector (.mlpackage / .mlmodelc)
     var coremlObjectsReq: VNCoreMLRequest? = nil
+    var coremlObjectsLoadError: String? = nil
     let coremlObjectsEngineId = (customDetectorId?.isEmpty == false) ? customDetectorId! : "custom-detector:ane"
     if taskSet.contains("coreml-objects") {
-        if let vnModel = globalVisionState.ensureCoremlDetectorModel(path: customDetectorPath) {
+        let loaded = globalVisionState.ensureCoremlDetectorModel(path: customDetectorPath)
+        if let vnModel = loaded.model {
             let r = VNCoreMLRequest(model: vnModel)
             r.imageCropAndScaleOption = .scaleFill
             coremlObjectsReq = r
             requests.append(r)
+        } else {
+            coremlObjectsLoadError = loaded.error ?? "CoreML detector model failed to load"
         }
     }
 
@@ -2116,35 +2121,46 @@ func runVisionRequests(
     }
 
     // --- PHASE 6b: NATIVE COREML ANE CUSTOM OBJECT DETECTOR ---
-    if taskSet.contains("coreml-objects"), let detReq = coremlObjectsReq {
-        var detArr: [[String: Any]] = []
-        let minConf = max(0.01, min(0.99, customDetectorConf))
-        if let observations = detReq.results as? [VNRecognizedObjectObservation] {
-            for (idx, obs) in observations.prefix(32).enumerated() {
-                let topLabel = obs.labels.first
-                let score = Double(topLabel?.confidence ?? obs.confidence)
-                if score < minConf { continue }
-                let rawId = topLabel?.identifier ?? ""
-                let resolvedLabel: String
-                if let clsIdx = Int(rawId), let lbls = customDetectorLabels, clsIdx >= 0 && clsIdx < lbls.count {
-                    resolvedLabel = lbls[clsIdx]
-                } else if !rawId.isEmpty {
-                    resolvedLabel = rawId
-                } else {
-                    resolvedLabel = "object"
+    if taskSet.contains("coreml-objects") {
+        if let loadErr = coremlObjectsLoadError {
+            out["coremlObjectsError"] = loadErr
+            out["coremlObjectsEngineId"] = coremlObjectsEngineId
+        } else if let detReq = coremlObjectsReq {
+            let rawResults = detReq.results ?? []
+            if let observations = rawResults as? [VNRecognizedObjectObservation] {
+                var detArr: [[String: Any]] = []
+                let minConf = max(0.01, min(0.99, customDetectorConf))
+                for (idx, obs) in observations.prefix(32).enumerated() {
+                    let topLabel = obs.labels.first
+                    let score = Double(topLabel?.confidence ?? obs.confidence)
+                    if score < minConf { continue }
+                    let rawId = topLabel?.identifier ?? ""
+                    let resolvedLabel: String
+                    if let clsIdx = Int(rawId), let lbls = customDetectorLabels, clsIdx >= 0 && clsIdx < lbls.count {
+                        resolvedLabel = lbls[clsIdx]
+                    } else if !rawId.isEmpty {
+                        resolvedLabel = rawId
+                    } else {
+                        resolvedLabel = "object"
+                    }
+                    detArr.append([
+                        "trackId": "ane-cdet-\(idx)",
+                        "label": resolvedLabel,
+                        "score": round(score * 10000.0) / 10000.0,
+                        "bbox": normBBox(obs.boundingBox, mirrorX: mirrorX),
+                        "promptSource": "closed-set",
+                        "engineId": coremlObjectsEngineId,
+                    ])
                 }
-                detArr.append([
-                    "trackId": "ane-cdet-\(idx)",
-                    "label": resolvedLabel,
-                    "score": round(score * 10000.0) / 10000.0,
-                    "bbox": normBBox(obs.boundingBox, mirrorX: mirrorX),
-                    "promptSource": "closed-set",
-                    "engineId": coremlObjectsEngineId,
-                ])
+                out["coremlObjects"] = detArr
+                out["coremlObjectsEngineId"] = coremlObjectsEngineId
+            } else {
+                // Non-NMS CoreML model emitted raw VNCoreMLFeatureValueObservation tensors;
+                // report honestly so Hub falls back to sibling ONNX Runtime CoreML EP!
+                out["coremlObjectsError"] = "CoreML model did not emit VNRecognizedObjectObservation (re-export with NMS enabled or use ONNX Runtime)"
+                out["coremlObjectsEngineId"] = coremlObjectsEngineId
             }
         }
-        out["coremlObjects"] = detArr
-        out["coremlObjectsEngineId"] = coremlObjectsEngineId
     }
 
     // --- DEMAND-GATED HOMOGRAPHIC CAMERA REGISTRATION ---

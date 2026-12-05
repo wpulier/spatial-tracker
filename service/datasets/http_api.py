@@ -1210,7 +1210,7 @@ class DatasetHttpApi:
             # (strictly zero heavy ML imports in `:8770` Hub parent!)
             detector_fn = None
             drafted_src = "keyframes-diverse"
-            router_ref = self.defaults_store
+            router_ref = self._defaults
             if router_ref is not None and hasattr(router_ref, "infer_jpeg") and body.get("runDetector", True) is not False:
                 import cv2
 
