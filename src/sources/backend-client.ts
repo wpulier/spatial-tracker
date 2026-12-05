@@ -125,6 +125,36 @@ export interface TrackerBlackmagicDoctor {
   phone?: TrackerBlackmagicPhoneState;
 }
 
+export interface SpawnProjectRequest {
+  slug: string;
+  name?: string;
+  description?: string;
+  blueprint?: string;
+  template?: "vite-react" | "nextjs-app" | "headless-python";
+  runtimeMode?: "hybrid" | "standalone" | "local";
+  port?: number;
+  categories?: CategoryId[];
+  models?: Partial<Record<CategoryId, string>>;
+  productionModels?: Partial<Record<CategoryId, string | null>>;
+  actions?: string[];
+  recipe?: Record<string, unknown> | null;
+}
+
+export interface SpawnProjectResult {
+  ok: boolean;
+  status?: number;
+  conflict?: boolean;
+  error?: string;
+  projectId?: string;
+  repoPath?: string;
+  port?: number;
+  blueprintId?: string | null;
+  filesWritten?: string[];
+  commands?: { install: string; dev: string };
+  project?: SpatialProjectConfigRecord;
+  projects?: SpatialProjectConfigRecord[];
+}
+
 export interface WriteProjectDefaultsResult {
   ok: boolean;
   status?: number;
@@ -1227,6 +1257,40 @@ export class SpatialTrackerServiceClient {
     error?: string;
   }> {
     return this.deleteJson(`/api/projects/${encodeURIComponent(projectId)}`, 3500);
+  }
+
+  async spawnProject(payload: SpawnProjectRequest): Promise<SpawnProjectResult> {
+    const pathname = "/api/projects/spawn";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 35_000);
+    try {
+      const res = await fetch(this.url(pathname), {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-SpatialTracker": "control",
+        },
+        body: JSON.stringify(payload),
+      });
+      this.emitTransport({ ok: true, pathname, status: res.status });
+      let parsed: SpawnProjectResult;
+      try {
+        parsed = (await res.json()) as SpawnProjectResult;
+      } catch {
+        parsed = { ok: false, error: `Invalid JSON response (${res.status})` };
+      }
+      return {
+        ...parsed,
+        ok: Boolean(parsed.ok && res.ok),
+        status: res.status,
+        conflict: Boolean(parsed.conflict || res.status === 409),
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Failed spawning project" };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async writeProjectDefaultsToRepo(

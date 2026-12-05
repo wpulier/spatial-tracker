@@ -80,6 +80,8 @@ import {
 import type { SpatialProjectRecipe } from "../../core/spatial-recipe";
 import type {
   SpatialTrackerServiceClient,
+  SpawnProjectRequest,
+  SpawnProjectResult,
   WriteProjectDefaultsResult,
 } from "../../sources/backend-client";
 import {
@@ -624,6 +626,17 @@ export class ProjectsDefaultsController {
       return { ok: false, error: "Local Spatial Hub (:8770) is offline." };
     }
     const res = await this.host.serviceClient.reloadProjectDefaultsFromRepo(projectId);
+    if (res.ok && Array.isArray(res.projects)) {
+      this.applyRemoteProjects(res.projects);
+    }
+    return res;
+  }
+
+  async spawnProject(payload: SpawnProjectRequest): Promise<SpawnProjectResult> {
+    if (this.standalone || !this.host.isServiceOnline()) {
+      return { ok: false, error: "Local Spatial Hub (:8770) is offline." };
+    }
+    const res = await this.host.serviceClient.spawnProject(payload);
     if (res.ok && Array.isArray(res.projects)) {
       this.applyRemoteProjects(res.projects);
     }

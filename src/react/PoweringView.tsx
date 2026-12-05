@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  FolderPlus,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
 } from "../core/registry";
 import type { CategoryId, ExperienceActionId, GesturePrimitiveId } from "../protocol";
 import { useLiveGestureState } from "./ActiveGesturePill";
+import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
 
@@ -33,6 +35,7 @@ export interface PoweringViewProps {
   initialProjectId?: string;
   /** Optional jump callback to Tracker Global Defaults tab */
   onOpenDefaults?: () => void;
+  onForkToProject?: (seed?: ForkToProjectSeed) => void;
 }
 
 const CONNECT_SNIPPET = `import { SpatialTrackerProvider, type SpatialProjectManifest } from "@spatial-tracker/sdk/provider";
@@ -94,7 +97,7 @@ function AppleSwitch({
  * - Zero engineering footers, raw slugs, or dev prefixes
  * - Per-project model overrides (inheriting Tracker Defaults) & Apple-switch gestures
  */
-export function PoweringView({ initialProjectId, onOpenDefaults }: PoweringViewProps) {
+export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject }: PoweringViewProps) {
   const tracker = useSpatialTracker();
   const liveGesture = useLiveGestureState();
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -177,14 +180,28 @@ export function PoweringView({ initialProjectId, onOpenDefaults }: PoweringViewP
               <h2 className="text-[12px] font-semibold tracking-wide text-white/45">
                 Projects
               </h2>
-              <button
-                type="button"
-                title="Connect a new project"
-                onClick={() => setConnectModalOpen(true)}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.08] hover:text-white"
-              >
-                <Plus size={14} />
-              </button>
+              <div className="flex items-center gap-1">
+                {onForkToProject && (
+                  <button
+                    type="button"
+                    data-testid="powering-new-project-btn"
+                    title="Fork a new standalone project repo"
+                    onClick={() => onForkToProject({ suggestedName: "New Spatial App", blueprintId: "tabletop-zones" })}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
+                  >
+                    <FolderPlus size={11} />
+                    New
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Connect an existing project"
+                  onClick={() => setConnectModalOpen(true)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white/45 transition hover:bg-white/[0.08] hover:text-white"
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1">

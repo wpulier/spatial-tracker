@@ -25,6 +25,210 @@ const TRACKER_REPO_ROOT = path.resolve(__dirname, "..");
 const VALID_TEMPLATES = ["vite-react", "nextjs-app", "headless-python"];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
 
+const PROJECT_BLUEPRINTS = {
+  "hand-ui-cursor": {
+    categories: ["hands"],
+    models: { hands: "browser:mediapipe-hands" },
+    productionModels: { hands: "browser:mediapipe-hands" },
+    actions: ["aim", "select", "pan", "zoom"],
+    optionalSubpaths: [],
+  },
+  "tabletop-zones": {
+    categories: ["hands", "objects"],
+    models: { hands: "backend:apple-vision-hands", objects: "backend:yoloe-26s" },
+    productionModels: { hands: "browser:mediapipe-hands", objects: null },
+    actions: [],
+    optionalSubpaths: [],
+    recipe: {
+      version: 1,
+      zones: [
+        {
+          id: "work-zone",
+          label: "Work Zone",
+          kind: "polygon-2d",
+          points: [
+            { x: 0.25, y: 0.35 },
+            { x: 0.75, y: 0.35 },
+            { x: 0.75, y: 0.8 },
+            { x: 0.25, y: 0.8 },
+          ],
+          targets: ["hand-index", "hand-palm"],
+          color: "#34d399",
+        },
+        {
+          id: "entry-line",
+          label: "Entry Tripwire",
+          kind: "line-2d",
+          a: { x: 0.2, y: 0.3 },
+          b: { x: 0.8, y: 0.3 },
+          direction: "both",
+          targets: ["hand-index"],
+          cooldownMs: 350,
+          color: "#38bdf8",
+        },
+      ],
+      signalChains: [
+        {
+          outputChannel: "recipe.workzone.presence",
+          sourceChannel: "zone.work-zone.inside",
+          operators: [{ type: "lag", attackSec: 0.08, releaseSec: 0.35 }, { type: "clamp", min: 0, max: 1 }],
+        },
+      ],
+      routerGates: [
+        {
+          id: "wake-objects-in-zone",
+          label: "Wake Objects in Work Zone",
+          when: { kind: "zone", zoneId: "work-zone", trigger: "inside" },
+          then: { enableModalities: ["objects"], keepAliveMs: 3000, cooldownMs: 2000 },
+        },
+      ],
+    },
+  },
+  "relight-depth-ar": {
+    categories: ["hands", "depth", "segmentation"],
+    models: {
+      hands: "browser:mediapipe-hands",
+      depth: "backend:da2-coreml",
+      segmentation: "backend:apple-vision-seg",
+    },
+    productionModels: {
+      hands: "browser:mediapipe-hands",
+      depth: "browser:depth-anything-v2",
+      segmentation: "browser:mediapipe-selfie-seg",
+    },
+    actions: ["aim"],
+    optionalSubpaths: ["/gpu"],
+  },
+  "flow-reactive-gpu": {
+    categories: ["motion", "hands"],
+    models: { motion: "backend:apple-vision-flow", hands: "browser:mediapipe-hands" },
+    productionModels: { hands: "browser:mediapipe-hands", motion: null },
+    actions: [],
+    optionalSubpaths: ["/gpu"],
+  },
+  "avatar-mirror-3d": {
+    categories: ["pose", "hands", "face"],
+    models: {
+      pose: "backend:apple-vision-body3d",
+      hands: "browser:mediapipe-hands",
+      face: "browser:mediapipe-facemesh",
+    },
+    productionModels: {
+      pose: "browser:mediapipe-holistic",
+      hands: "browser:mediapipe-hands",
+      face: "browser:mediapipe-facemesh",
+    },
+    actions: [],
+    optionalSubpaths: ["/avatar"],
+  },
+  "projector-multiwall": {
+    categories: ["hands", "pose", "geometry"],
+    models: {
+      hands: "backend:apple-vision-hands",
+      pose: "backend:apple-vision-body3d",
+      geometry: "backend:elsed-lines",
+    },
+    productionModels: {
+      hands: "browser:mediapipe-hands",
+      pose: "browser:mediapipe-holistic",
+      geometry: null,
+    },
+    actions: [],
+    optionalSubpaths: ["/gpu"],
+    coordinateGraph: {
+      version: 1,
+      rigId: "default",
+      projectId: null,
+      calibratedAtMs: 0,
+      source: "manual",
+      cameraOriginM: { x: 0, y: 1.35, z: 2.2 },
+      cameraIntrinsics: { fxNorm: 1.05, fyNorm: 1.86, cxNorm: 0.5, cyNorm: 0.5, k1: 0, k2: 0 },
+      floorPlane: { normal: { x: 0, y: 1, z: 0 }, yOffsetM: 0 },
+      stageBoxM: { minX: -1.6, maxX: 1.6, minZ: 0.4, maxZ: 4.0 },
+      primarySurfaceId: "wall-main",
+      surfaces: {
+        "wall-main": {
+          id: "wall-main",
+          label: "Main Wall",
+          kind: "wall",
+          originM: { x: 0, y: 1.35, z: 0 },
+          normal: { x: 0, y: 0, z: 1 },
+          rightAxis: { x: 1, y: 0, z: 0 },
+          upAxis: { x: 0, y: 1, z: 0 },
+          widthM: 2.6,
+          heightM: 1.46,
+          displayHomography: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        },
+      },
+      mirrorMode: true,
+    },
+    recipe: {
+      version: 1,
+      zones: [
+        {
+          id: "wall-touch-slab",
+          label: "Wall Touch Slab",
+          kind: "surface-3d",
+          surfaceId: "wall-main",
+          minDistM: 0,
+          maxDistM: 0.3,
+          targets: ["hand-index", "hand-palm"],
+          color: "#a78bfa",
+        },
+      ],
+      signalChains: [],
+      routerGates: [],
+    },
+  },
+  "custom-recipe": {
+    categories: ["hands"],
+    models: { hands: "browser:mediapipe-hands" },
+    productionModels: { hands: "browser:mediapipe-hands" },
+    actions: [],
+    optionalSubpaths: [],
+  },
+};
+
+function parseProductionModelsFlag(raw) {
+  const out = {};
+  if (!raw) return out;
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v === null) out[k] = null;
+      else if (typeof v === "string" && v.trim()) out[k] = v.trim();
+    }
+    return out;
+  }
+  if (typeof raw !== "string") return out;
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const cat = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim();
+    if (!cat) continue;
+    out[cat] = val === "null" || val === "off" || val === "none" ? null : val;
+  }
+  return out;
+}
+
+function parseRecipeJsonOption(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    return JSON.parse(trimmed);
+  }
+  const abs = path.resolve(trimmed);
+  if (fs.existsSync(abs)) {
+    return JSON.parse(fs.readFileSync(abs, "utf8"));
+  }
+  throw new Error(`Recipe JSON file not found: ${trimmed}`);
+}
+
 function parseArgs(argv) {
   const flags = {};
   const positional = [];
@@ -132,13 +336,16 @@ function writeFileSafe(filePath, content) {
 }
 
 function buildDefaultsJson(cfg) {
-  return {
+  const doc = {
     schemaVersion: "1.0",
     id: `${cfg.id}-defaults`,
     label: `${cfg.name} project defaults`,
     projectId: cfg.id,
     categories: cfg.categories,
     modelOverrides: cfg.models,
+    ...(cfg.productionModels && Object.keys(cfg.productionModels).length > 0
+      ? { productionModels: cfg.productionModels }
+      : {}),
     modelParamOverrides: {},
     actions: cfg.actions,
     actionBindings: {},
@@ -157,7 +364,10 @@ function buildDefaultsJson(cfg) {
       operatorLockMode: "auto-active",
       maxSubjects: 4,
     },
+    ...(cfg.coordinateGraph ? { coordinateGraph: cfg.coordinateGraph } : {}),
+    ...(cfg.recipe ? { recipe: cfg.recipe } : {}),
   };
+  return doc;
 }
 
 function buildStudiesJson(cfg) {
@@ -530,7 +740,15 @@ import { spatialTrackerVitePlugin } from "@spatial-tracker/sdk/vite";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  plugins: [...spatialTrackerVitePlugin({ rootDir: __dirname })],
+  plugins: [
+    ...spatialTrackerVitePlugin({
+      rootDir: __dirname,
+      autoMirrorDefaults: {
+        projectId: ${JSON.stringify(cfg.id)},
+        defaultsPath: "src/tracker-project.defaults.json",
+      },
+    }),
+  ],
   esbuild: {
     jsx: "automatic",
   },
@@ -620,22 +838,70 @@ export const PROJECT_MANIFEST: SpatialProjectManifest = manifestFromDefaults(
   );
 
   files.set(
+    "src/lib/runtime-mode.ts",
+    `export type TrackerRuntimeMode = "local" | "standalone";
+
+/**
+ * Resolves whether this app connects to the local Mac Perception Hub (\`:8770\`)
+ * or runs 100% standalone on-device (\`serviceUrl: null\`, zero localhost traffic).
+ *
+ * Overrides:
+ * - \`?tracker=standalone\` forces pure browser on-device mode (even on localhost)
+ * - \`?tracker=local\` forces local Hub mode (\`http://127.0.0.1:8770\`)
+ * - Deployed non-loopback hosts default cleanly to standalone on-device mode
+ */
+export function resolveTrackerRuntimeMode(): {
+  mode: TrackerRuntimeMode;
+  serviceUrl: string | null;
+} {
+  const defaultMode: "hybrid" | "standalone" | "local" = ${JSON.stringify(cfg.runtimeMode || "hybrid")};
+  if (typeof window === "undefined") {
+    return defaultMode === "standalone"
+      ? { mode: "standalone", serviceUrl: null }
+      : { mode: "local", serviceUrl: "http://127.0.0.1:8770" };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const explicit = (params.get("tracker") || "").trim().toLowerCase();
+  if (explicit === "standalone" || explicit === "web" || explicit === "0") {
+    return { mode: "standalone", serviceUrl: null };
+  }
+  if (explicit === "local" || explicit === "hub" || explicit === "1") {
+    return { mode: "local", serviceUrl: "http://127.0.0.1:8770" };
+  }
+  if (defaultMode === "standalone") {
+    return { mode: "standalone", serviceUrl: null };
+  }
+  if (defaultMode === "local") {
+    return { mode: "local", serviceUrl: "http://127.0.0.1:8770" };
+  }
+  const host = window.location.hostname;
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  return isLoopback
+    ? { mode: "local", serviceUrl: "http://127.0.0.1:8770" }
+    : { mode: "standalone", serviceUrl: null };
+}
+`,
+  );
+
+  files.set(
     "src/main.tsx",
     `import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { SpatialTrackerProvider } from "@spatial-tracker/sdk/provider";
 import "./index.css";
 import { App } from "./App";
+import { resolveTrackerRuntimeMode } from "./lib/runtime-mode";
 import { PROJECT_MANIFEST } from "./project-manifest";
 
+const runtime = resolveTrackerRuntimeMode();
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
       <SpatialTrackerProvider
         project={PROJECT_MANIFEST}
-        serviceUrl="http://127.0.0.1:8770"
-        useHubSignaling
+        serviceUrl={runtime.serviceUrl}
+        useHubSignaling={runtime.mode === "local"}
       >
         <App />
       </SpatialTrackerProvider>
@@ -1278,28 +1544,51 @@ export async function scaffoldProject(opts) {
     throw new Error(`Target directory already exists and is not empty: ${targetDir} (pass --force to overwrite)`);
   }
 
+  const blueprintId = opts.blueprint ? String(opts.blueprint).trim().toLowerCase() : null;
+  const blueprint = blueprintId ? PROJECT_BLUEPRINTS[blueprintId] ?? null : null;
+  if (blueprintId && !blueprint) {
+    throw new Error(
+      `Unknown blueprint '${blueprintId}'. Expected one of: ${Object.keys(PROJECT_BLUEPRINTS).join(", ")}`,
+    );
+  }
+
   const name = String(opts.name || titleFromSlug(slug)).trim();
-  const categories = (
+  const explicitCategories =
     typeof opts.categories === "string"
       ? opts.categories.split(",").map((s) => s.trim()).filter(Boolean)
       : Array.isArray(opts.categories)
         ? opts.categories
-        : ["hands"]
-  );
+        : null;
+  const categories = explicitCategories ?? (blueprint ? [...blueprint.categories] : ["hands"]);
   const finalCategories = categories.length > 0 ? Array.from(new Set(categories)) : ["hands"];
-  const parsedModels =
+  const explicitModels =
     typeof opts.models === "object" && opts.models !== null ? { ...opts.models } : parseModelsFlag(opts.models);
-  // Default hands to zero-lag on-device 3D MediaPipe Hands (matching Hand Tremor) unless explicitly pinned
+  const parsedModels = {
+    ...(blueprint?.models ?? {}),
+    ...explicitModels,
+  };
+  // Default hands to zero-lag on-device 3D MediaPipe Hands unless explicitly pinned
   if (finalCategories.includes("hands") && !parsedModels.hands) {
     parsedModels.hands = "browser:mediapipe-hands";
   }
   const models = parsedModels;
-  const actions =
+  const productionModels = {
+    ...(blueprint?.productionModels ?? {}),
+    ...parseProductionModelsFlag(opts.productionModels),
+  };
+  const explicitActions =
     typeof opts.actions === "string"
       ? opts.actions.split(",").map((s) => s.trim()).filter(Boolean)
       : Array.isArray(opts.actions)
         ? opts.actions
-        : [];
+        : null;
+  const actions = explicitActions ?? (blueprint ? [...blueprint.actions] : []);
+  const recipe = parseRecipeJsonOption(opts.recipeJson) ?? blueprint?.recipe ?? null;
+  const coordinateGraph = blueprint?.coordinateGraph ?? null;
+  const optionalSubpaths = blueprint?.optionalSubpaths ?? [];
+  const runtimeMode = ["hybrid", "standalone", "local"].includes(String(opts.runtimeMode || "").toLowerCase())
+    ? String(opts.runtimeMode).toLowerCase()
+    : "hybrid";
   const port = pickNextFreePort(workspaceParent, opts.port);
   const description = String(
     opts.description || `${finalCategories.join(" + ")} spatial perception workspace powered by Spatial Tracker`,
@@ -1317,10 +1606,16 @@ export async function scaffoldProject(opts) {
     name,
     description,
     template,
+    blueprintId,
+    runtimeMode,
+    optionalSubpaths,
     targetDir,
     port,
     categories: finalCategories,
     models,
+    productionModels,
+    recipe,
+    coordinateGraph,
     actions,
     sdkSpec,
     defaultsPath,
@@ -1423,6 +1718,10 @@ export async function scaffoldProject(opts) {
             url: `http://127.0.0.1:${cfg.port}/`,
             categories: cfg.categories,
             recommendedModels: cfg.models,
+            ...(cfg.productionModels && Object.keys(cfg.productionModels).length > 0
+              ? { productionModels: cfg.productionModels }
+              : {}),
+            ...(cfg.recipe ? { defaultRecipe: cfg.recipe } : {}),
             actions: cfg.actions,
             repoPath: cfg.targetDir,
             defaultsPath: cfg.defaultsPath,
@@ -1481,6 +1780,10 @@ async function main() {
     name: flags.name,
     description: flags.description,
     template: flags.template,
+    blueprint: flags.blueprint,
+    recipeJson: flags["recipe-json"],
+    productionModels: flags["production-models"],
+    runtimeMode: flags["runtime-mode"],
     dir: flags.dir,
     port: flags.port,
     categories: flags.categories,
