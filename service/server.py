@@ -43,6 +43,7 @@ from proposals import ProposalsInbox
 from qr import svg as render_qr_svg
 from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
 from router.hub_logs import HubLogRing, get_hub_logs, set_hub_logs
+from router.field_codec import STFD_MIME, pack_stfd_packet, strip_dense_base64
 from router.vmc_bridge import VmcOscBridge
 from router.ws_transport import WsTransport
 from scripts.fetch_models import download_model, list_models
@@ -310,6 +311,8 @@ def build_health_payload(
         "port": port,
         "wsPort": ws.bound_port if (ws and ws.active) else None,
         "controlWsChannel": "control" if (ws and ws.active) else None,
+        "fieldsWsChannel": "fields" if (ws and ws.active) else None,
+        "binaryFieldsProtocol": "STFD/1" if (ws and ws.active) else None,
         "vmcPort": vmc.bound_port if (vmc and vmc.active) else None,
         "srtPort": ingest.srt_port,
         "settingsPort": ingest.active_settings_port or ingest.settings_port,
@@ -329,6 +332,7 @@ def build_health_payload(
         "phone": ingest.phone_snapshot(),
         "nativeCamera": router.native_camera_status(),
         "vmc": vmc.status() if vmc else {"listening": False},
+        "osc": router.get_osc_status(),
         "ws": ws.status() if ws else {"active": False},
         "workers": router.worker_status(),
         "logSummary": active_logs.summary(),
@@ -591,8 +595,14 @@ def make_handler(
                 self._send_json(vmc.status() if vmc else {"ok": True, "listening": False, "inboundLive": False})
                 return
 
+            if path == "/api/osc":
+                self._send_json(router.get_osc_status())
+                return
+
             if path == "/api/stage/calibration":
-                self._send_json(router.get_stage_calibration())
+                rig_id = (query.get("rigId") or [None])[0]
+                project_id = (query.get("projectId") or [None])[0]
+                self._send_json(router.get_stage_calibration(rig_id=rig_id, project_id=project_id))
                 return
 
             if path == "/api/doctor":
@@ -864,8 +874,18 @@ def make_handler(
                 req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
                 hm_raw = meta.get("helperModalities")
                 helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
-                self._send_json(
-                    router.infer_jpeg(
+                sfid_raw = meta.get("sourceFrameId")
+                source_frame_id = int(sfid_raw) if isinstance(sfid_raw, (int, float)) and not isinstance(sfid_raw, bool) else None
+                cts_raw = meta.get("captureTsMs")
+                capture_ts_ms = float(cts_raw) if isinstance(cts_raw, (int, float)) and not isinstance(cts_raw, bool) else None
+                fp_raw = meta.get("fieldProfile")
+                field_profile = str(fp_raw).strip().lower() if isinstance(fp_raw, str) and fp_raw.strip() else None
+                accept_hdr = str(self.headers.get("Accept") or "").lower()
+                wants_stfd = STFD_MIME in accept_hdr
+                if wants_stfd:
+                    if field_profile is None:
+                        field_profile = "gpu-hq"
+                    patch_out, planes_out = router.infer_jpeg_with_planes(
                         jpeg_bytes,
                         tasks=tasks,
                         engines=engines,
@@ -877,8 +897,42 @@ def make_handler(
                         model_params=model_params,
                         requested_signals=req_sigs,
                         helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
+                        field_profile=field_profile,
                     )
-                )
+                    json_patch = strip_dense_base64(patch_out) if meta.get("omitLegacyBase64") else patch_out
+                    stfd_body = pack_stfd_packet(
+                        planes_out,
+                        source_frame_id=int(source_frame_id or 0),
+                        capture_ts_ms=float(capture_ts_ms or 0.0),
+                        patch=json_patch,
+                    )
+                    self.send_response(HTTPStatus.OK)
+                    self._send_cors_pna()
+                    self.send_header("Content-Type", STFD_MIME)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(stfd_body)))
+                    self.end_headers()
+                    self.wfile.write(stfd_body)
+                else:
+                    patch_out = router.infer_jpeg(
+                        jpeg_bytes,
+                        tasks=tasks,
+                        engines=engines,
+                        mirror_x=mirror_x,
+                        edge_threshold=edge_thresh,
+                        broadcast=broadcast,
+                        dark_room_boost=dark_boost,
+                        open_vocab_prompts=prompts,
+                        model_params=model_params,
+                        requested_signals=req_sigs,
+                        helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
+                        field_profile=field_profile,
+                    )
+                    self._send_json(patch_out)
                 return
 
             body = self._read_json_body()
@@ -930,6 +984,10 @@ def make_handler(
                 req_sigs = [str(s) for s in sigs_raw] if isinstance(sigs_raw, list) else None
                 hm_raw = body.get("helperModalities")
                 helper_mods = [str(m) for m in hm_raw] if isinstance(hm_raw, list) else None
+                sfid_raw = body.get("sourceFrameId")
+                source_frame_id = int(sfid_raw) if isinstance(sfid_raw, (int, float)) and not isinstance(sfid_raw, bool) else None
+                cts_raw = body.get("captureTsMs")
+                capture_ts_ms = float(cts_raw) if isinstance(cts_raw, (int, float)) and not isinstance(cts_raw, bool) else None
                 self._send_json(
                     router.infer_jpeg(
                         jpeg_bytes,
@@ -943,6 +1001,8 @@ def make_handler(
                         model_params=model_params,
                         requested_signals=req_sigs,
                         helper_modalities=helper_mods,
+                        source_frame_id=source_frame_id,
+                        capture_ts_ms=capture_ts_ms,
                     )
                 )
                 return
@@ -1308,8 +1368,22 @@ def make_handler(
                 self._send_json({"ok": True, "sent": sent})
                 return
 
+            if path == "/api/osc":
+                self._send_json(router.configure_osc(body))
+                return
+
+            if path == "/api/osc/publish":
+                channels = body.get("channels")
+                if not isinstance(channels, dict):
+                    self._send_json({"ok": False, "error": "Expected 'channels' dict"}, HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(router.publish_osc_bus(channels))
+                return
+
             if path == "/api/stage/calibration":
-                self._send_json(router.save_stage_calibration(body))
+                rig_id = (query.get("rigId") or [None])[0]
+                project_id = (query.get("projectId") or [None])[0]
+                self._send_json(router.save_stage_calibration(body, rig_id=rig_id, project_id=project_id))
                 return
 
             if path == "/api/native-camera":
@@ -1533,10 +1607,13 @@ def create_server(
             on_ingest_cb=router.ingest_external_frame,
             origin_checker=origin_allowed,
             on_control_connect_cb=_build_control_snapshot,
+            on_subscriptions_changed_cb=router.update_ws_subscriptions,
+            on_osc_publish_cb=router.publish_osc_bus,
         )
         ws_ref[0] = ws
         if ws.start():
-            router.add_broadcast_listener(ws.broadcast_serialized)
+            router.add_frame_variant_listener(ws.broadcast_serialized)
+            router.add_binary_field_listener(ws.broadcast_fields_binary)
             router.add_control_listener(ws.broadcast_control_serialized)
 
     ingest.add_state_listener(_emit_blackmagic_update)
@@ -1572,6 +1649,8 @@ def create_server(
                 ingest.remove_state_listener(_emit_blackmagic_update)
                 if ws is not None:
                     router.remove_broadcast_listener(ws.broadcast_serialized)
+                    router.remove_frame_variant_listener(ws.broadcast_serialized)
+                    router.remove_binary_field_listener(ws.broadcast_fields_binary)
                     router.remove_control_listener(ws.broadcast_control_serialized)
                     ws.stop()
                 if vmc is not None:

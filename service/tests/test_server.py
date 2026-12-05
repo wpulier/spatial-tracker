@@ -2181,6 +2181,115 @@ class TrackerRouterServerTests(unittest.TestCase):
         self.assertIsNotNone(mf_on["foe"])
         self.assertIn("homographyDelta", mf_on)
 
+    def test_frame_correlation_timing_in_infer_endpoints(self) -> None:
+        """Verifies Phase 1 sourceFrameId/captureTsMs correlation echoes cleanly on /api/infer and /api/infer-bin."""
+        import base64
+        import urllib.request
+
+        # Tiny valid 1x1 JPEG bytes
+        tiny_jpg = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////////////"
+            "//////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAA"
+            "AAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+        )
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/infer-bin",
+            data=tiny_jpg,
+            headers={
+                "Content-Type": "image/jpeg",
+                "X-SpatialTracker": "control",
+                "X-Spatial-Params": json.dumps(
+                    {
+                        "tasks": ["preprocess"],
+                        "sourceFrameId": 42,
+                        "captureTsMs": 123456.5,
+                    }
+                ),
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data.get("ok"))
+        self.assertEqual(data.get("sourceFrameId"), 42)
+        self.assertAlmostEqual(float(data.get("captureTsMs")), 123456.5, places=1)
+        timing = data.get("timing")
+        self.assertIsInstance(timing, dict)
+        self.assertEqual(timing["sourceFrameId"], 42)
+        self.assertTrue(timing["videoFrameIndexed"])
+
+    def test_stage_calibration_rig_project_scoping_and_control_broadcast(self) -> None:
+        """Verifies Phase 5 /api/stage/calibration rig/project scoping, fallback inheritance, and control push."""
+        control_events: list[dict] = []
+        listener = lambda raw: control_events.append(json.loads(raw))
+        self.router.add_control_listener(listener)
+        try:
+            # 1) Save shared room rig calibration ("studio-east") with a coordinateGraph
+            rig_graph = {
+                "version": 1,
+                "rigId": "studio-east",
+                "primarySurfaceId": "wall-main",
+                "stageBoxM": {"minX": -1.5, "maxX": 1.5, "minZ": 0.5, "maxZ": 3.8},
+                "surfaces": {"wall-main": {"id": "wall-main", "widthM": 2.8, "heightM": 1.6}},
+            }
+            st, _, raw = self._req(
+                "POST",
+                "/api/stage/calibration?rigId=studio-east",
+                {"coordinateGraph": rig_graph},
+            )
+            self.assertEqual(st, 200)
+            res = json.loads(raw)
+            self.assertEqual(res["rigId"], "studio-east")
+            self.assertEqual(res["coordinateGraph"]["surfaces"]["wall-main"]["widthM"], 2.8)
+            self.assertIn("studio-east", res["availableRigs"])
+            self.assertTrue(
+                any(
+                    ev.get("type") == "stage_calibration_updated" and ev.get("rigId") == "studio-east"
+                    for ev in control_events
+                )
+            )
+
+            # 2) Query project under same rig with no override -> inherits shared rig calibration cleanly
+            st2, _, raw2 = self._req("GET", "/api/stage/calibration?rigId=studio-east&projectId=app-a")
+            self.assertEqual(st2, 200)
+            res2 = json.loads(raw2)
+            self.assertTrue(res2["inheritedFromRig"])
+            self.assertEqual(res2["coordinateGraph"]["surfaces"]["wall-main"]["widthM"], 2.8)
+
+            # 3) Save project-specific override -> overrides rig without mutating rig base
+            proj_graph = {
+                "version": 1,
+                "rigId": "studio-east",
+                "projectId": "app-a",
+                "primarySurfaceId": "desk-1",
+                "surfaces": {"desk-1": {"id": "desk-1", "widthM": 1.2, "heightM": 0.7}},
+            }
+            st3, _, raw3 = self._req(
+                "POST",
+                "/api/stage/calibration?rigId=studio-east&projectId=app-a",
+                {"coordinateGraph": proj_graph},
+            )
+            self.assertEqual(st3, 200)
+            self.assertTrue(
+                any(
+                    ev.get("type") == "stage_calibration_updated"
+                    and ev.get("rigId") == "studio-east"
+                    and ev.get("projectId") == "app-a"
+                    for ev in control_events
+                )
+            )
+
+            st4, _, raw4 = self._req("GET", "/api/stage/calibration?rigId=studio-east&projectId=app-a")
+            res4 = json.loads(raw4)
+            self.assertFalse(res4["inheritedFromRig"])
+            self.assertEqual(res4["coordinateGraph"]["primarySurfaceId"], "desk-1")
+
+            st5, _, raw5 = self._req("GET", "/api/stage/calibration?rigId=studio-east")
+            res5 = json.loads(raw5)
+            self.assertEqual(res5["coordinateGraph"]["primarySurfaceId"], "wall-main")
+        finally:
+            self.router.remove_control_listener(listener)
+
 
 if __name__ == "__main__":
     unittest.main()

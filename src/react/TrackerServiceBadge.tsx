@@ -79,8 +79,9 @@ export function TrackerServiceBadge({
       "browser:mediapipe-hands";
   const primaryModelName = getModelDisplayName(primaryModelId, tracker.engines);
 
-  const isChecking = tracker.serviceState === "checking" || tracker.serviceState === "reconnecting";
-  const isOnline = tracker.serviceConnected;
+  const isStandalone = tracker.isStandalone;
+  const isChecking = !isStandalone && (tracker.serviceState === "checking" || tracker.serviceState === "reconnecting");
+  const isOnline = !isStandalone && tracker.serviceConnected;
   const isLight = theme === "light";
   const powerHref =
     studioHref ??
@@ -88,17 +89,21 @@ export function TrackerServiceBadge({
       ? `${tracker.serviceUrl.replace(/\/+$/, "")}/studio/?tab=powering&project=${encodeURIComponent(pid)}`
       : tracker.studioUrl);
 
-  const pillLabel = minimal
-    ? isOnline
-      ? "Tracker"
-      : isChecking
-        ? "Connecting"
-        : "On-Device"
-    : isOnline
-      ? `Tracker :8770 Live · ${primaryModelName}`
-      : isChecking
-        ? "Checking Tracker :8770…"
-        : `Tracker Not Live · Browser (${primaryModelName})`;
+  const pillLabel = isStandalone
+    ? minimal
+      ? "On-Device"
+      : `On-Device · ${primaryModelName}`
+    : minimal
+      ? isOnline
+        ? "Tracker"
+        : isChecking
+          ? "Connecting"
+          : "On-Device"
+      : isOnline
+        ? `Tracker :8770 Live · ${primaryModelName}`
+        : isChecking
+          ? "Checking Tracker :8770…"
+          : `Tracker Not Live · Browser (${primaryModelName})`;
 
   return (
     <div ref={ref} className={`relative inline-flex ${className}`}>
@@ -108,14 +113,14 @@ export function TrackerServiceBadge({
         className={`inline-flex h-8 items-center gap-2 rounded-full border px-3 text-[12px] font-medium transition ${
           isLight
             ? "border-black/[0.08] bg-white/80 text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-white"
-            : isOnline
+            : isOnline || isStandalone
               ? "border-emerald-400/25 bg-emerald-500/[0.08] text-emerald-100 hover:bg-emerald-500/15"
               : "border-amber-400/25 bg-amber-500/[0.08] text-amber-100 hover:bg-amber-500/15"
         }`}
       >
         <span
           className={`h-2 w-2 shrink-0 rounded-full ${
-            isOnline
+            isOnline || isStandalone
               ? "bg-emerald-500"
               : isChecking
                 ? "animate-pulse bg-amber-400"
@@ -144,33 +149,41 @@ export function TrackerServiceBadge({
               <div className="flex items-center gap-2 text-[13px] font-semibold">
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    isOnline ? "bg-emerald-500" : "bg-amber-400"
+                    isOnline || isStandalone ? "bg-emerald-500" : "bg-amber-400"
                   }`}
                 />
-                {isOnline ? "Spatial Tracker Connected" : "Running On-Device"}
+                {isStandalone
+                  ? "On-Device Tracking"
+                  : isOnline
+                    ? "Spatial Tracker Connected"
+                    : "Running On-Device"}
               </div>
               <p
                 className={`mt-0.5 text-[11.5px] leading-snug ${
                   isLight ? "text-[#6E6E73]" : "text-white/55"
                 }`}
               >
-                {isOnline
-                  ? "Synced with Spatial Tracker for shared models and local acceleration."
-                  : "Tracking works directly in your browser. Start Spatial Tracker for local Mac models."}
+                {isStandalone
+                  ? "Running privately in your browser with local models."
+                  : isOnline
+                    ? "Synced with Spatial Tracker for shared models and local acceleration."
+                    : "Tracking works directly in your browser. Start Spatial Tracker for local Mac models."}
               </p>
             </div>
-            <button
-              type="button"
-              title="Check connection"
-              onClick={() => void tracker.probeService({ silent: false })}
-              className={`rounded-full p-1.5 transition ${
-                isLight
-                  ? "text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]"
-                  : "border border-white/12 bg-white/[0.04] text-white/70 hover:bg-white/10 hover:text-white"
-              }`}
-            >
-              <RefreshCw size={12} />
-            </button>
+            {!isStandalone && (
+              <button
+                type="button"
+                title="Check connection"
+                onClick={() => void tracker.probeService({ silent: false })}
+                className={`rounded-full p-1.5 transition ${
+                  isLight
+                    ? "text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F]"
+                    : "border border-white/12 bg-white/[0.04] text-white/70 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <RefreshCw size={12} />
+              </button>
+            )}
           </div>
 
           {/* Built-in Universal Camera Feed & Lane Health Controls (opt-in) */}
@@ -221,7 +234,10 @@ export function TrackerServiceBadge({
                   tracker.defaults.categoryDefaults[catId] ??
                   getCategory(catId)?.defaultModelId ??
                   "";
-                const opts = getModelsForCategory(catId, tracker.engines);
+                const allOpts = getModelsForCategory(catId, tracker.engines);
+                const opts = isStandalone
+                  ? allOpts.filter((opt) => opt.location === "browser")
+                  : allOpts;
                 return (
                   <div key={catId} className="flex items-center justify-between gap-2">
                     <span
@@ -248,7 +264,9 @@ export function TrackerServiceBadge({
                       }`}
                     >
                       <option value="__inherit__">
-                        Tracker Default ({getModelDisplayName(trackerDefId, tracker.engines)})
+                        {isStandalone
+                          ? `Default (${getModelDisplayName(trackerDefId, tracker.engines)})`
+                          : `Tracker Default (${getModelDisplayName(trackerDefId, tracker.engines)})`}
                       </option>
                       {opts.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -263,54 +281,56 @@ export function TrackerServiceBadge({
             </div>
           )}
 
-          {/* Footer Action */}
-          <div className="mt-3 flex items-center justify-between gap-2">
-            {isOnline ? (
-              <a
-                href={powerHref}
-                target="_blank"
-                rel="noreferrer"
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium transition ${
-                  isLight
-                    ? "bg-[#1D1D1F] text-white hover:bg-black"
-                    : "bg-emerald-400 font-semibold text-[#05080D] hover:bg-emerald-300"
-                }`}
-              >
-                <span>Open in Spatial Tracker</span>
-                <ExternalLink size={12} />
-              </a>
-            ) : tracker.bridgeLocalSupported ? (
-              <button
-                type="button"
-                disabled={tracker.bridgeStarting}
-                onClick={() => void tracker.startLocalService()}
-                className={`inline-flex flex-1 items-center justify-center rounded-full px-3.5 py-2 text-[12px] font-medium transition disabled:opacity-50 ${
-                  isLight
-                    ? "bg-[#1D1D1F] text-white hover:bg-black"
-                    : "bg-emerald-400 font-semibold text-[#05080D] hover:bg-emerald-300"
-                }`}
-              >
-                {tracker.bridgeStarting ? "Starting Tracker…" : "Start Spatial Tracker"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText("make tracker");
-                  setCopiedCmd(true);
-                  window.setTimeout(() => setCopiedCmd(false), 1600);
-                }}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition ${
-                  isLight
-                    ? "border-black/10 bg-[#F5F5F7] text-[#1D1D1F] hover:bg-black/[0.06]"
-                    : "border-white/12 bg-white/[0.05] text-white/85 hover:bg-white/10"
-                }`}
-              >
-                {copiedCmd ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-                {copiedCmd ? "Copied start command" : "Copy start command"}
-              </button>
-            )}
-          </div>
+          {/* Footer Action (hidden in standalone browser-only mode) */}
+          {!isStandalone && (
+            <div className="mt-3 flex items-center justify-between gap-2">
+              {isOnline ? (
+                <a
+                  href={powerHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium transition ${
+                    isLight
+                      ? "bg-[#1D1D1F] text-white hover:bg-black"
+                      : "bg-emerald-400 font-semibold text-[#05080D] hover:bg-emerald-300"
+                  }`}
+                >
+                  <span>Open in Spatial Tracker</span>
+                  <ExternalLink size={12} />
+                </a>
+              ) : tracker.bridgeLocalSupported ? (
+                <button
+                  type="button"
+                  disabled={tracker.bridgeStarting}
+                  onClick={() => void tracker.startLocalService()}
+                  className={`inline-flex flex-1 items-center justify-center rounded-full px-3.5 py-2 text-[12px] font-medium transition disabled:opacity-50 ${
+                    isLight
+                      ? "bg-[#1D1D1F] text-white hover:bg-black"
+                      : "bg-emerald-400 font-semibold text-[#05080D] hover:bg-emerald-300"
+                  }`}
+                >
+                  {tracker.bridgeStarting ? "Starting Tracker…" : "Start Spatial Tracker"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText("make tracker");
+                    setCopiedCmd(true);
+                    window.setTimeout(() => setCopiedCmd(false), 1600);
+                  }}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition ${
+                    isLight
+                      ? "border-black/10 bg-[#F5F5F7] text-[#1D1D1F] hover:bg-black/[0.06]"
+                      : "border-white/12 bg-white/[0.05] text-white/85 hover:bg-white/10"
+                  }`}
+                >
+                  {copiedCmd ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                  {copiedCmd ? "Copied start command" : "Copy start command"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

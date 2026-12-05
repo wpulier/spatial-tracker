@@ -11,6 +11,7 @@ import type {
   BrowserFramePatch,
   BrowserPluginContext,
 } from "../../core/plugin-types";
+import type { SpatialBinaryFieldEntry } from "../../runtime/binary-field-codec";
 import {
   recordBrowserDiagnosticEvent,
   summarizeMediaPipeError,
@@ -45,6 +46,9 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
   private hiEma: number | null = null;
   private latestDepth: SpatialDepthField | null = null;
   private latestNormals: SpatialNormalField | null = null;
+  private latestBinaryFields: SpatialBinaryFieldEntry[] = [];
+  private binaryFieldsSeq = 0;
+  private emittedBinaryFieldsSeq = 0;
   private lastLatencyMs: number | undefined;
   private lastError: string | null = null;
   private providerTag = "WebGPU";
@@ -303,6 +307,7 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
         const motionA = Math.max(staticA + 0.18, Math.min(0.92, temporalAlpha * 1.65 + 0.18));
 
         const grid = new Uint8Array(n);
+        const depth16 = new Uint16Array(n);
         const cy0 = Math.floor(OUT_H * 0.28);
         const cy1 = Math.floor(OUT_H * 0.72);
         const cx0 = Math.floor(OUT_W * 0.31);
@@ -322,6 +327,7 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
               smooth[idx] = v;
             }
             grid[idx] = Math.round(smooth[idx] * 255);
+            depth16[idx] = Math.round(smooth[idx] * 65535);
             if (x >= cx0 && x < cx1 && y >= cy0 && y < cy1) {
               centerSum += smooth[idx];
               centerCount++;
@@ -329,6 +335,18 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
           }
         }
         this.prevSmooth = smooth;
+
+        const nextBinaryFields: SpatialBinaryFieldEntry[] = [
+          {
+            kind: "depth",
+            width: OUT_W,
+            height: OUT_H,
+            format: "r16u",
+            data: depth16,
+            engineId: this.descriptor.id,
+            meta: { mode: "relative" },
+          },
+        ];
 
         if (wantNormals) {
           const rgb = new Uint8Array(n * 3);
@@ -350,6 +368,14 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
               rgb[o + 2] = Math.round(((nz / mag) * 0.5 + 0.5) * 255);
             }
           }
+          nextBinaryFields.push({
+            kind: "normals",
+            width: OUT_W,
+            height: OUT_H,
+            format: "rgb8",
+            data: rgb,
+            engineId: this.descriptor.id,
+          });
           this.latestNormals = {
             width: OUT_W,
             height: OUT_H,
@@ -359,6 +385,8 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
         } else {
           this.latestNormals = null;
         }
+        this.latestBinaryFields = nextBinaryFields;
+        this.binaryFieldsSeq += 1;
 
         const dt = performance.now() - t0;
         this.lastLatencyMs = Number(dt.toFixed(2));
@@ -462,9 +490,16 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
       };
     }
 
+    let binaryFields: SpatialBinaryFieldEntry[] | undefined;
+    if (this.binaryFieldsSeq !== this.emittedBinaryFieldsSeq && this.latestBinaryFields.length > 0) {
+      this.emittedBinaryFieldsSeq = this.binaryFieldsSeq;
+      binaryFields = this.latestBinaryFields;
+    }
+
     return {
       depth: this.latestDepth,
       ...(this.latestNormals ? { normals: this.latestNormals } : {}),
+      ...(binaryFields ? { binaryFields } : {}),
       activeEngines: { depth: this.descriptor.id },
       timingsMs: this.lastLatencyMs != null ? { [this.descriptor.id]: this.lastLatencyMs } : undefined,
       routingStatus: {
@@ -490,6 +525,9 @@ export class DepthAnythingWebGpuPlugin implements BrowserEnginePlugin {
     this.hiEma = null;
     this.latestDepth = null;
     this.latestNormals = null;
+    this.latestBinaryFields = [];
+    this.binaryFieldsSeq = 0;
+    this.emittedBinaryFieldsSeq = 0;
     this.lastError = null;
   }
 

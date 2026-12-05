@@ -1,7 +1,14 @@
+import {
+  STFD_MIME,
+  decodeStfdPacket,
+  type DecodedStfdPacket,
+  type SpatialBinaryFieldEntry,
+} from "../runtime/binary-field-codec";
 import type {
   SpatialProjectConfigRecord,
   SpatialProjectManifest,
 } from "../core/projects-store";
+import type { SpatialCoordinateGraph } from "../core/spatial-transforms";
 import {
   DEFAULT_TRACKER_SERVICE_URL,
   type BackendAuditReport,
@@ -125,6 +132,8 @@ export interface TrackerServiceHealth {
   port: number;
   wsPort?: number | null;
   controlWsChannel?: string | null;
+  fieldsWsChannel?: string | null;
+  binaryFieldsProtocol?: string | null;
   vmcPort?: number | null;
   srtPort: number;
   settingsPort: number;
@@ -147,7 +156,10 @@ export interface TrackerServiceHealth {
     port?: number;
     clients?: number;
     controlClients?: number;
+    fieldsClients?: number;
     controlChannel?: string;
+    fieldsChannel?: string;
+    binaryFieldsProtocol?: string;
     framesSent?: number;
   };
   vmc?: VmcBridgeStatus;
@@ -181,6 +193,23 @@ export interface TrackerServiceHealth {
   studioUrl?: string | null;
   studioReady?: boolean;
   projectCount?: number;
+  osc?: TrackerOscStatus;
+}
+
+export interface TrackerOscStatus {
+  ok?: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  maxHz: number;
+  prefixes: string[];
+  rawNamespace: string;
+  busNamespace: string;
+  rawPacketsSent: number;
+  busPacketsSent: number;
+  messagesSent: number;
+  lastError: string | null;
+  updatedAtMs?: number;
 }
 
 export interface TrackerRouterStateResponse {
@@ -212,6 +241,12 @@ export interface BackendModelSlot {
 
 export interface BackendInferResponse {
   ok: boolean;
+  /** Optional echoed source frame correlation ID from the request */
+  sourceFrameId?: number;
+  /** Optional echoed capture timestamp (ms) from the request */
+  captureTsMs?: number;
+  /** Optional Hub-stamped frame correlation metadata */
+  timing?: SpatialFrame["timing"];
   hands?: SpatialFrame["hands"];
   face?: SpatialFrame["face"];
   faces?: SpatialFrame["faces"];
@@ -245,6 +280,8 @@ export interface BackendInferResponse {
   routingStatus?: Record<string, CategoryRoutingStatus>;
   activeEngines?: SpatialFrame["activeEngines"];
   timingsMs?: Record<string, number>;
+  /** Raw typed binary fields decoded from an `application/x-stfd` response */
+  binaryFields?: SpatialBinaryFieldEntry[];
 }
 
 export type TrackerErrorKind = "aborted" | "timeout" | "unreachable" | "http" | "server";
@@ -802,6 +839,24 @@ export class SpatialTrackerServiceClient {
     return this.getJson<VmcBridgeStatus>("/api/vmc/status");
   }
 
+  getOscStatus(): Promise<TrackerOscStatus> {
+    return this.getJson<TrackerOscStatus>("/api/osc");
+  }
+
+  configureOsc(payload: {
+    enabled?: boolean;
+    host?: string;
+    port?: number;
+    maxHz?: number;
+    prefixes?: string[];
+  }): Promise<TrackerOscStatus> {
+    return this.postJson<TrackerOscStatus>("/api/osc", payload);
+  }
+
+  publishOscBus(channels: Record<string, number>): Promise<{ ok: boolean; sent: number }> {
+    return this.postJson("/api/osc/publish", { channels });
+  }
+
   configureVmcOutput(payload: {
     enabled: boolean;
     host?: string;
@@ -828,14 +883,46 @@ export class SpatialTrackerServiceClient {
     return this.postJson("/api/camera/projector-preset", opts ?? {});
   }
 
-  getStageCalibration(): Promise<{ ok: boolean; calibration: ProjectorStageCalibration | null }> {
-    return this.getJson("/api/stage/calibration");
+  getStageCalibration(opts?: {
+    rigId?: string;
+    projectId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    rigId?: string;
+    projectId?: string | null;
+    inheritedFromRig?: boolean;
+    calibration: ProjectorStageCalibration | null;
+    coordinateGraph?: SpatialCoordinateGraph | null;
+    availableRigs?: string[];
+  }> {
+    const params = new URLSearchParams();
+    if (opts?.rigId) params.set("rigId", opts.rigId);
+    if (opts?.projectId) params.set("projectId", opts.projectId);
+    const q = params.toString();
+    return this.getJson(`/api/stage/calibration${q ? `?${q}` : ""}`);
   }
 
   saveStageCalibration(
     calibration: ProjectorStageCalibration | null,
-  ): Promise<{ ok: boolean; calibration: ProjectorStageCalibration | null }> {
-    return this.postJson("/api/stage/calibration", { calibration });
+    opts?: {
+      rigId?: string;
+      projectId?: string | null;
+      coordinateGraph?: SpatialCoordinateGraph | null;
+    },
+  ): Promise<{
+    ok: boolean;
+    rigId?: string;
+    projectId?: string | null;
+    calibration: ProjectorStageCalibration | null;
+    coordinateGraph?: SpatialCoordinateGraph | null;
+    availableRigs?: string[];
+  }> {
+    return this.postJson("/api/stage/calibration", {
+      calibration,
+      ...(opts?.rigId ? { rigId: opts.rigId } : {}),
+      ...(opts?.projectId !== undefined ? { projectId: opts.projectId } : {}),
+      ...(opts?.coordinateGraph !== undefined ? { coordinateGraph: opts.coordinateGraph } : {}),
+    });
   }
 
   inferFrame(
@@ -852,6 +939,8 @@ export class SpatialTrackerServiceClient {
       modelParams?: Record<string, Record<string, unknown>>;
       requestedSignals?: string[];
       helperModalities?: string[];
+      sourceFrameId?: number;
+      captureTsMs?: number;
     },
     opts?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<BackendInferResponse> {
@@ -866,7 +955,7 @@ export class SpatialTrackerServiceClient {
    * bytes directly in the HTTP body with lightweight JSON params in `X-Spatial-Params`.
    * Eliminates +33% Base64 wire bloat & sync main-thread `canvas.toDataURL` jank.
    */
-  inferFrameBinary(
+  async inferFrameBinary(
     jpegBlob: Blob,
     meta: {
       tasks: string[];
@@ -879,27 +968,154 @@ export class SpatialTrackerServiceClient {
       modelParams?: Record<string, Record<string, unknown>>;
       requestedSignals?: string[];
       helperModalities?: string[];
+      sourceFrameId?: number;
+      captureTsMs?: number;
+      fieldProfile?: "legacy" | "gpu-hq";
+      omitLegacyBase64?: boolean;
     },
-    opts?: { signal?: AbortSignal; timeoutMs?: number },
+    opts?: { signal?: AbortSignal; timeoutMs?: number; acceptStfd?: boolean },
   ): Promise<BackendInferResponse> {
-    return this.executeJsonRequest<BackendInferResponse>(
-      "/api/infer-bin",
-      {
+    if (!opts?.acceptStfd) {
+      return this.executeJsonRequest<BackendInferResponse>(
+        "/api/infer-bin",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "image/jpeg",
+            "X-SpatialTracker": "control",
+            "X-Spatial-Params": JSON.stringify(meta),
+          },
+          body: jpegBlob,
+        },
+        {
+          signal: opts?.signal,
+          timeoutMs: opts?.timeoutMs ?? 12_000,
+          throwOnOkFalse: true,
+          errorLabel: "Tracker binary infer error",
+        },
+      );
+    }
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 12_000);
+    const onExtAbort = () => ctrl.abort();
+    if (opts?.signal) {
+      if (opts.signal.aborted) ctrl.abort();
+      else opts.signal.addEventListener("abort", onExtAbort, { once: true });
+    }
+    try {
+      const resp = await fetch(this.url("/api/infer-bin"), {
         method: "POST",
+        cache: "no-store",
+        signal: ctrl.signal,
         headers: {
           "Content-Type": "image/jpeg",
+          Accept: `${STFD_MIME}, application/json`,
           "X-SpatialTracker": "control",
           "X-Spatial-Params": JSON.stringify(meta),
         },
         body: jpegBlob,
-      },
-      {
-        signal: opts?.signal,
-        timeoutMs: opts?.timeoutMs ?? 12_000,
-        throwOnOkFalse: true,
-        errorLabel: "Tracker binary infer error",
-      },
-    );
+      });
+      if (!resp.ok) {
+        throw new TrackerTransportError("http", `Tracker binary infer HTTP ${resp.status}`, {
+          status: resp.status,
+          pathname: "/api/infer-bin",
+        });
+      }
+      const ctype = (resp.headers.get("content-type") ?? "").toLowerCase();
+      if (ctype.includes(STFD_MIME)) {
+        const buf = await resp.arrayBuffer();
+        const decoded = decodeStfdPacket(buf);
+        const patch = (decoded.header.patch ?? { ok: true }) as unknown as BackendInferResponse;
+        if (decoded.fields.length > 0) {
+          patch.binaryFields = decoded.fields;
+        }
+        return patch;
+      }
+      return (await resp.json()) as BackendInferResponse;
+    } finally {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onExtAbort);
+    }
+  }
+
+  /**
+   * Opens a dedicated `:8771/?channel=fields` binary WebSocket stream for `STFD/1` GPU planes
+   * and immediately sends the requested client subscription mask.
+   */
+  openFieldsStream(handlers: {
+    onPacket: (packet: DecodedStfdPacket) => void;
+    onOpen?: () => void;
+    onClose?: () => void;
+    wsPort?: number;
+    subscribe?: {
+      modalities?: string[];
+      signals?: string[];
+      fields?: Record<string, string>;
+      omitLegacyBase64?: boolean;
+    };
+  }): () => void {
+    const baseWs = this.deriveWsUrl(handlers.wsPort);
+    if (
+      !baseWs ||
+      typeof WebSocket === "undefined" ||
+      typeof window === "undefined" ||
+      /happy-dom|jsdom/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+    ) {
+      return () => {};
+    }
+    const sep = baseWs.includes("?") ? "&" : "?";
+    const url = `${baseWs}${sep}channel=fields`;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        if (closed) {
+          ws?.close();
+          return;
+        }
+        if (handlers.subscribe) {
+          try {
+            ws?.send(JSON.stringify({ type: "subscribe", ...handlers.subscribe }));
+          } catch {
+            // ignore send error on immediate close
+          }
+        }
+        handlers.onOpen?.();
+      };
+      ws.onmessage = (ev) => {
+        if (closed) return;
+        if (ev.data instanceof ArrayBuffer) {
+          try {
+            handlers.onPacket(decodeStfdPacket(ev.data));
+          } catch {
+            // ignore malformed binary packet
+          }
+        }
+      };
+      ws.onclose = () => {
+        if (!closed) handlers.onClose?.();
+      };
+    } catch {
+      ws = null;
+    }
+    return () => {
+      closed = true;
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        ws = null;
+      }
+    };
   }
 
   videoStreamUrl(nonce: number, role?: "view" | "infer"): string {

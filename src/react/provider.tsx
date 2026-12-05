@@ -54,7 +54,8 @@ export interface SpatialTrackerProviderProps {
   phoneJoinPath?: string;
   /** Route Phone QR WebRTC signaling through the `:8770` Hub (`/api/camera-room` + `/studio/?mode=phone`) */
   useHubSignaling?: boolean;
-  serviceUrl?: string;
+  /** Hub base URL (default `http://127.0.0.1:8770`). Pass `null` for standalone browser-only mode with zero localhost probing. */
+  serviceUrl?: string | null;
   bridgeLifecycleUrl?: string;
   assets?: BrowserRouterAssetOptions;
 }
@@ -78,11 +79,12 @@ export function SpatialTrackerProvider({
   bridgeLifecycleUrl = "/api/tracker/camera-bridge",
   assets,
 }: SpatialTrackerProviderProps) {
-  const cleanServiceBase = serviceUrl.replace(/\/+$/, "");
+  const isStandalone = serviceUrl === null;
+  const cleanServiceBase = (serviceUrl ?? "").replace(/\/+$/, "");
   const resolvedSignalingUrl =
-    signalingUrl ?? (useHubSignaling ? `${cleanServiceBase}/api/camera-room` : "/api/tracker/camera-room");
+    signalingUrl ?? (!isStandalone && useHubSignaling ? `${cleanServiceBase}/api/camera-room` : "/api/tracker/camera-room");
   const resolvedPhoneJoinPath =
-    phoneJoinPath ?? (useHubSignaling ? `${cleanServiceBase}/studio/?mode=phone` : "/tracker/phone");
+    phoneJoinPath ?? (!isStandalone && useHubSignaling ? `${cleanServiceBase}/studio/?mode=phone` : "/tracker/phone");
 
   const store = useMemo(
     () =>

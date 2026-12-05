@@ -53,6 +53,10 @@ export interface SpatialProjectManifest {
   categories: CategoryId[];
   /** Optional recommended per-category model pins (omitted categories inherit Tracker Global Defaults) */
   recommendedModels?: Partial<Record<CategoryId, string>>;
+  /** Optional per-model or per-category serving parameter overrides bundled with the project */
+  defaultModelParams?: ModelParamsMap;
+  /** Deterministic fingerprint of the bundled defaults file (supersedes stale localStorage on redeploy) */
+  bundledHash?: string;
   /** Gesture actions this project consumes (empty array `[]` for telemetry-only projects) */
   actions?: ExperienceActionId[];
   /** Default gesture bindings for declared actions */
@@ -78,6 +82,8 @@ export interface SpatialProjectManifest {
 export interface SpatialProjectManifestDefaultsSnapshot {
   categories: CategoryId[];
   recommendedModels: Partial<Record<CategoryId, string>>;
+  defaultModelParams?: ModelParamsMap | null;
+  bundledHash?: string | null;
   actions: ExperienceActionId[];
   defaultActionBindings: Record<string, StackActionBinding>;
   defaultStackId?: string | null;
@@ -95,6 +101,8 @@ export interface SpatialProjectConfigRecord {
   /** Explicitly pinned per-project models; omitted categories inherit Tracker Global Defaults */
   modelOverrides: Partial<Record<CategoryId, string>>;
   modelParamOverrides?: ModelParamsMap;
+  /** Fingerprint of the bundled defaults that seeded this record */
+  bundledHash?: string | null;
   /** Only the actions this project declares (empty `[]` for pure telemetry projects) */
   actions: ExperienceActionId[];
   actionBindings: Record<string, StackActionBinding>;
@@ -159,6 +167,20 @@ function normalizeBindings(
   return out;
 }
 
+function extractManifestModelParams(
+  defaultModelParams?: ModelParamsMap | null,
+  defaultCalibration?: Partial<SpatialCalibrationConfig> | null,
+): ModelParamsMap {
+  const out: ModelParamsMap = {};
+  for (const [k, v] of Object.entries(defaultCalibration?.modelParams ?? {})) {
+    if (v && typeof v === "object") out[k] = { ...v };
+  }
+  for (const [k, v] of Object.entries(defaultModelParams ?? {})) {
+    if (v && typeof v === "object") out[k] = { ...(out[k] ?? {}), ...v };
+  }
+  return out;
+}
+
 export function manifestToProjectRecord(
   manifest: SpatialProjectManifest,
   existing?: SpatialProjectConfigRecord | null,
@@ -168,9 +190,15 @@ export function manifestToProjectRecord(
   const declaredCats = Array.from(new Set(manifest.categories.length > 0 ? manifest.categories : (["hands"] as CategoryId[])));
   const declaredActions = Array.from(new Set(manifest.actions ?? []));
   const defaultBindings = normalizeBindings(declaredActions, manifest.defaultActionBindings);
+  const bundledModelParams = extractManifestModelParams(
+    manifest.defaultModelParams,
+    manifest.defaultCalibration,
+  );
   const manifestSnapshot: SpatialProjectManifestDefaultsSnapshot = {
     categories: [...declaredCats],
     recommendedModels: { ...(manifest.recommendedModels ?? {}) },
+    defaultModelParams: Object.keys(bundledModelParams).length > 0 ? bundledModelParams : null,
+    bundledHash: manifest.bundledHash ?? null,
     actions: [...declaredActions],
     defaultActionBindings: Object.fromEntries(
       Object.entries(defaultBindings).map(([k, v]) => [k, { ...v }]),
@@ -181,15 +209,25 @@ export function manifestToProjectRecord(
     defaultInteractionConfig: manifest.defaultInteractionConfig ? { ...manifest.defaultInteractionConfig } : null,
   };
 
-  if (!existing) {
+  const bundledChanged = Boolean(
+    existing &&
+      manifest.bundledHash &&
+      existing.bundledHash &&
+      existing.bundledHash !== manifest.bundledHash,
+  );
+
+  if (!existing || bundledChanged) {
     return {
       id,
       name: manifest.name,
       description: manifest.description,
-      url: manifest.url ?? null,
+      url: manifest.url ?? existing?.url ?? null,
       categories: [...declaredCats],
       modelOverrides: { ...(manifest.recommendedModels ?? {}) },
-      modelParamOverrides: {},
+      modelParamOverrides: Object.fromEntries(
+        Object.entries(bundledModelParams).map(([k, v]) => [k, { ...v }]),
+      ),
+      ...(manifest.bundledHash ? { bundledHash: manifest.bundledHash } : {}),
       actions: [...declaredActions],
       actionBindings: defaultBindings,
       interactionConfig: manifest.defaultInteractionConfig ? { ...manifest.defaultInteractionConfig } : null,
@@ -202,7 +240,7 @@ export function manifestToProjectRecord(
       ...(manifest.qaDir ? { qaDir: manifest.qaDir } : {}),
       ...(manifest.surfaces && manifest.surfaces.length > 0 ? { surfaces: [...manifest.surfaces] } : {}),
       lastSeenAtMs: nowMs,
-      updatedAtMs: nowMs,
+      updatedAtMs: bundledChanged ? Math.max(nowMs, (existing?.updatedAtMs || 0) + 1) : nowMs,
     };
   }
 
@@ -214,6 +252,14 @@ export function manifestToProjectRecord(
     const saved = existing.actionBindings?.[act];
     mergedBindings[act] = saved ? { ...saved } : { ...(defaultBindings[act] ?? { enabled: false, primitiveId: "pinch-down" }) };
   }
+  // Backfill any newly bundled modelParamOverrides without clobbering existing user overrides
+  const mergedModelParamOverrides: ModelParamsMap = {};
+  for (const [k, v] of Object.entries(bundledModelParams)) {
+    mergedModelParamOverrides[k] = { ...v };
+  }
+  for (const [k, v] of Object.entries(existing.modelParamOverrides ?? {})) {
+    mergedModelParamOverrides[k] = { ...(mergedModelParamOverrides[k] ?? {}), ...v };
+  }
 
   return {
     ...existing,
@@ -222,6 +268,8 @@ export function manifestToProjectRecord(
     description: manifest.description ?? existing.description,
     url: manifest.url ?? existing.url ?? null,
     categories: mergedCats,
+    modelParamOverrides: mergedModelParamOverrides,
+    ...(manifest.bundledHash ? { bundledHash: manifest.bundledHash } : {}),
     actions: mergedActions,
     actionBindings: mergedBindings,
     manifestDefaults: manifestSnapshot,
@@ -297,7 +345,8 @@ export function resolveProjectRuntime(
 
     if (opts?.allowOfflineFallback && catalog.length > 0) {
       const desc = catalog.find((e) => e.id === primaryId);
-      if (desc && !desc.available) {
+      const isUnavailable = desc ? !desc.available : primaryId.startsWith("backend:");
+      if (isUnavailable) {
         const readyBrowser = catalog.find(
           (e) => e.modality === catId && e.available && e.location === "browser",
         );
@@ -345,6 +394,9 @@ export function resolveProjectRuntime(
   const mergedModelParams: ModelParamsMap = {};
   for (const [k, v] of Object.entries(defaults.modelParams ?? {})) {
     mergedModelParams[k] = { ...v };
+  }
+  for (const [k, v] of Object.entries(project.calibrationOverrides?.modelParams ?? {})) {
+    mergedModelParams[k] = { ...(mergedModelParams[k] ?? {}), ...v };
   }
   for (const [k, v] of Object.entries(project.modelParamOverrides ?? {})) {
     mergedModelParams[k] = { ...(mergedModelParams[k] ?? {}), ...v };
@@ -470,11 +522,16 @@ export function resetProjectRecordPure(
       updatedAtMs: Math.max(nowMs, (project.updatedAtMs || 0) + 1),
     };
   }
+  const restoredParams = extractManifestModelParams(
+    md.defaultModelParams,
+    md.defaultCalibration,
+  );
   return {
     ...project,
     categories: [...md.categories],
     modelOverrides: { ...md.recommendedModels },
-    modelParamOverrides: {},
+    modelParamOverrides: restoredParams,
+    ...(md.bundledHash ? { bundledHash: md.bundledHash } : {}),
     actions: [...md.actions],
     actionBindings: Object.fromEntries(
       Object.entries(md.defaultActionBindings).map(([k, v]) => [k, { ...v }]),

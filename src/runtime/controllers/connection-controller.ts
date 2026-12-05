@@ -28,6 +28,7 @@ import {
 import { deriveBlackmagicSourceLabel } from "./types";
 
 export interface ConnectionControllerHost {
+  readonly isStandalone?: boolean;
   readonly serviceClient: SpatialTrackerServiceClient;
   readonly serviceBridge: SpatialServiceBridge;
   getPipeline: () => SpatialRuntimePipeline;
@@ -50,6 +51,7 @@ export interface ConnectionControllerHost {
  * backend model catalog, and debounced router config synchronization.
  */
 export class ConnectionController {
+  public readonly standalone: boolean;
   public serviceState: ServiceConnectionState = "checking";
   public serviceHealth: TrackerServiceHealth | null = null;
   public sseConnected = false;
@@ -87,10 +89,15 @@ export class ConnectionController {
   private backendSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private onPageActiveListener: (() => void) | null = null;
 
-  constructor(private readonly host: ConnectionControllerHost) {}
+  constructor(private readonly host: ConnectionControllerHost) {
+    this.standalone = Boolean(host.isStandalone);
+    if (this.standalone) {
+      this.serviceState = "offline";
+    }
+  }
 
   isServiceOnline(): boolean {
-    return this.serviceState === "online" && Boolean(this.serviceHealth?.ok);
+    return !this.standalone && this.serviceState === "online" && Boolean(this.serviceHealth?.ok);
   }
 
   getBlackmagicLive(): boolean {
@@ -144,6 +151,14 @@ export class ConnectionController {
   mount(): void {
     if (this.mounted) return;
     this.mounted = true;
+
+    if (this.standalone) {
+      this.serviceState = "offline";
+      this.serviceHealth = null;
+      this.controlTransport = "none";
+      this.bridgeLocalSupported = false;
+      return;
+    }
 
     const monitor = new ServiceConnectionMonitor(this.host.serviceBridge, {
       shouldPollWhileOffline: () => {
@@ -222,7 +237,7 @@ export class ConnectionController {
   }
 
   onProjectManifestChanged(): void {
-    if (!this.mounted) return;
+    if (!this.mounted || this.standalone) return;
     if (this.controlPlaneActive) {
       this.teardownControlPlane();
       this.reconcileControlPlane();
@@ -230,7 +245,7 @@ export class ConnectionController {
   }
 
   syncRuntimeSideEffects(): void {
-    if (!this.mounted) return;
+    if (!this.mounted || this.standalone) return;
     this.reconcileBlackmagicPolling();
     this.scheduleRouterConfigSync();
     this.host.reconcileHeadlessBlackmagicImage();
@@ -280,7 +295,7 @@ export class ConnectionController {
   }
 
   private reconcileControlPlane(): void {
-    if (!this.mounted || this.serviceState !== "online") {
+    if (this.standalone || !this.mounted || this.serviceState !== "online") {
       if (this.controlPlaneActive || this.controlTransport !== "none") {
         this.teardownControlPlane();
         this.reconcileBlackmagicPolling();
@@ -400,6 +415,7 @@ export class ConnectionController {
   }
 
   private reconcileBlackmagicPolling(): void {
+    if (this.standalone) return;
     const cfg = this.host.getConfig();
     const shouldPoll =
       this.mounted &&
@@ -497,7 +513,7 @@ export class ConnectionController {
   }
 
   scheduleRouterConfigSync(): void {
-    if (!this.serviceHealth?.ok || typeof window === "undefined") return;
+    if (this.standalone || !this.serviceHealth?.ok || typeof window === "undefined") return;
     const config = this.host.getConfig();
     const sig = JSON.stringify({
       r: Object.entries(config.router)
@@ -520,6 +536,7 @@ export class ConnectionController {
   }
 
   async probeService(opts?: { silent?: boolean }): Promise<TrackerServiceHealth | null> {
+    if (this.standalone) return null;
     if (this.monitor) {
       const res = await this.monitor.probe({ silent: opts?.silent, clearUserStop: true });
       return res.health;
@@ -537,6 +554,7 @@ export class ConnectionController {
   }
 
   async startLocalServiceAndProbe(): Promise<TrackerServiceHealth | null> {
+    if (this.standalone) return null;
     this.bridgeStarting = true;
     this.host.setError(null);
     this.blackmagicError = null;
@@ -585,6 +603,7 @@ export class ConnectionController {
   }
 
   async stopLocalService(): Promise<void> {
+    if (this.standalone) return;
     this.bridgeStarting = true;
     this.host.notify();
     try {
@@ -633,6 +652,7 @@ export class ConnectionController {
   }
 
   async connectBlackmagic(): Promise<void> {
+    if (this.standalone) return;
     this.blackmagicBusy = true;
     this.blackmagicError = null;
     this.blackmagicNote = null;
@@ -685,6 +705,7 @@ export class ConnectionController {
   }
 
   async restartBlackmagic(resetPhoneStream = true): Promise<void> {
+    if (this.standalone) return;
     this.blackmagicBusy = true;
     this.blackmagicError = null;
     this.blackmagicNote = null;
@@ -711,6 +732,7 @@ export class ConnectionController {
   }
 
   async setBlackmagicPhoneHost(host: string): Promise<void> {
+    if (this.standalone) return;
     this.blackmagicBusy = true;
     this.blackmagicError = null;
     this.blackmagicNote = null;
@@ -746,6 +768,7 @@ export class ConnectionController {
   }
 
   async applyBlackmagicProjectorPreset(): Promise<void> {
+    if (this.standalone) return;
     this.blackmagicBusy = true;
     this.blackmagicError = null;
     this.blackmagicNote = null;
@@ -776,6 +799,7 @@ export class ConnectionController {
   }
 
   async actBlackmagicPhone(action: string, value?: string | number): Promise<void> {
+    if (this.standalone) return;
     this.blackmagicBusy = true;
     this.blackmagicError = null;
     this.blackmagicNote = null;
@@ -816,7 +840,7 @@ export class ConnectionController {
   }
 
   async installBackendModel(key: string): Promise<{ ok: boolean; error?: string }> {
-    if (!this.serviceHealth?.ok) {
+    if (this.standalone || !this.serviceHealth?.ok) {
       return { ok: false, error: "Start Local Router (:8770) first to download weights." };
     }
     this.installingModelKey = key;
@@ -856,7 +880,7 @@ export class ConnectionController {
   }
 
   async fetchBackendAudit(): Promise<BackendAuditReport | null> {
-    if (!this.serviceHealth?.ok) return null;
+    if (this.standalone || !this.serviceHealth?.ok) return null;
     try {
       return await this.host.serviceClient.getAudit();
     } catch {

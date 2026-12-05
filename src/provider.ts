@@ -94,6 +94,7 @@ export {
   type SpatialProjectManifestDefaultsSnapshot,
 } from "./core/projects-store";
 export {
+  computeProjectDefaultsHash,
   manifestFromDefaults,
   type ProjectDefaultsFile,
   type ProjectManifestMeta,
@@ -170,6 +171,69 @@ export {
   OPEN_HAND_DEPTH_PROFILE,
   SKY_HAND_CLASSIC_PROFILE,
 } from "./protocol";
+export {
+  STFD_MAGIC,
+  STFD_MIME,
+  decodeStfdPacket,
+  encodeStfdPacket,
+  type BinaryFieldDescriptor,
+  type BinaryFieldFormat,
+  type BinaryFieldKind,
+  type DecodedStfdPacket,
+  type SpatialBinaryFieldEntry,
+  type StfdPacketHeader,
+} from "./runtime/binary-field-codec";
+export {
+  SpatialFieldBank,
+  type SpatialFieldBankListener,
+  type StoredBinaryFieldEntry,
+} from "./runtime/field-bank";
+export {
+  CANONICAL_BUS_SIGNAL_KEYS,
+  CANONICAL_RAW_SIGNAL_KEYS,
+  OSC_BUS_NAMESPACE,
+  OSC_RAW_NAMESPACE,
+  SignalBus,
+  extractCanonicalSignals,
+  extractRawCanonicalSignals,
+  type CanonicalBusSignalKey,
+  type CanonicalRawSignalKey,
+  type SignalBusOptions,
+  type SignalOperatorSpec,
+  type SignalRingSnapshot,
+} from "./processors/signal-bus";
+export {
+  IDENTITY_MAT3,
+  applyHomographyUv,
+  cameraUvToWorldRay,
+  coordinateGraphFromProjectorCalibration,
+  createDefaultCoordinateGraph,
+  intersectRayWithSurface,
+  invertMat3x3,
+  mat3RowMajorToGlColMajor,
+  projectWorldToSurfaceUv,
+  projectorCalibrationFromCoordinateGraph,
+  solveHomography2D,
+  undistortCameraUv,
+  type CalibratedSurface,
+  type CameraIntrinsicsModel,
+  type EdgeBlendUv,
+  type Mat3x3,
+  type SpatialCoordinateGraph,
+  type SurfaceRayIntersection,
+  type SurfaceWorldProjection,
+} from "./core/spatial-transforms";
+export {
+  VideoFrameSyncBuffer,
+  predictKinematicPosition,
+  resolveAnchorSourceFrameId,
+  type BufferedVideoFrame,
+  type SyncedVideoResult,
+  type VideoFrameSyncBufferOptions,
+  type VideoSyncAnchorPolicy,
+  type VideoSyncMode,
+  type VideoSyncSurface,
+} from "./runtime/video-sync-buffer";
 export { MutableSpatialStreamChannel, type SpatialStreamChannel } from "./channel";
 export type {
   AbcDomainMetrics,
@@ -200,6 +264,7 @@ export type {
   HandAnatomy,
   HandRigKind,
   KinematicFilterMode,
+  ModalityFrameTiming,
   ModalityGroupId,
   ModalityId,
   ModelAuditEntry,
@@ -222,6 +287,7 @@ export type {
   SpatialControlSignals,
   SpatialFace,
   SpatialFrame,
+  SpatialFrameTiming,
   SpatialGestureKind,
   SpatialGroundingState,
   SpatialHand,

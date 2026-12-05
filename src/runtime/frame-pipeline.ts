@@ -14,12 +14,14 @@ import {
   type EngineCompareSnapshot,
   type FingerCurlVector,
   type GestureFsmState,
+  type ModalityFrameTiming,
   type ModalityId,
   type RecordedScenarioId,
   type RouterConfigMap,
   type RouterEngineDescriptor,
   type RoutingUnavailableKind,
   type SpatialFrame,
+  type SpatialFrameTiming,
   type SpatialGestureKind,
   type SpatialTrackerConfig,
   type UxProfileConfig,
@@ -226,6 +228,7 @@ export interface PipelineCallbacks {
   getAllowFallback: () => boolean;
   getServiceOnline: () => boolean;
   getServiceState?: () => ServiceConnectionState;
+  getFieldsWsPort?: () => number | null;
   getBackendEngines: () => readonly RouterEngineDescriptor[];
   getAllEngines: () => readonly RouterEngineDescriptor[];
   getAbcState: () => {
@@ -283,6 +286,8 @@ export class SpatialRuntimePipeline {
   /** Monotonic decoded-frame counter driven by HTMLVideoElement.requestVideoFrameCallback when supported */
   public recordedVideoFrameSeq = 0;
   private lastRecordedVideoFrameSeq = -1;
+  /** Monotonic source-frame counter stamped per pixel frame processed by this pipeline */
+  private sourceFrameCounter = 0;
   public arenaHitContext: ArenaHitContext = {};
 
   public recordingClip = false;
@@ -349,6 +354,7 @@ export class SpatialRuntimePipeline {
     if (nextState === "reconnecting" || nextState === "offline") {
       this.abortAllBackendLanes();
       this.backendCache.bumpAll();
+      this.reconcileFieldsStream();
       for (const [cat, entry] of this.laneErrors.entries()) {
         if (entry.kind === "router-offline") {
           this.laneErrors.delete(cat);
@@ -361,6 +367,7 @@ export class SpatialRuntimePipeline {
       this.laneLastSent = { fast: 0, medium: 0, heavy: 0 };
       this.laneCooldownUntil = { fast: 0, medium: 0, heavy: 0 };
       this.backendCache.bumpAll();
+      this.reconcileFieldsStream();
     }
   }
 
@@ -427,6 +434,9 @@ export class SpatialRuntimePipeline {
   private lastRoutingStateSig = "";
   private lastTransitionHeartbeatMs = 0;
   private sseClose: (() => void) | null = null;
+  private fieldsWsClose: (() => void) | null = null;
+  private fieldsWsPortOpen: number | null = null;
+  private unsubFieldDemand: (() => void) | null = null;
   private latestBackendFrame: SpatialFrame | null = null;
   private latestBackendAudio: {
     audio: NonNullable<SpatialFrame["audio"]>;
@@ -451,6 +461,9 @@ export class SpatialRuntimePipeline {
       const rec = new EngineTapeRecorder(this.gestureEngine, onLine);
       rec.start(meta);
       return rec;
+    });
+    this.unsubFieldDemand = channel.getFieldBank().onDemandChange(() => {
+      this.reconcileFieldsStream();
     });
   }
 
@@ -500,12 +513,62 @@ export class SpatialRuntimePipeline {
         this.latestBackendFrame = { ...frame, timestampMs: performance.now() };
       },
     });
+    this.reconcileFieldsStream();
+  }
+
+  reconcileFieldsStream(): void {
+    const wantsFields =
+      this.channel.getFieldBank().listenerCount() > 0 || this.requestedSignals.has("gpuFields");
+    const wsPort = this.callbacks.getFieldsWsPort?.() ?? null;
+    const shouldBeOpen =
+      Boolean(this.sseClose) &&
+      wantsFields &&
+      wsPort !== null &&
+      wsPort > 0 &&
+      this.getResolvedServiceState() === "online";
+
+    if (!shouldBeOpen) {
+      if (this.fieldsWsClose) {
+        this.fieldsWsClose();
+        this.fieldsWsClose = null;
+        this.fieldsWsPortOpen = null;
+      }
+      return;
+    }
+    if (this.fieldsWsClose && this.fieldsWsPortOpen === wsPort) {
+      return;
+    }
+    if (this.fieldsWsClose) {
+      this.fieldsWsClose();
+      this.fieldsWsClose = null;
+    }
+    this.fieldsWsPortOpen = wsPort;
+    this.fieldsWsClose = this.serviceClient.openFieldsStream({
+      wsPort,
+      subscribe: { fields: { profile: "gpu-hq" } },
+      onPacket: (pkt) => {
+        if (pkt.fields.length > 0) {
+          this.channel.getFieldBank().putPacket(pkt, performance.now());
+        }
+      },
+      onClose: () => {
+        if (this.fieldsWsPortOpen === wsPort) {
+          this.fieldsWsClose = null;
+          this.fieldsWsPortOpen = null;
+        }
+      },
+    });
   }
 
   disconnectSse(): void {
     if (this.sseClose) {
       this.sseClose();
       this.sseClose = null;
+    }
+    if (this.fieldsWsClose) {
+      this.fieldsWsClose();
+      this.fieldsWsClose = null;
+      this.fieldsWsPortOpen = null;
     }
     this.sseWasOpen = false;
     this.latestBackendFrame = null;
@@ -988,6 +1051,8 @@ export class SpatialRuntimePipeline {
   dispose(): void {
     this.stopLoop();
     this.disconnectSse();
+    this.unsubFieldDemand?.();
+    this.unsubFieldDemand = null;
     this.audioVad?.stop();
     this.browserRouter?.dispose();
     this.browserRouter = null;
@@ -1002,6 +1067,8 @@ export class SpatialRuntimePipeline {
       useLatestFrame?: boolean;
       excludeNativeAneEngines?: boolean;
       excludeCategories?: ReadonlySet<CategoryId>;
+      sourceFrameId?: number;
+      captureTsMs?: number;
     },
   ): void {
     if (this.getResolvedServiceState() !== "online") return;
@@ -1075,6 +1142,8 @@ export class SpatialRuntimePipeline {
               modelParams: buildLaneModelParams(plan),
               requestedSignals: activeRequestedSignals,
               helperModalities: plan.helperModalities.length > 0 ? plan.helperModalities : undefined,
+              sourceFrameId: opts?.sourceFrameId,
+              captureTsMs: opts?.captureTsMs ?? nowMs,
               broadcast: false,
             },
             { signal: ctrl.signal, timeoutMs: LANE_TIMEOUT_MS[laneId] },
@@ -1084,7 +1153,14 @@ export class SpatialRuntimePipeline {
               for (const mod of plan.modalities) {
                 this.laneErrors.delete(mod);
               }
-              this.backendCache.applyLaneResponse(plan.modalities, sentEpochs, plan.ttlMs, res, performance.now());
+              this.backendCache.applyLaneResponse(
+                plan.modalities,
+                sentEpochs,
+                plan.ttlMs,
+                res,
+                performance.now(),
+                { sourceFrameId: opts?.sourceFrameId, captureTsMs: opts?.captureTsMs ?? nowMs },
+              );
             }
           })
           .catch((err) => {
@@ -1195,6 +1271,9 @@ export class SpatialRuntimePipeline {
             }
             continue;
           }
+          const wantsGpuFields =
+            this.channel.getFieldBank().listenerCount() > 0 ||
+            this.requestedSignals.has("gpuFields");
           const meta = {
             tasks: item.plan.tasks,
             engines: item.plan.engines,
@@ -1206,9 +1285,16 @@ export class SpatialRuntimePipeline {
             requestedSignals: activeRequestedSignals,
             helperModalities:
               item.plan.helperModalities.length > 0 ? item.plan.helperModalities : undefined,
+            sourceFrameId: opts?.sourceFrameId,
+            captureTsMs: opts?.captureTsMs ?? nowMs,
+            ...(wantsGpuFields ? { fieldProfile: "gpu-hq" as const } : {}),
             broadcast: false,
           };
-          const reqOpts = { signal: item.ctrl.signal, timeoutMs: LANE_TIMEOUT_MS[item.laneId] };
+          const reqOpts = {
+            signal: item.ctrl.signal,
+            timeoutMs: LANE_TIMEOUT_MS[item.laneId],
+            acceptStfd: wantsGpuFields,
+          };
           const reqPromise = blob
             ? this.serviceClient.inferFrameBinary(blob, meta, reqOpts)
             : fallbackDataUrl
@@ -1220,12 +1306,16 @@ export class SpatialRuntimePipeline {
                 for (const mod of item.plan.modalities) {
                   this.laneErrors.delete(mod);
                 }
+                if (res.binaryFields && res.binaryFields.length > 0) {
+                  this.channel.getFieldBank().putMany(res.binaryFields, performance.now());
+                }
                 this.backendCache.applyLaneResponse(
                   item.plan.modalities,
                   item.sentEpochs,
                   item.plan.ttlMs,
                   res,
                   performance.now(),
+                  { sourceFrameId: opts?.sourceFrameId, captureTsMs: opts?.captureTsMs ?? nowMs },
                 );
               }
             })
@@ -2262,11 +2352,20 @@ export class SpatialRuntimePipeline {
       tickT0,
     } = params;
 
+    const sourceFrameId = ++this.sourceFrameCounter;
+    const captureTsMs = nowMs;
+    const videoFrameIndexed =
+      sourceKind === "webcam" || sourceKind === "recorded-video" || sourceKind === "phone-qr";
+
     if (sourceKind === "blackmagic") {
       // Zero-upload 3-lane inference directly on the newest SRT JPEG already in :8770 RAM!
-      this.scheduleBackendInfer(null, cfg, nowMs, { useLatestFrame: true });
+      this.scheduleBackendInfer(null, cfg, nowMs, {
+        useLatestFrame: true,
+        sourceFrameId,
+        captureTsMs,
+      });
     } else {
-      this.scheduleBackendInfer(sourceEl, cfg, nowMs);
+      this.scheduleBackendInfer(sourceEl, cfg, nowMs, { sourceFrameId, captureTsMs });
     }
 
     const sseFrame = this.latestBackendFrame;
@@ -2293,6 +2392,16 @@ export class SpatialRuntimePipeline {
       externalHands: backendSource?.hands,
       externalFace: backendSource?.face,
     });
+    if (browserRes?.binaryFields && browserRes.binaryFields.length > 0) {
+      this.channel.getFieldBank().putMany(
+        browserRes.binaryFields.map((bf) => ({
+          ...bf,
+          sourceFrameId: bf.sourceFrameId ?? sourceFrameId,
+          captureTsMs: bf.captureTsMs ?? captureTsMs,
+        })),
+        nowMs,
+      );
+    }
 
     const backendEnginesMap = (backendSource?.activeEngines ?? {}) as Record<string, string | undefined>;
     const pickBackend = (cat: CategoryId): boolean => {
@@ -2478,12 +2587,36 @@ export class SpatialRuntimePipeline {
 
     const procMs = Object.values(timingsMs).reduce((s, v) => s + v, 0) || performance.now() - tickT0;
 
+    const modalityFrames: Partial<Record<CategoryId, ModalityFrameTiming>> = {};
+    for (const [cat, engId] of Object.entries(activeEngines)) {
+      if (!engId) continue;
+      const catId = cat as CategoryId;
+      const fromBackend = backendInfer?.modalityFrames?.[catId];
+      if (fromBackend && engId.startsWith("backend:")) {
+        modalityFrames[catId] = fromBackend;
+      } else {
+        const lat = typeof timingsMs[engId] === "number" ? timingsMs[engId] : Math.max(0, performance.now() - tickT0);
+        modalityFrames[catId] = {
+          sourceFrameId,
+          captureTsMs,
+          latencyMs: Math.round(lat * 10) / 10,
+        };
+      }
+    }
+    const timing: SpatialFrameTiming = {
+      sourceFrameId,
+      captureTsMs,
+      videoFrameIndexed,
+      modalityFrames,
+    };
+
     return {
       procMs,
       frame: {
         schemaVersion: SPATIAL_SCHEMA_VERSION,
         frameSeq: ++this.seq,
         timestampMs: nowMs,
+        timing,
         source: { kind: sourceKind, width, height, fps: this.fpsCounter.fps || 30, mirrored: cfg.calibration.mirrorX },
         hands: cfg.router.hands.enabled ? (multiRes ? multiRes.annotatedHands : hands) : [],
         face,

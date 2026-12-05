@@ -26,10 +26,12 @@ import time
 from typing import Any
 
 from router.builtin_plugins import register_builtin_plugins
+from router.field_codec import STFD_MAGIC, pack_stfd_packet, strip_dense_base64, unpack_stfd_packet
 from router.hand_geometry import enrich_hands_list
 from router.hub_logs import get_hub_logs
 from router.manifest_loader import MANIFEST_MODALITIES
 from router.ml_supervisor import MlWorkerError, MlWorkerSupervisor
+from router.osc_publisher import OscPublisher
 from router.plugin_registry import BackendPluginRegistry, InferContext, ModelRunnerPlugin
 from router.preprocess import DarkRoomPreprocessor
 from router.runners.geometry_motion_runner import _compute_flow_physics
@@ -130,7 +132,7 @@ def _has_module(name: str) -> bool:
         return False
 
 
-def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: str = "stderr") -> None:
+def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[Any], source: str, event: str = "stderr") -> None:
     """Drain a subprocess stderr stream in a daemon thread into the bounded HubLogRing."""
     stream = proc.stderr
     if stream is None:
@@ -139,7 +141,10 @@ def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: st
     def _drain() -> None:
         try:
             for raw_line in stream:
-                line = raw_line.strip()
+                if isinstance(raw_line, (bytes, bytearray)):
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                else:
+                    line = str(raw_line).strip()
                 if line:
                     get_hub_logs().record("warn", source, event, line)
         except Exception:
@@ -152,36 +157,55 @@ def _pipe_stderr_to_hub_logs(proc: subprocess.Popen[str], source: str, event: st
     ).start()
 
 
+def _read_exact(stream: Any, n: int) -> bytes:
+    """Read exactly `n` bytes from a binary stream, returning shorter only on EOF."""
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 class _AppleVisionBridge:
-    """Persistent stdin/stdout JSON-lines wrapper around compiled Swift Apple Vision ANE + CoreML worker."""
+    """Persistent stdin/stdout wrapper around compiled Swift Apple Vision ANE + CoreML worker.
+
+    Launches with `--binary-stdout` so high-res GPU planes (`256x144` `r16u` depth,
+    `256x144` `rgb8` normals, `384x216` `r8` person/foreground alpha, `128x72` `rg16f` flow)
+    return over `STFD/1` framing with zero base64 overhead, while transparently falling back
+    to legacy JSON-lines stdout if an older un-recompiled binary answers with `{...}`.
+    """
 
     def __init__(self, binary_path: Path, models_dir: Path) -> None:
         self.binary_path = binary_path
         self.models_dir = models_dir
         self._lock = threading.Lock()
-        self._proc: subprocess.Popen[str] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
 
     def available(self) -> bool:
         return self.binary_path.is_file() and os.access(self.binary_path, os.X_OK)
 
-    def _ensure_started(self) -> subprocess.Popen[str] | None:
+    def _ensure_started(self) -> subprocess.Popen[bytes] | None:
         if not self.available():
             return None
         if self._proc is None or self._proc.poll() is not None:
             self._proc = subprocess.Popen(
-                [str(self.binary_path)],
+                [str(self.binary_path), "--binary-stdout"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
+                text=False,
+                bufsize=0,
             )
             _pipe_stderr_to_hub_logs(self._proc, "ane", "ane_stderr")
             get_hub_logs().record(
                 "info",
                 "ane",
                 "ane_spawn",
-                f"Started Apple Vision ANE worker (pid={self._proc.pid})",
+                f"Started Apple Vision ANE worker (pid={self._proc.pid}, binary-stdout)",
             )
         return self._proc
 
@@ -201,6 +225,7 @@ class _AppleVisionBridge:
         depth_temporal_alpha: float | None = None,
         depth_near_percentile: float | None = None,
         depth_far_percentile: float | None = None,
+        field_profile: str = "legacy",
     ) -> dict[str, Any] | None:
         with self._lock:
             proc = self._ensure_started()
@@ -211,6 +236,8 @@ class _AppleVisionBridge:
                 "tasks": tasks,
                 "mirrorX": mirror_x,
                 "modelsDir": str(self.models_dir),
+                "fieldProfile": str(field_profile or "legacy"),
+                "binaryMode": True,
             }
             if max_hands is not None:
                 payload["maxHands"] = int(max(1, min(6, max_hands)))
@@ -232,15 +259,35 @@ class _AppleVisionBridge:
                 payload["depthNearPercentile"] = float(depth_near_percentile)
             if depth_far_percentile is not None:
                 payload["depthFarPercentile"] = float(depth_far_percentile)
-            req = json.dumps(payload)
+            req_bytes = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
             try:
-                proc.stdin.write(req + "\n")
+                proc.stdin.write(req_bytes)
                 proc.stdin.flush()
-                line = proc.stdout.readline()
-                if not line:
+                lead = _read_exact(proc.stdout, 4)
+                if len(lead) < 4:
                     get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE worker closed stdout unexpectedly")
                     return None
-                parsed = json.loads(line)
+                if lead == STFD_MAGIC:
+                    lens = _read_exact(proc.stdout, 8)
+                    if len(lens) < 8:
+                        get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE STFD prefix truncated")
+                        return None
+                    header_len, payload_len = struct.unpack(">II", lens)
+                    body = _read_exact(proc.stdout, header_len + payload_len)
+                    if len(body) < header_len + payload_len:
+                        get_hub_logs().record("warn", "ane", "ane_eof", "Apple Vision ANE STFD body truncated")
+                        return None
+                    header, planes = unpack_stfd_packet(lead + lens + body)
+                    patch_obj = header.get("patch")
+                    if not isinstance(patch_obj, dict):
+                        return None
+                    if planes:
+                        patch_obj["_binaryPlanes"] = planes
+                    return patch_obj
+                # Legacy JSON-lines fallback (e.g. un-recompiled binary)
+                rest = proc.stdout.readline()
+                line_bytes = lead + (rest or b"")
+                parsed = json.loads(line_bytes.decode("utf-8"))
                 return parsed if isinstance(parsed, dict) else None
             except Exception as exc:
                 get_hub_logs().record(
@@ -436,6 +483,15 @@ class PerceptionRouter:
         self._worker_thread: threading.Thread | None = None
         self._vmc_bridge: Any = None
         self._broadcast_listeners: list[Any] = []
+        self._frame_variant_listeners: list[Any] = []
+        self._binary_field_listeners: list[Any] = []
+        self._ws_sub_summary: dict[str, Any] = {
+            "wantsBinaryFields": False,
+            "fieldsClients": 0,
+            "anyOmitLegacyBase64": False,
+            "anyFullJsonFrames": True,
+            "fieldSpecs": {},
+        }
         self._apple_vision = _AppleVisionBridge(APPLE_VISION_BIN, MODELS_DIR)
         # Dedicated CoreML depth worker so medium-lane da2-coreml (34ms) never holds
         # self._apple_vision._lock behind fast-lane apple-vision-hands (16ms)!
@@ -510,6 +566,7 @@ class PerceptionRouter:
         self._subscribers: set[queue.Queue[str]] = set()
         self._control_subscribers: set[queue.Queue[str]] = set()
         self._control_listeners: list[Any] = []
+        self.osc_publisher = OscPublisher()
         self._zero_dce_sess: Any = None
         self._zero_dce_checked = False
         self._last_sweep_mono = time.monotonic()
@@ -890,42 +947,156 @@ class PerceptionRouter:
         self.broadcast_control_event({"type": "projects_updated", "projectId": pid, "deleted": True, "updatedAtMs": int(time.time() * 1000)})
         return {"ok": True, "deletedId": pid, "projects": out_all}
 
-    def _load_stage_calibration(self) -> dict[str, Any] | None:
+    @staticmethod
+    def _sanitize_scope_token(raw: str | None, default: str) -> str:
+        tok = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(raw or "").strip()).strip("-.")[:64]
+        return tok or default
+
+    def _stage_cal_scoped_path(self, rig_id: str, project_id: str | None) -> Path:
+        norm_rig = self._sanitize_scope_token(rig_id, "default")
+        norm_proj = self._sanitize_scope_token(project_id, "") if project_id else None
+        if norm_rig == "default" and not norm_proj:
+            return self._stage_cal_path
+        cal_dir = self._stage_cal_path.parent / "stage-calibrations"
+        fname = f"{norm_rig}__{norm_proj}.json" if norm_proj else f"{norm_rig}.json"
+        return cal_dir / fname
+
+    def _load_stage_calibration_from(self, path: Path) -> dict[str, Any] | None:
         try:
-            if self._stage_cal_path.is_file():
-                parsed = json.loads(self._stage_cal_path.read_text(encoding="utf-8"))
+            if path.is_file():
+                parsed = json.loads(path.read_text(encoding="utf-8"))
                 return parsed if isinstance(parsed, dict) else None
         except (OSError, ValueError):
             pass
         return None
 
-    def get_stage_calibration(self) -> dict[str, Any]:
+    def _load_stage_calibration(self) -> dict[str, Any] | None:
+        return self._load_stage_calibration_from(self._stage_cal_path)
+
+    def _list_calibration_rigs_unlocked(self) -> list[str]:
+        rigs = {"default"}
+        cal_dir = self._stage_cal_path.parent / "stage-calibrations"
+        try:
+            if cal_dir.is_dir():
+                for f in cal_dir.glob("*.json"):
+                    stem = f.stem
+                    rigs.add(stem.split("__", 1)[0])
+        except OSError:
+            pass
+        return sorted(rigs)
+
+    def get_stage_calibration(
+        self,
+        *,
+        rig_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        norm_rig = self._sanitize_scope_token(rig_id, "default")
+        norm_proj = self._sanitize_scope_token(project_id, "") if project_id else None
         with self._lock:
+            inherited = False
+            if norm_rig == "default" and not norm_proj:
+                doc = dict(self._stage_calibration) if self._stage_calibration else None
+            else:
+                doc = self._load_stage_calibration_from(self._stage_cal_scoped_path(norm_rig, norm_proj))
+                if doc is None and norm_proj:
+                    # Fall back cleanly to the shared physical rig calibration if project has no override
+                    rig_path = self._stage_cal_scoped_path(norm_rig, None)
+                    doc = (
+                        dict(self._stage_calibration)
+                        if norm_rig == "default" and self._stage_calibration
+                        else self._load_stage_calibration_from(rig_path)
+                    )
+                    if doc is not None:
+                        inherited = True
+            coord_graph = doc.get("coordinateGraph") if isinstance(doc, dict) else None
             return {
                 "ok": True,
-                "calibration": dict(self._stage_calibration) if self._stage_calibration else None,
+                "rigId": norm_rig,
+                "projectId": norm_proj,
+                "inheritedFromRig": inherited,
+                "calibration": doc,
+                "coordinateGraph": coord_graph if isinstance(coord_graph, dict) else None,
+                "availableRigs": self._list_calibration_rigs_unlocked(),
             }
 
-    def save_stage_calibration(self, payload: dict[str, Any] | None) -> dict[str, Any]:
+    def save_stage_calibration(
+        self,
+        payload: dict[str, Any] | None,
+        *,
+        rig_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        raw_rig = rig_id or (payload.get("rigId") if isinstance(payload, dict) else None)
+        raw_proj = project_id if project_id is not None else (payload.get("projectId") if isinstance(payload, dict) else None)
+        norm_rig = self._sanitize_scope_token(raw_rig, "default")
+        norm_proj = self._sanitize_scope_token(raw_proj, "") if raw_proj else None
+        target_path = self._stage_cal_scoped_path(norm_rig, norm_proj)
+        is_default_scope = norm_rig == "default" and not norm_proj
+
         with self._lock:
-            if payload is None or payload.get("clear") is True:
-                self._stage_calibration = None
-                self._scene_graph.set_stage_box(None)
+            if payload is None or payload.get("clear") is True or (
+                isinstance(payload, dict)
+                and "calibration" in payload
+                and payload.get("calibration") is None
+                and payload.get("coordinateGraph") is None
+            ):
+                if is_default_scope:
+                    self._stage_calibration = None
+                    self._scene_graph.set_stage_box(None)
                 try:
-                    if self._stage_cal_path.is_file():
-                        self._stage_cal_path.unlink()
+                    if target_path.is_file():
+                        target_path.unlink()
                 except OSError:
                     pass
-                return {"ok": True, "calibration": None}
-            cal = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else payload
-            self._stage_calibration = dict(cal)
-            self._scene_graph.set_stage_box(self._stage_calibration.get("stageBoxM"))
-            try:
-                self._stage_cal_path.parent.mkdir(parents=True, exist_ok=True)
-                self._stage_cal_path.write_text(json.dumps(self._stage_calibration, indent=2), encoding="utf-8")
-            except OSError:
-                pass
-            return {"ok": True, "calibration": dict(self._stage_calibration)}
+                rigs = self._list_calibration_rigs_unlocked()
+                saved_doc = None
+            else:
+                cal = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else None
+                graph = payload.get("coordinateGraph") if isinstance(payload.get("coordinateGraph"), dict) else None
+                if cal is not None:
+                    saved_doc = dict(cal)
+                    if graph is not None:
+                        saved_doc["coordinateGraph"] = dict(graph)
+                elif graph is not None:
+                    saved_doc = {
+                        "rigId": norm_rig,
+                        "projectId": norm_proj,
+                        "stageBoxM": graph.get("stageBoxM"),
+                        "coordinateGraph": dict(graph),
+                    }
+                else:
+                    saved_doc = dict(payload)
+                if is_default_scope:
+                    self._stage_calibration = dict(saved_doc)
+                    self._scene_graph.set_stage_box(saved_doc.get("stageBoxM"))
+                try:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target_path.write_text(json.dumps(saved_doc, indent=2), encoding="utf-8")
+                except OSError:
+                    pass
+                rigs = self._list_calibration_rigs_unlocked()
+
+        self.broadcast_control_event(
+            {
+                "type": "stage_calibration_updated",
+                "rigId": norm_rig,
+                "projectId": norm_proj,
+                "updatedAtMs": int(time.time() * 1000),
+            }
+        )
+        return {
+            "ok": True,
+            "rigId": norm_rig,
+            "projectId": norm_proj,
+            "calibration": dict(saved_doc) if isinstance(saved_doc, dict) else None,
+            "coordinateGraph": (
+                dict(saved_doc["coordinateGraph"])
+                if isinstance(saved_doc, dict) and isinstance(saved_doc.get("coordinateGraph"), dict)
+                else None
+            ),
+            "availableRigs": rigs,
+        }
 
     def attach_vmc_bridge(self, bridge: Any) -> None:
         self._vmc_bridge = bridge
@@ -1106,8 +1277,11 @@ class PerceptionRouter:
             "projector-calibration",
             "vmc-osc-60hz",
         ]
-        if self._broadcast_listeners:
+        if self._broadcast_listeners or self._frame_variant_listeners:
             caps.append("ws-stream")
+        if self._binary_field_listeners:
+            caps.append("stfd-binary-fields")
+        caps.append("osc-publisher")
         if self._apple_vision.available():
             caps.extend(["apple-vision-ane", "native-ane-60fps", "ane-4person-instances", "ane-ocr-barcodes", "ane-optical-flow"])
         if self._has_cv2 and self._has_numpy:
@@ -1196,6 +1370,7 @@ class PerceptionRouter:
             req_tasks=ctx.req_tasks,
             model_params=worker_model_params,
             requested_signals=ctx.requested_signals,
+            field_profile=ctx.field_profile,
         )
         if not resp.get("ok"):
             raise MlWorkerError(str(resp.get("error") or f"Worker inference failed for {plugin.id}"))
@@ -1365,6 +1540,8 @@ class PerceptionRouter:
         mirror_x: bool = True,
     ) -> None:
         tasks_set = set(av_tasks or [])
+        if isinstance(av_res.get("_binaryPlanes"), list) and av_res["_binaryPlanes"]:
+            patch.setdefault("_binaryPlanes", []).extend(av_res["_binaryPlanes"])
         if "hands" in av_res:
             patch["hands"] = av_res["hands"]
             patch["activeEngines"]["hands"] = "backend:apple-vision-hands"
@@ -2150,12 +2327,74 @@ class PerceptionRouter:
         with self._lock:
             self._subscribers.discard(q)
 
-    def _broadcast(self, frame: dict[str, Any]) -> None:
-        serialized = json.dumps(frame, separators=(",", ":"))
+    def add_frame_variant_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb not in self._frame_variant_listeners:
+                self._frame_variant_listeners.append(cb)
+
+    def remove_frame_variant_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb in self._frame_variant_listeners:
+                self._frame_variant_listeners.remove(cb)
+
+    def add_binary_field_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb not in self._binary_field_listeners:
+                self._binary_field_listeners.append(cb)
+
+    def remove_binary_field_listener(self, cb: Any) -> None:
+        with self._lock:
+            if cb in self._binary_field_listeners:
+                self._binary_field_listeners.remove(cb)
+
+    def update_ws_subscriptions(self, summary: dict[str, Any]) -> None:
+        if not isinstance(summary, dict):
+            return
+        with self._lock:
+            self._ws_sub_summary = dict(summary)
+
+    def get_active_field_profile(self) -> str:
+        with self._lock:
+            return "gpu-hq" if self._ws_sub_summary.get("wantsBinaryFields") else "legacy"
+
+    def get_osc_status(self) -> dict[str, Any]:
+        return self.osc_publisher.status()
+
+    def configure_osc(self, payload: dict[str, Any]) -> dict[str, Any]:
+        status = self.osc_publisher.configure(payload if isinstance(payload, dict) else {})
+        self.broadcast_control_event(
+            {
+                "type": "osc_updated",
+                "osc": status,
+                "updatedAtMs": int(time.time() * 1000),
+            }
+        )
+        return status
+
+    def publish_osc_bus(self, channels: dict[str, Any]) -> dict[str, Any]:
+        sent = self.osc_publisher.publish_bus_channels(channels)
+        return {"ok": True, "sent": sent, "status": self.osc_publisher.status()}
+
+    def _broadcast(
+        self,
+        frame: dict[str, Any],
+        binary_planes: list[tuple[dict[str, Any], bytes]] | None = None,
+    ) -> None:
         with self._lock:
             self._latest_frame = frame
             subs = list(self._subscribers)
             listeners = list(self._broadcast_listeners)
+            variant_listeners = list(self._frame_variant_listeners)
+            field_listeners = list(self._binary_field_listeners)
+            sub_summary = dict(self._ws_sub_summary)
+
+        any_omit_b64 = bool(sub_summary.get("anyOmitLegacyBase64"))
+        serialized = json.dumps(frame, separators=(",", ":"))
+        lean_serialized = (
+            json.dumps(strip_dense_base64(frame), separators=(",", ":"))
+            if any_omit_b64 and variant_listeners
+            else None
+        )
         for q in subs:
             try:
                 if q.full():
@@ -2171,8 +2410,39 @@ class PerceptionRouter:
                 cb(serialized)
             except Exception:
                 pass
+        for vcb in variant_listeners:
+            try:
+                vcb(serialized, lean_serialized)
+            except Exception:
+                pass
+        try:
+            self.osc_publisher.publish_raw_frame(frame)
+        except Exception:
+            pass
+        if binary_planes and field_listeners:
+            timing = frame.get("timing") if isinstance(frame.get("timing"), dict) else {}
+            try:
+                stfd_bytes = pack_stfd_packet(
+                    binary_planes,
+                    frame_seq=int(frame.get("frameSeq") or 0),
+                    source_frame_id=int(timing.get("sourceFrameId") or 0),
+                    capture_ts_ms=float(timing.get("captureTsMs") or frame.get("timestampMs") or 0),
+                )
+            except Exception:
+                stfd_bytes = b""
+            if stfd_bytes:
+                for fcb in field_listeners:
+                    try:
+                        fcb(stfd_bytes)
+                    except Exception:
+                        pass
 
-    def ingest_external_frame(self, patch: dict[str, Any]) -> dict[str, Any]:
+    def ingest_external_frame(
+        self,
+        patch: dict[str, Any],
+        *,
+        binary_planes: list[tuple[dict[str, Any], bytes]] | None = None,
+    ) -> dict[str, Any]:
         """Merges any SpatialFrame patch (POST /api/frame), including `customOutputs` & `routingStatus`."""
         with self._lock:
             self._seq += 1
@@ -2188,7 +2458,7 @@ class PerceptionRouter:
                 "calibration3d", "preprocess", "acoustic", "affect", "biometrics",
                 "optics", "pointTrack", "grounding", "scene3d", "wildlifeDocs",
                 "avatar", "avatars", "bodyActions", "stageCalibration",
-                "controls", "compare",
+                "timing", "controls", "compare",
             ):
                 if key in patch:
                     base[key] = patch[key]
@@ -2208,7 +2478,7 @@ class PerceptionRouter:
                 merged_t = dict(base.get("timingsMs") or {})
                 merged_t.update(patch["timingsMs"])
                 base["timingsMs"] = merged_t
-        self._broadcast(base)
+        self._broadcast(base, binary_planes=binary_planes)
         return {"ok": True, "frameSeq": base["frameSeq"]}
 
     def _ensure_zero_dce(self) -> Any:
@@ -2620,6 +2890,7 @@ class PerceptionRouter:
                 depth_far_percentile=(
                     float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
                 ),
+                field_profile=ctx.field_profile,
             )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             if av_res:
@@ -2703,8 +2974,50 @@ class PerceptionRouter:
         model_params: dict[str, dict[str, Any]] | None = None,
         requested_signals: list[str] | None = None,
         helper_modalities: list[str] | None = None,
+        source_frame_id: int | None = None,
+        capture_ts_ms: float | None = None,
+        video_frame_indexed: bool | None = None,
+        field_profile: str | None = None,
     ) -> dict[str, Any]:
-        """Synchronously runs requested perception plugins on a JPEG frame."""
+        patch, _planes = self.infer_jpeg_with_planes(
+            jpeg_bytes,
+            tasks=tasks,
+            engines=engines,
+            mirror_x=mirror_x,
+            edge_threshold=edge_threshold,
+            broadcast=broadcast,
+            dark_room_boost=dark_room_boost,
+            open_vocab_prompts=open_vocab_prompts,
+            model_params=model_params,
+            requested_signals=requested_signals,
+            helper_modalities=helper_modalities,
+            source_frame_id=source_frame_id,
+            capture_ts_ms=capture_ts_ms,
+            video_frame_indexed=video_frame_indexed,
+            field_profile=field_profile,
+        )
+        return patch
+
+    def infer_jpeg_with_planes(
+        self,
+        jpeg_bytes: bytes,
+        tasks: list[str] | None = None,
+        engines: dict[str, str] | None = None,
+        mirror_x: bool | None = None,
+        edge_threshold: int | None = None,
+        broadcast: bool = False,
+        dark_room_boost: bool | None = None,
+        open_vocab_prompts: list[str] | None = None,
+        model_params: dict[str, dict[str, Any]] | None = None,
+        requested_signals: list[str] | None = None,
+        helper_modalities: list[str] | None = None,
+        source_frame_id: int | None = None,
+        capture_ts_ms: float | None = None,
+        video_frame_indexed: bool | None = None,
+        field_profile: str | None = None,
+    ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], bytes]]]:
+        """Synchronously runs requested perception plugins and returns `(json_patch, binary_planes)`."""
+        t0_infer_wall = time.perf_counter()
         self._last_jpeg = jpeg_bytes
         if not broadcast:
             self._last_http_infer_at = time.monotonic()
@@ -2902,6 +3215,11 @@ class PerceptionRouter:
 
         # 1. Stage-0 upstream operator isolation (runs ANE person-instances + body2d FIRST, masks bystanders!)
         helper_set_in = {str(m).strip() for m in (helper_modalities or []) if isinstance(m, str) and m.strip()}
+        eff_field_profile = (
+            str(field_profile).strip().lower()
+            if isinstance(field_profile, str) and field_profile.strip()
+            else self.get_active_field_profile()
+        )
         ctx = InferContext(
             raw_jpeg=jpeg_bytes,
             infer_jpeg=infer_bytes,
@@ -2914,6 +3232,7 @@ class PerceptionRouter:
             req_tasks=req_tasks,
             model_params=eff_model_params,
             requested_signals=eff_requested_signals,
+            field_profile=eff_field_profile,
         )
         stage0_internal_helpers = self._run_stage0_operator_isolation(
             ctx,
@@ -3000,10 +3319,48 @@ class PerceptionRouter:
             if self._ml_supervisor is not None:
                 self._ml_supervisor.sweep_idle(now_mono)
 
-        if broadcast and patch["activeEngines"]:
-            self.ingest_external_frame(patch)
+        if source_frame_id is not None:
+            patch["sourceFrameId"] = int(source_frame_id)
+        if capture_ts_ms is not None:
+            patch["captureTsMs"] = float(capture_ts_ms)
+        if source_frame_id is not None or capture_ts_ms is not None:
+            infer_total_ms = round((time.perf_counter() - t0_infer_wall) * 1000.0, 2)
+            sfid = int(source_frame_id) if source_frame_id is not None else 0
+            cts = float(capture_ts_ms) if capture_ts_ms is not None else float(int(time.time() * 1000))
+            mod_frames: dict[str, dict[str, Any]] = {}
+            for cat, eng_id in (patch.get("activeEngines") or {}).items():
+                lat = patch.get("timingsMs", {}).get(eng_id) if isinstance(eng_id, str) else None
+                mod_frames[str(cat)] = {
+                    "sourceFrameId": sfid,
+                    "captureTsMs": cts,
+                    "latencyMs": round(float(lat), 2) if isinstance(lat, (int, float)) else infer_total_ms,
+                }
+            patch["timing"] = {
+                "sourceFrameId": sfid,
+                "captureTsMs": cts,
+                "videoFrameIndexed": bool(video_frame_indexed) if video_frame_indexed is not None else True,
+                "modalityFrames": mod_frames,
+            }
 
-        return patch
+        raw_binary_planes = patch.pop("_binaryPlanes", None)
+        binary_planes: list[tuple[dict[str, Any], bytes]] = (
+            raw_binary_planes if isinstance(raw_binary_planes, list) else []
+        )
+        if binary_planes and (source_frame_id is not None or capture_ts_ms is not None):
+            enriched_planes: list[tuple[dict[str, Any], bytes]] = []
+            for p_desc, p_bytes in binary_planes:
+                d = dict(p_desc)
+                if source_frame_id is not None:
+                    d.setdefault("sourceFrameId", int(source_frame_id))
+                if capture_ts_ms is not None:
+                    d.setdefault("captureTsMs", float(capture_ts_ms))
+                enriched_planes.append((d, p_bytes))
+            binary_planes = enriched_planes
+
+        if broadcast and patch["activeEngines"]:
+            self.ingest_external_frame(patch, binary_planes=binary_planes or None)
+
+        return patch, binary_planes
 
     def run_quick_benchmark(self) -> dict[str, Any]:
         """Runs a fast synthetic multi-domain self-benchmark across ready local plugins."""
@@ -3093,7 +3450,14 @@ class PerceptionRouter:
                 continue
             if not self._has_active_backend_tasks():
                 continue
-            self.infer_jpeg(jpeg_bytes, tasks=None, broadcast=True)
+            self.infer_jpeg(
+                jpeg_bytes,
+                tasks=None,
+                broadcast=True,
+                source_frame_id=int(seq),
+                capture_ts_ms=float(int(time.time() * 1000)),
+                video_frame_indexed=False,
+            )
 
     def start(self) -> None:
         self._stop_event.clear()
@@ -3105,6 +3469,7 @@ class PerceptionRouter:
         self._native_cam.stop()
         self._apple_vision.stop()
         self._apple_depth_vision.stop()
+        self.osc_publisher.close()
         if self._ml_supervisor is not None:
             self._ml_supervisor.stop()
         self._sota.unload_all()

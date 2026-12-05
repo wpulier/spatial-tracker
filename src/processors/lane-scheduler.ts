@@ -4,6 +4,7 @@ import {
   type CategoryRoutingStatus,
   type CustomCategoryOutput,
   type EngineLane,
+  type ModalityFrameTiming,
   type RouterEngineDescriptor,
   type SpatialFrame,
   type SpatialTrackerConfig,
@@ -468,6 +469,9 @@ interface ModalityCacheSlot {
   scene3d?: SpatialFrame["scene3d"];
   wildlifeDocs?: SpatialFrame["wildlifeDocs"];
   customOutput?: CustomCategoryOutput;
+  sourceFrameId?: number;
+  captureTsMs?: number;
+  latencyMs?: number;
 }
 
 export interface MergedBackendSnapshot {
@@ -504,6 +508,7 @@ export interface MergedBackendSnapshot {
   routingStatus: Record<string, CategoryRoutingStatus>;
   activeEngines: Record<string, string>;
   timingsMs: Record<string, number>;
+  modalityFrames?: Partial<Record<CategoryId, ModalityFrameTiming>>;
 }
 
 /**
@@ -561,10 +566,17 @@ export class BackendModalityCache {
     ttlMs: number,
     res: BackendInferResponse,
     nowMs: number,
+    correlation?: { sourceFrameId?: number; captureTsMs?: number },
   ): void {
     const allTimings = res.timingsMs ?? {};
     const activeEng = (res.activeEngines ?? {}) as Record<string, string | undefined>;
     const respStatus = res.routingStatus ?? {};
+    const corrFrameId = correlation?.sourceFrameId ?? res.sourceFrameId;
+    const corrCaptureTs = correlation?.captureTsMs ?? res.captureTsMs;
+    const endToEndLatencyMs =
+      typeof corrCaptureTs === "number" && Number.isFinite(corrCaptureTs)
+        ? Math.max(0, Math.round((nowMs - corrCaptureTs) * 10) / 10)
+        : undefined;
 
     for (const cat of categories) {
       const sentEp = sentEpochs[cat];
@@ -608,6 +620,11 @@ export class BackendModalityCache {
         framesFromModel: nextFrames,
         routingStatus,
         timingsMs: slotTimings,
+        sourceFrameId: corrFrameId,
+        captureTsMs: corrCaptureTs,
+        latencyMs:
+          endToEndLatencyMs ??
+          (engId && typeof slotTimings[engId] === "number" ? slotTimings[engId] : undefined),
       };
 
       switch (cat) {
@@ -727,6 +744,9 @@ export class BackendModalityCache {
             }
           : undefined,
         timingsMs: subEng && typeof allTimings[subEng] === "number" ? { [subEng]: allTimings[subEng] } : {},
+        sourceFrameId: corrFrameId,
+        captureTsMs: corrCaptureTs,
+        latencyMs: endToEndLatencyMs,
         subjects: res.subjects,
         primarySubjectId: res.primarySubjectId,
       };
@@ -762,6 +782,14 @@ export class BackendModalityCache {
       if (s.engineId) out.activeEngines[cat] = s.engineId;
       if (s.routingStatus) out.routingStatus[cat] = s.routingStatus;
       Object.assign(out.timingsMs, s.timingsMs);
+      if (typeof s.sourceFrameId === "number") {
+        if (!out.modalityFrames) out.modalityFrames = {};
+        out.modalityFrames[cat] = {
+          sourceFrameId: s.sourceFrameId,
+          captureTsMs: s.captureTsMs ?? s.atMs,
+          latencyMs: s.latencyMs ?? Math.max(0, Math.round((nowMs - (s.captureTsMs ?? s.atMs)) * 10) / 10),
+        };
+      }
 
       switch (cat) {
         case "hands":

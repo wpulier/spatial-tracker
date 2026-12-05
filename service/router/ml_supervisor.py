@@ -30,6 +30,7 @@ import threading
 import time
 from typing import Any
 
+from router.field_codec import unpack_planes_aligned
 from router.hub_logs import RUNNER_LOAD_ERR_PREFIX, get_hub_logs
 from router.ml_ipc import read_frame, write_frame
 
@@ -574,8 +575,9 @@ class MlWorkerSupervisor:
         req_tasks: set[str],
         model_params: dict[str, dict[str, Any]],
         requested_signals: set[str],
+        field_profile: str = "legacy",
     ) -> dict[str, Any]:
-        return self.get_pool(pool_name).call(
+        resp, raw_payload = self.get_pool(pool_name).call_with_payload(
             "infer_plugin",
             {
                 "engineId": engine_id,
@@ -588,9 +590,17 @@ class MlWorkerSupervisor:
                 "reqTasks": sorted(req_tasks),
                 "modelParams": model_params,
                 "requestedSignals": sorted(requested_signals),
+                "fieldProfile": field_profile,
             },
             payload=jpeg_bytes,
         )
+        bin_descs = resp.get("binaryDescriptors")
+        if isinstance(bin_descs, list) and bin_descs and raw_payload:
+            planes = unpack_planes_aligned(bin_descs, raw_payload)
+            sub = resp.get("sub")
+            if isinstance(sub, dict):
+                sub.setdefault("_binaryPlanes", []).extend(planes)
+        return resp
 
     def call_rpc(
         self,

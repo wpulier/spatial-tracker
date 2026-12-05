@@ -30,6 +30,7 @@ SERVICE_ROOT = Path(__file__).resolve().parent
 if str(SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVICE_ROOT))
 
+from router.field_codec import pack_planes_aligned
 from router.ml_ipc import isolate_ipc_stdout, read_frame, write_frame
 
 
@@ -100,6 +101,7 @@ def main() -> int:
                     req_tasks=set(req.get("reqTasks") or []),
                     model_params=dict(req.get("modelParams") or {}),
                     requested_signals=set(req.get("requestedSignals") or []),
+                    field_profile=str(req.get("fieldProfile") or "legacy"),
                 )
                 sub: dict[str, Any] = {
                     "activeEngines": {},
@@ -111,6 +113,11 @@ def main() -> int:
                 img_dims: list[int] | None = None
                 if ctx._bgr_image is not None:
                     img_dims = [int(ctx._bgr_image.shape[1]), int(ctx._bgr_image.shape[0])]
+                raw_planes = sub.pop("_binaryPlanes", None)
+                bin_descriptors: list[dict[str, Any]] = []
+                bin_payload = b""
+                if isinstance(raw_planes, list) and raw_planes:
+                    bin_descriptors, bin_payload = pack_planes_aligned(raw_planes)
                 _send(
                     {
                         "reqId": req_id,
@@ -119,7 +126,9 @@ def main() -> int:
                         "dtMs": dt_ms,
                         "imageDims": img_dims,
                         "sub": sub,
-                    }
+                        **({"binaryDescriptors": bin_descriptors} if bin_descriptors else {}),
+                    },
+                    payload=bin_payload,
                 )
                 return
 

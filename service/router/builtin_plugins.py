@@ -722,6 +722,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
     def _run_rvm(ctx: InferContext, patch: dict[str, Any]) -> float | None:
         p = ctx.params_for("backend:rvm", "segmentation")
         ds = float(p.get("rvmDownsample", 0.5))
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         matte = router._sota.run_matting(
             ctx.infer_jpeg,
@@ -730,11 +731,14 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
             img_bgr=ctx.get_bgr(),
             rvm_downsample=ds,
             include_fgr=("rvmFgr" in ctx.requested_signals),
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if matte is None:
             return None
         patch["segmentation"] = matte
+        if emit_bin and router._sota.segmentation._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.segmentation._last_binary_planes)
         patch["activeEngines"]["segmentation"] = "backend:rvm"
         patch["timingsMs"]["backend:rvm"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["segmentation"] = {
@@ -842,6 +846,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         far_p = float(p.get("farPercentile", 98.0))
         in_sz = int(p["inputSize"]) if isinstance(p.get("inputSize"), (int, float)) else 378
         want_normals = "depthNormals" in ctx.requested_signals
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         field = router._sota.run_onnx_depth(
             ctx.infer_jpeg,
@@ -853,6 +858,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
             far_percentile=far_p,
             input_size=in_sz,
             include_normals=want_normals,
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if field is None:
@@ -860,6 +866,8 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         patch["depth"] = field
         if want_normals and router._sota.depth._last_normals is not None:
             patch["normals"] = router._sota.depth._last_normals
+        if emit_bin and router._sota.depth._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.depth._last_binary_planes)
         patch["activeEngines"]["depth"] = "backend:da2-metric-indoor"
         patch["timingsMs"]["backend:da2-metric-indoor"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["depth"] = {
@@ -951,6 +959,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         far_p = float(p.get("farPercentile", 98.0))
         in_sz = int(p["inputSize"]) if isinstance(p.get("inputSize"), (int, float)) else None
         want_normals = "depthNormals" in ctx.requested_signals
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         field = router._sota.run_onnx_depth(
             ctx.infer_jpeg,
@@ -962,6 +971,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
             far_percentile=far_p,
             input_size=in_sz,
             include_normals=want_normals,
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if field is None:
@@ -969,6 +979,8 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         patch["depth"] = field
         if want_normals and router._sota.depth._last_normals is not None:
             patch["normals"] = router._sota.depth._last_normals
+        if emit_bin and router._sota.depth._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.depth._last_binary_planes)
         patch["activeEngines"]["depth"] = "backend:depth-anything-v2-onnx"
         patch["timingsMs"]["backend:depth-anything-v2-onnx"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["depth"] = {
@@ -1017,6 +1029,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         far_p = float(p.get("farPercentile", 98.0))
         in_sz = int(p["inputSize"]) if isinstance(p.get("inputSize"), (int, float)) else None
         want_normals = "depthNormals" in ctx.requested_signals
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         field = router._sota.run_onnx_depth(
             ctx.infer_jpeg,
@@ -1028,6 +1041,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
             far_percentile=far_p,
             input_size=in_sz,
             include_normals=want_normals,
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if field is None:
@@ -1035,6 +1049,8 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
         patch["depth"] = field
         if want_normals and router._sota.depth._last_normals is not None:
             patch["normals"] = router._sota.depth._last_normals
+        if emit_bin and router._sota.depth._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.depth._last_binary_planes)
         patch["activeEngines"]["depth"] = "backend:depth-anything-v3"
         patch["timingsMs"]["backend:depth-anything-v3"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["depth"] = {
@@ -1350,6 +1366,7 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
     def _run_cv_flow(ctx: InferContext, patch: dict[str, Any]) -> float | None:
         p = ctx.params_for("backend:opencv-flow-lk", "motion")
         max_pts = int(p.get("maxPoints", 20))
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         flow_field, tracked = router._sota.run_optical_flow_and_points(
             ctx.infer_jpeg,
@@ -1358,12 +1375,15 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
             img_bgr=ctx.get_bgr(),
             max_points=max_pts,
             include_physics=("flowPhysics" in ctx.requested_signals),
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if flow_field is None:
             return None
         patch["motionFlow"] = flow_field
         patch["trackedPoints"] = tracked
+        if emit_bin and router._sota.geometry._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.geometry._last_binary_planes)
         patch["activeEngines"]["motion"] = "backend:opencv-flow-lk"
         patch["timingsMs"]["backend:opencv-flow-lk"] = round(dt, 2)
         patch.setdefault("_auditMeta", {})["motion"] = {
@@ -1411,18 +1431,22 @@ def register_builtin_plugins(registry: BackendPluginRegistry, router: Any, model
     ))
 
     def _run_neuflow(ctx: InferContext, patch: dict[str, Any]) -> float | None:
+        emit_bin = ctx.field_profile == "gpu-hq"
         t0 = time.perf_counter()
         flow_field, tracked = router._sota.run_optical_flow_and_points(
             ctx.infer_jpeg,
             ctx.mirror_x,
             engine_id="backend:neuflow-v2",
             include_physics=("flowPhysics" in ctx.requested_signals),
+            emit_binary=emit_bin,
         )
         dt = (time.perf_counter() - t0) * 1000.0
         if flow_field is None:
             return None
         patch["motionFlow"] = flow_field
         patch["trackedPoints"] = tracked
+        if emit_bin and router._sota.geometry._last_binary_planes:
+            patch.setdefault("_binaryPlanes", []).extend(router._sota.geometry._last_binary_planes)
         patch["activeEngines"]["motion"] = "backend:neuflow-v2"
         patch["timingsMs"]["backend:neuflow-v2"] = round(dt, 2)
         return dt

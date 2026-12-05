@@ -24,6 +24,8 @@ export default defineConfig({
       "@spatial-tracker/sdk/overlay": path.resolve(pkgRoot, "src/overlay.ts"),
       "@spatial-tracker/sdk/avatar": path.resolve(pkgRoot, "src/avatar.ts"),
       "@spatial-tracker/sdk/phone": path.resolve(pkgRoot, "src/phone.ts"),
+      "@spatial-tracker/sdk/capture": path.resolve(pkgRoot, "src/capture.ts"),
+      "@spatial-tracker/sdk/gpu": path.resolve(pkgRoot, "src/gpu.ts"),
       "@spatial-tracker/sdk": path.resolve(pkgRoot, "src/index.ts"),
     },
   },

@@ -1,4 +1,5 @@
 import { createEmptySpatialFrame, type SpatialFrame } from "./protocol";
+import { SpatialFieldBank } from "./runtime/field-bank";
 
 export type SpatialFrameListener = (frame: SpatialFrame) => void;
 
@@ -9,6 +10,11 @@ export type SpatialFrameListener = (frame: SpatialFrame) => void;
 export interface SpatialStreamChannel {
   getLatestFrame(): SpatialFrame;
   subscribe(listener: SpatialFrameListener): () => void;
+  /**
+   * Runtime-agnostic binary field bank (`depth`, `normals`, `segAlpha`, `segFgr`, `flow`)
+   * kept outside `SpatialFrame` JSON so GPU renderers upload raw typed arrays with zero base64.
+   */
+  getFieldBank?(): SpatialFieldBank;
   /**
    * Start an engine tape (src/runtime/engine-tape.ts) of the gesture engine behind this channel: every
    * line goes to `onLine` until `stop()`. Null when no engine is attached (e.g. a backend-only stream).
@@ -32,6 +38,11 @@ export class MutableSpatialStreamChannel implements SpatialStreamChannel {
   private latest: SpatialFrame = createEmptySpatialFrame();
   private listeners = new Set<SpatialFrameListener>();
   private tapeOpener: EngineTapeOpener | null = null;
+  private readonly fieldBank = new SpatialFieldBank();
+
+  getFieldBank(): SpatialFieldBank {
+    return this.fieldBank;
+  }
 
   /** The pipeline attaches its gesture engine here so recorders can tape it. */
   setEngineTapeOpener(opener: EngineTapeOpener | null): void {
@@ -54,6 +65,7 @@ export class MutableSpatialStreamChannel implements SpatialStreamChannel {
   }
 
   reset(): void {
+    this.fieldBank.clear();
     this.latest = createEmptySpatialFrame();
     for (const listener of this.listeners) {
       listener(this.latest);

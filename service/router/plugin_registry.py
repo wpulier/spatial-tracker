@@ -43,6 +43,7 @@ class InferContext:
     req_tasks: set[str]
     model_params: dict[str, dict[str, Any]] = field(default_factory=dict)
     requested_signals: set[str] = field(default_factory=set)
+    field_profile: str = "legacy"
     _bgr_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _bgr_decoded: bool = field(default=False, repr=False)
     _bgr_image: Any = field(default=None, repr=False)
@@ -549,6 +550,10 @@ class BackendPluginRegistry:
                 if k in ("activeEngines", "timingsMs", "routingStatus", "customOutputs", "_auditMeta"):
                     if isinstance(v, dict):
                         target.setdefault(k, {}).update(v)
+                elif k == "_binaryPlanes" and isinstance(v, list):
+                    existing_bp = list(target.get("_binaryPlanes") or [])
+                    existing_bp.extend(v)
+                    target["_binaryPlanes"] = existing_bp
                 elif k == "objects" and isinstance(v, list):
                     existing = list(target.get("objects") or [])
                     existing.extend(v)

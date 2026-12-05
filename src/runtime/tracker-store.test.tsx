@@ -4,12 +4,16 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFactoryDefaultsState, setCategoryDefault, writeStoredDefaults } from "../core/defaults-store";
+import { manifestFromDefaults } from "../core/project-defaults";
+import { writeStoredProjects } from "../core/projects-store";
 import {
   SpatialTrackerProvider,
   useSpatialTracker,
   useSpatialTrackerActions,
   type TrackerStoreActions,
 } from "../react/provider";
+import { TrackerServiceBadge } from "../react/TrackerServiceBadge";
 import { EMPTY_TELEMETRY_SUMMARY } from "./frame-pipeline";
 import { TrackerStore } from "./tracker-store";
 
@@ -492,6 +496,157 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
     } finally {
       store.dispose();
       expect(revokeSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("runs serviceUrl: null in strict standalone browser-only mode with zero localhost network calls, deterministic bundled settings, and clean badge/camera UI", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy.mockClear();
+
+    const wsCtor = vi.fn();
+    const esCtor = vi.fn();
+    const origWs = globalThis.WebSocket;
+    const origEs = globalThis.EventSource;
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = wsCtor;
+    (globalThis as unknown as { EventSource: unknown }).EventSource = esCtor;
+
+    try {
+      // Seed stale Hub-mode localStorage (global defaults + stale project record) that standalone MUST ignore
+      const pollutedDefaults = setCategoryDefault(
+        createFactoryDefaultsState(),
+        "hands",
+        "backend:apple-vision-hands",
+      );
+      writeStoredDefaults(pollutedDefaults);
+      writeStoredProjects([
+        {
+          id: "web-demo",
+          name: "Stale Cached Web Demo",
+          description: "Old deploy",
+          categories: ["hands", "depth", "motion"],
+          modelOverrides: { hands: "backend:wilor-mini" },
+          modelParamOverrides: { hands: { minConfidence: 0.11 } },
+          actions: [],
+          actionBindings: {},
+          updatedAtMs: 999999,
+        },
+      ]);
+
+      const manifest = manifestFromDefaults(
+        {
+          schemaVersion: "1.0",
+          id: "web-demo-defaults",
+          projectId: "web-demo",
+          categories: ["hands", "pose"],
+          modelOverrides: {
+            hands: "browser:mediapipe-hands",
+            pose: "backend:apple-vision-body3d",
+          },
+          modelParamOverrides: {
+            hands: { minConfidence: 0.68 },
+          },
+          actions: [],
+        },
+        {
+          name: "Web Demo",
+          description: "Standalone web app",
+        },
+      );
+
+      // 1. SSR snapshot starts cleanly in standalone offline state
+      const store = new TrackerStore({ serviceUrl: null, project: manifest });
+      const ssr = store.getServerState();
+      expect(ssr.isStandalone).toBe(true);
+      expect(ssr.serviceState).toBe("offline");
+      expect(ssr.serviceConnected).toBe(false);
+      expect(ssr.serviceUrl).toBe("");
+      expect(ssr.studioUrl).toBe("");
+      expect(ssr.blackmagicSettingsQrUrl).toBe("");
+
+      // 2. Client mount + window wake + explicit hub action calls make ZERO network requests
+      store.mount();
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await store.actions.probeService({ silent: false });
+      await store.actions.startLocalService();
+      await store.actions.connectBlackmagic();
+      await store.actions.refreshProjects();
+      const installRes = await store.actions.installBackendModel("rvm");
+      expect(installRes.ok).toBe(false);
+
+      // Hub-only source start fails cleanly without probing localhost
+      const pipeline = store.getPipeline();
+      vi.spyOn(pipeline, "ensureBrowserRouterLoaded").mockResolvedValue({
+        getRuntimeStatuses: () => ({}),
+        preloadActiveModels: () => {},
+      } as never);
+      await store.actions.start("blackmagic");
+      expect(store.getState().running).toBe(false);
+      expect(store.getState().error).toContain("standalone");
+
+      // Deterministic bundled settings win over polluted localStorage
+      const st = store.getState();
+      expect(st.isStandalone).toBe(true);
+      expect(st.serviceState).toBe("offline");
+      expect(st.activeProject?.categories).toEqual(["hands", "pose"]);
+      expect(st.config.calibration.modelParams?.hands).toMatchObject({ minConfidence: 0.68 });
+      expect(st.config.router.hands.primaryEngineId).toBe("browser:mediapipe-hands");
+      expect(st.config.router.pose.primaryEngineId).toBe("browser:mediapipe-holistic");
+      expect(st.config.router.depth.enabled).toBe(false);
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(wsCtor).not.toHaveBeenCalled();
+      expect(esCtor).not.toHaveBeenCalled();
+      store.dispose();
+
+      // 3. SSR renderToString + live React badge/camera UI hides all Hub-only affordances
+      const ssrHtml = renderToString(
+        <SpatialTrackerProvider serviceUrl={null} project={manifest}>
+          <TrackerServiceBadge showCameraControls />
+        </SpatialTrackerProvider>,
+      );
+      expect(ssrHtml).toContain("On-Device");
+      expect(ssrHtml).not.toContain(":8770");
+      expect(ssrHtml).not.toContain("Tracker Not Live");
+
+      await act(async () => {
+        root.render(
+          <SpatialTrackerProvider serviceUrl={null} project={manifest}>
+            <TrackerServiceBadge showCameraControls />
+          </SpatialTrackerProvider>,
+        );
+      });
+
+      const pillBtn = container.querySelector("button");
+      expect(pillBtn?.textContent).toContain("On-Device");
+      expect(pillBtn?.textContent).not.toContain(":8770");
+
+      await act(async () => {
+        pillBtn?.click();
+      });
+
+      const popoverText = container.textContent ?? "";
+      expect(popoverText).toContain("On-Device Tracking");
+      expect(popoverText).toContain("Webcam");
+      expect(popoverText).toContain("Sample Clip");
+      expect(popoverText).not.toContain("Mac ANE");
+      expect(popoverText).not.toContain("Blackmagic");
+      expect(popoverText).not.toContain("Phone QR");
+      expect(popoverText).not.toContain("Copy start command");
+      expect(popoverText).not.toContain("Start Spatial Tracker");
+      expect(popoverText).not.toContain("Open in Spatial Tracker");
+      expect(container.querySelector('button[title="Check connection"]')).toBeNull();
+
+      // Dropdown only offers browser models in standalone mode
+      const options = Array.from(container.querySelectorAll("option")).map((o) => o.value);
+      expect(options.some((v) => v.startsWith("backend:"))).toBe(false);
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(wsCtor).not.toHaveBeenCalled();
+      expect(esCtor).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
+      (globalThis as unknown as { EventSource: unknown }).EventSource = origEs;
     }
   });
 });

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "rawNamespace": "/st/raw",
+  "busNamespace": "/st/bus",
+  "dynamicPatterns": [
+    {
+      "prefix": "face.bs.",
+      "namespace": "raw",
+      "category": "face",
+      "unit": "norm",
+      "range": [0, 1],
+      "description": "ARKit 52 facial blendshape score by blendshape name"
+    }
+  ],
+  "rawChannels": [
+    { "key": "hand.left.x", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.left.y", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.left.z", "category": "hands", "unit": "norm", "range": [-1, 1] },
+    { "key": "hand.left.pinch", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.left.palmFacing", "category": "hands", "unit": "norm", "range": [-1, 1] },
+    { "key": "hand.right.x", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.right.y", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.right.z", "category": "hands", "unit": "norm", "range": [-1, 1] },
+    { "key": "hand.right.pinch", "category": "hands", "unit": "norm", "range": [0, 1] },
+    { "key": "hand.right.palmFacing", "category": "hands", "unit": "norm", "range": [-1, 1] },
+    { "key": "pose.nose.x", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.nose.y", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.nose.z", "category": "pose", "unit": "norm", "range": [-1, 1] },
+    { "key": "pose.leftShoulder.x", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.leftShoulder.y", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.rightShoulder.x", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.rightShoulder.y", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.hipCenter.x", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "pose.hipCenter.y", "category": "pose", "unit": "norm", "range": [0, 1] },
+    { "key": "face.yawDeg", "category": "face", "unit": "deg", "range": [-90, 90] },
+    { "key": "face.pitchDeg", "category": "face", "unit": "deg", "range": [-90, 90] },
+    { "key": "face.rollDeg", "category": "face", "unit": "deg", "range": [-90, 90] },
+    { "key": "depth.subjectNorm", "category": "depth", "unit": "norm", "range": [0, 1] },
+    { "key": "depth.subjectM", "category": "depth", "unit": "m", "range": [0, 6] },
+    { "key": "optics.kelvin", "category": "optics", "unit": "K", "range": [2000, 10000] },
+    { "key": "optics.sharpness", "category": "optics", "unit": "norm", "range": [0, 1] },
+    { "key": "audio.rmsDb", "category": "audio", "unit": "dB", "range": [-90, 0] },
+    { "key": "audio.vad", "category": "audio", "unit": "norm", "range": [0, 1] },
+    { "key": "biometrics.breathBpm", "category": "biometrics", "unit": "bpm", "range": [4, 40] },
+    { "key": "biometrics.hrBpm", "category": "biometrics", "unit": "bpm", "range": [40, 180] },
+    { "key": "motion.magnitude", "category": "motion", "unit": "norm", "range": [0, 1] },
+    { "key": "motion.meanVx", "category": "motion", "unit": "norm", "range": [-1, 1] },
+    { "key": "motion.meanVy", "category": "motion", "unit": "norm", "range": [-1, 1] },
+    { "key": "motion.divergence", "category": "motion", "unit": "norm", "range": [-1, 1] },
+    { "key": "motion.curl", "category": "motion", "unit": "norm", "range": [-1, 1] },
+    { "key": "timing.sourceFrameId", "category": "timing", "unit": "frame", "range": [0, 1000000] }
+  ],
+  "busChannels": [
+    { "key": "controls.pointer.x", "category": "controls", "unit": "norm", "range": [0, 1] },
+    { "key": "controls.pointer.y", "category": "controls", "unit": "norm", "range": [0, 1] },
+    { "key": "controls.pinchStrength", "category": "controls", "unit": "norm", "range": [0, 1] },
+    { "key": "controls.grabActive", "category": "controls", "unit": "bool", "range": [0, 1] },
+    { "key": "controls.walkDepthNorm", "category": "controls", "unit": "norm", "range": [0, 1] },
+    { "key": "controls.scaleRatio", "category": "controls", "unit": "ratio", "range": [0.25, 4] }
+  ]
+}

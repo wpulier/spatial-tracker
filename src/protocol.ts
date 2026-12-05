@@ -1772,10 +1772,32 @@ export interface SplitWipeVisualCompare {
   altLines?: SpatialLineSegment[];
 }
 
+export interface ModalityFrameTiming {
+  /** Monotonic ID of the source video frame that produced this modality output */
+  sourceFrameId: number;
+  /** Capture timestamp (ms) of the source frame that produced this modality output */
+  captureTsMs: number;
+  /** End-to-end latency from capture to frame publish (ms) */
+  latencyMs: number;
+}
+
+export interface SpatialFrameTiming {
+  /** Monotonic ID of the latest source video frame processed by the pipeline */
+  sourceFrameId: number;
+  /** Capture timestamp (ms) of the latest source video frame */
+  captureTsMs: number;
+  /** True when live video frames carry correlated IDs (webcam/recorded/phone-qr); false for unindexed MJPEG */
+  videoFrameIndexed: boolean;
+  /** Per-modality provenance exposing exact async lane frame skew & end-to-end latency */
+  modalityFrames?: Partial<Record<CategoryId, ModalityFrameTiming>>;
+}
+
 export interface SpatialFrame {
   schemaVersion: typeof SPATIAL_SCHEMA_VERSION;
   frameSeq: number;
   timestampMs: number;
+  /** Optional frame correlation & per-modality latency provenance (additive; omitted by legacy emitters) */
+  timing?: SpatialFrameTiming;
   source: {
     kind: TrackerSourceKind;
     width: number;

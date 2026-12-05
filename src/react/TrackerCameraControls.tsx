@@ -25,14 +25,16 @@ interface VaultClipItem {
 const SOURCE_TABS: ReadonlyArray<{
   id: TrackerSourceKind;
   label: string;
+  standaloneLabel?: string;
   icon: typeof Camera;
   requiresHub?: boolean;
+  hideInStandalone?: boolean;
 }> = [
   { id: "webcam", label: "Webcam", icon: Camera },
-  { id: "native-ane", label: "Mac ANE", icon: Sparkles, requiresHub: true },
-  { id: "blackmagic", label: "Blackmagic", icon: Radio, requiresHub: true },
-  { id: "phone-qr", label: "Phone QR", icon: QrCode },
-  { id: "recorded-video", label: "Vault/Clip", icon: Film },
+  { id: "native-ane", label: "Mac ANE", icon: Sparkles, requiresHub: true, hideInStandalone: true },
+  { id: "blackmagic", label: "Blackmagic", icon: Radio, requiresHub: true, hideInStandalone: true },
+  { id: "phone-qr", label: "Phone QR", icon: QrCode, hideInStandalone: true },
+  { id: "recorded-video", label: "Vault/Clip", standaloneLabel: "Sample Clip", icon: Film },
 ];
 
 function laneDotClass(state: StackLaneHealthSnapshot["uiState"]): string {
@@ -90,13 +92,17 @@ export function TrackerCameraControls({
   const [vaultClips, setVaultClips] = useState<VaultClipItem[]>([]);
   const [loadingClips, setLoadingClips] = useState(false);
 
+  const isStandalone = tracker.isStandalone;
   const isLight = theme === "light";
   const sourceKind = tracker.config.sourceKind;
-  const mismatchLanes = lanes.filter((l) => l.blockedByNativeAneSource);
+  const visibleSourceTabs = isStandalone
+    ? SOURCE_TABS.filter((t) => !t.hideInStandalone)
+    : SOURCE_TABS;
+  const mismatchLanes = isStandalone ? [] : lanes.filter((l) => l.blockedByNativeAneSource);
   const projectId = tracker.activeProject?.id ?? null;
 
   useEffect(() => {
-    if (sourceKind !== "recorded-video" || !tracker.serviceConnected) return;
+    if (isStandalone || sourceKind !== "recorded-video" || !tracker.serviceConnected) return;
     let cancelled = false;
     setLoadingClips(true);
     const base = tracker.serviceUrl.replace(/\/+$/, "");
@@ -125,7 +131,7 @@ export function TrackerCameraControls({
     return () => {
       cancelled = true;
     };
-  }, [sourceKind, tracker.serviceConnected, tracker.serviceUrl]);
+  }, [isStandalone, sourceKind, tracker.serviceConnected, tracker.serviceUrl]);
 
   const handleSelectSource = (next: TrackerSourceKind) => {
     void actions.setSourceKind(next).then(() => {
@@ -166,14 +172,15 @@ export function TrackerCameraControls({
         </div>
 
         <div
-          className={`grid grid-cols-3 gap-1 rounded-xl p-1 ${
+          className={`grid ${visibleSourceTabs.length <= 2 ? "grid-cols-2" : "grid-cols-3"} gap-1 rounded-xl p-1 ${
             isLight ? "bg-[#F5F5F7]" : "bg-white/[0.04]"
           }`}
         >
-          {SOURCE_TABS.map((tab) => {
+          {visibleSourceTabs.map((tab) => {
             const Icon = tab.icon;
             const active = sourceKind === tab.id;
             const disabled = Boolean(tab.requiresHub && !tracker.serviceConnected);
+            const tabLabel = isStandalone && tab.standaloneLabel ? tab.standaloneLabel : tab.label;
             return (
               <button
                 key={tab.id}
@@ -191,7 +198,7 @@ export function TrackerCameraControls({
                 }`}
               >
                 <Icon size={11} />
-                <span className="truncate">{tab.label}</span>
+                <span className="truncate">{tabLabel}</span>
               </button>
             );
           })}
@@ -218,14 +225,14 @@ export function TrackerCameraControls({
         )}
 
         {/* Blackmagic SRT guided connection */}
-        {sourceKind === "blackmagic" && (
+        {!isStandalone && sourceKind === "blackmagic" && (
           <div className={isLight ? "rounded-xl bg-[#0B0F19] p-2.5 text-white" : ""}>
             <BlackmagicConnectCard variant="popover" onClosePopover={onClose} />
           </div>
         )}
 
         {/* Phone QR WebRTC panel */}
-        {sourceKind === "phone-qr" && (
+        {!isStandalone && sourceKind === "phone-qr" && (
           <div
             className={`space-y-2 rounded-xl border p-2.5 text-[11px] ${
               isLight
@@ -287,7 +294,7 @@ export function TrackerCameraControls({
                 Built-in Sample
               </button>
             </div>
-            {tracker.serviceConnected && (
+            {!isStandalone && tracker.serviceConnected && (
               <select
                 aria-label="Replay Dataset Vault clip"
                 defaultValue=""
