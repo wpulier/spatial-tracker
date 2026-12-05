@@ -1738,4 +1738,148 @@ describe("Shared pinch select-and-drag + immediate cursor return flags (default-
     const fixed = run(true);
     expect(["pinch-tap", "grab-pan"]).toContain(fixed.gesture);
   });
+
+  it("palmAnchoredDragClutch: drags outside the comfort-box edge still pan via unclamped palm travel", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch: true };
+    // Start outside comfortBox.right (0.84): cx = 0.86 -> clamped coordinates would stick at 1.000
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.86, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 0,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.86, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 30,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.86, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 65,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const drag = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.885, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 100,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.885, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 140,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(drag.gesture).toBe("grab-pan");
+    expect(rel.primaryTapSeq).toBe(0);
+  });
+
+  it("palmAnchoredDragClutch: slow sustained drag (>=220ms with >1.1% palm drift) converts to grab-pan and never fires select", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch: true };
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 0,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Arm & latch at t=65
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 30,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 65,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Slowly drift palm ~0.009 camera-x (~1.3% comfort-box) over 260ms
+    let out = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.504, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 190,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    out = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.509, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 320,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const rel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.509, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 360,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(out.gesture).toBe("grab-pan");
+    expect(rel.primaryTapSeq).toBe(0);
+  });
+
+  it("palmAnchoredDragClutch: mid-drag tracking wobble without reopening fingers resumes grab-pan with 0 phantom selects", () => {
+    const engine = new SpatialGestureEngine();
+    const cal = { ...DEFAULT_CALIBRATION, palmAnchoredDragClutch: true };
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 0,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 30,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 65,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    // Enter real drag
+    const drag = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 100,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(drag.gesture).toBe("grab-pan");
+    // Brief tracking wobble where pinchRatio momentarily exceeds exit (0.30 -> pinchStrength ~0.78, never wide open)
+    for (let t = 140; t <= 320; t += 30) {
+      engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, pinchDist: 0.044 })],
+        timestampMs: t,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+    }
+    // Re-latch still pinched without moving much, then release -> resumes grab-pan, 0 phantom select!
+    engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.55, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 360,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const relatch = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.552, cy: 0.5, pinchDist: 0.008 })],
+      timestampMs: 395,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    const finalRel = engine.update({
+      hands: [makeBrowserMpHand({ cx: 0.552, cy: 0.5, pinchDist: 0.11 })],
+      timestampMs: 430,
+      uxProfile: skyNavProfile,
+      calibration: cal,
+    });
+    expect(relatch.gesture).toBe("grab-pan");
+    expect(finalRel.primaryTapSeq).toBe(0);
+  });
 });
