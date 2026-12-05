@@ -133,3 +133,150 @@ test("the goal gate judges a non-gesture study's metrics through its scorer's po
   const worse = compareCandidateAgainstBaseline({ goal, baselinePooled: candidatePooled, candidatePooled: baselinePooled, hypothesisMetric: "holdDropoutFrames", reproducibility: "CLEAN_COMMIT" });
   assert.ok(!worse.eligible, "a config that drops frames is not eligible");
 });
+
+test("gesture-events tells real pan (grab-pan) from held pinch (pinch-tap) and measures select/drag/cursor-return", () => {
+  const scorer = getScorer("gesture-events");
+  const eventsJson = {
+    fps: 50,
+    windows: [
+      { kind: "aim", startSec: 0.0, endSec: 1.0 },
+      // Select 1 (1.0–1.3): fires cleanly on release, never pans; cursor returns after 140 ms cooldown
+      { kind: "select", startSec: 1.0, endSec: 1.3 },
+      { kind: "aim", startSec: 1.3, endSec: 2.0 },
+      // Select 2 (2.0–2.3): slips into grab-pan and fires no select -> missed select + selectThatPanned
+      { kind: "select", startSec: 2.0, endSec: 2.3 },
+      { kind: "aim", startSec: 2.3, endSec: 3.0 },
+      // Drag 1 (3.0–4.0): real grab-pan starts at 3.06 (60 ms take-hold), wrongly fires select at release (4.04)
+      { kind: "drag", startSec: 3.0, endSec: 4.0 },
+      { kind: "aim", startSec: 4.0, endSec: 5.0 },
+      // Drag 2 (5.0–6.0): held pinch (pinch-tap) only, NEVER enters grab-pan -> dragMisses += 1!
+      { kind: "drag", startSec: 5.0, endSec: 6.0 },
+      { kind: "aim", startSec: 6.0, endSec: 7.0 },
+      // Zoom (7.0–8.0): two-hand-scale engages cleanly
+      { kind: "zoom", startSec: 7.0, endSec: 8.0 },
+      { kind: "aim", startSec: 8.0, endSec: 9.0 },
+    ],
+  };
+
+  const rows = [];
+  let selectSeq = 0;
+  for (let n = 0; n <= 450; n++) {
+    const t = Number((n / 50).toFixed(3));
+    let gesture = "point";
+    let activeChannel = "aim";
+    let pointerNorm = { x: 0.5, y: 0.5 };
+    let pinchActive = false;
+    let twoHandScaleActive = false;
+
+    if (t >= 1.02 && t < 1.3) {
+      gesture = "pinch-tap";
+      activeChannel = "select";
+      pinchActive = true;
+    } else if (Math.abs(t - 1.3) < 0.005) {
+      selectSeq++;
+      gesture = "pinch-tap";
+      activeChannel = "select";
+    } else if (t > 1.3 && t < 1.44) {
+      // Cooldown hides cursor (140 ms return latency)
+      gesture = "idle";
+      activeChannel = null;
+      pointerNorm = null;
+    } else if (t >= 2.02 && t < 2.3) {
+      gesture = "grab-pan";
+      activeChannel = "pan";
+      pinchActive = true;
+    } else if (t >= 2.3 && t < 2.36) {
+      // 60 ms cursor return after select 2
+      gesture = "idle";
+      activeChannel = null;
+      pointerNorm = null;
+    } else if (t >= 3.0 && t < 3.06) {
+      gesture = "pinch-tap";
+      activeChannel = "select";
+      pinchActive = true;
+    } else if (t >= 3.06 && t < 4.0) {
+      gesture = "grab-pan";
+      activeChannel = "pan";
+      pinchActive = true;
+    } else if (Math.abs(t - 4.04) < 0.005) {
+      // Erroneous select fired on drag release!
+      selectSeq++;
+      gesture = "idle";
+      activeChannel = null;
+      pointerNorm = null;
+    } else if (t >= 4.0 && t < 4.2) {
+      // 200 ms cursor return after drag 1
+      gesture = "idle";
+      activeChannel = null;
+      pointerNorm = null;
+    } else if (t >= 5.02 && t < 5.98) {
+      // Held pinch only — NEVER enters grab-pan!
+      gesture = "pinch-tap";
+      activeChannel = "select";
+      pinchActive = true;
+    } else if (t >= 6.0 && t < 6.08) {
+      // 80 ms cursor return after drag 2
+      gesture = "idle";
+      activeChannel = null;
+      pointerNorm = null;
+    } else if (t >= 6.45 && t < 6.65) {
+      // Spurious pan during aim -> falsePans += 1
+      gesture = "grab-pan";
+      activeChannel = "pan";
+      pinchActive = true;
+    } else if (t >= 7.05 && t < 7.95) {
+      gesture = "two-hand-scale";
+      activeChannel = "zoom";
+      twoHandScaleActive = true;
+    }
+
+    rows.push({
+      videoTimeSec: t,
+      gesture,
+      activeChannel,
+      handsCount: twoHandScaleActive ? 2 : 1,
+      selectSeq,
+      deselectSeq: 0,
+      pointerNorm,
+      controls: {
+        gesture,
+        activeChannel,
+        pinchActive,
+        twoHandScaleActive,
+        pointerX: pointerNorm ? pointerNorm.x : 0.5,
+        pointerY: pointerNorm ? pointerNorm.y : 0.5,
+      },
+    });
+  }
+
+  const res = scorer.score({ traceRows: rows, eventsJson });
+  assert.equal(res.metrics.selectExpected, 2);
+  assert.equal(res.metrics.selectMisses, 1, "select 2 missed");
+  assert.equal(res.metrics.selectsThatPanned, 1, "select 2 slipped into grab-pan");
+  assert.equal(res.metrics.selectsDuringDrags, 1, "drag 1 fired select on release");
+  assert.equal(res.metrics.phantomSelects, 1, "unmatched drag release select is also a phantom");
+  assert.equal(res.metrics.dragExpected, 2);
+  assert.equal(res.metrics.dragHits, 1, "only drag 1 entered real grab-pan");
+  assert.equal(res.metrics.dragMisses, 1, "drag 2 stayed pinch-tap and never panned");
+  assert.equal(res.metrics.medianDragTakeHoldMs, 60, "drag 1 started panning 60 ms after touch");
+  assert.equal(res.metrics.zoomExpected, 1);
+  assert.equal(res.metrics.zoomMisses, 0);
+  assert.equal(res.metrics.falsePans, 1, "spurious grab-pan during aim");
+  // Cursor returns: [140, 60, 200, 80] sorted -> [60, 80, 140, 200], p50 index floor(0.5*3)=1 -> 80 ms
+  assert.equal(res.metrics.cursorReturnCount, 4);
+  assert.equal(res.metrics.medianCursorReturnMs, 80);
+
+  const pooled = scorer.pool([res]);
+  assert.equal(pooled.dragMisses, 1);
+  assert.equal(pooled.selectsDuringDrags, 1);
+  assert.equal(pooled.selectsThatPanned, 1);
+  assert.equal(pooled.medianDragTakeHoldMs, 60);
+  assert.equal(pooled.medianCursorReturnMs, 80);
+  assert.equal(pooled.coverage.drag, true);
+  assert.equal(pooled.coverage.zoom, true);
+  assert.equal(pooled.coverage.cursor_return, true);
+
+  const ws = scorer.toWorkstation(res, rows, { eventsJson });
+  assert.ok(ws.lanes[0].segments.some((s) => s.kind === "drag"), "detailed lane draws real pan as drag");
+  assert.ok(ws.lanes[0].segments.some((s) => s.kind === "pinch-hold"), "detailed lane draws held pinch as pinch-hold");
+});

@@ -1,8 +1,11 @@
 {
   "scorer": "gesture-events",
-  "about": "Discrete gestures (select, dismiss, ...) against gold windows: each deliberate gesture fires once, and nothing fires when it shouldn't.",
+  "about": "Discrete and combined gestures (select, drag, zoom, dismiss, ...) against gold windows: each deliberate gesture does what you meant, nothing fires when it shouldn't, and the cursor comes right back.",
   "facts": [
-    "An event counts as matched when it fires inside its gold window; events outside any window are phantoms.",
+    "An event counts as matched when it fires inside its gold window (plus 0.35 s release pad); events outside any window are phantoms.",
+    "A labelled drag counts as panned only when the app enters a real pan (grab-pan), never on a held pinch (pinch-tap).",
+    "A select firing during a labelled drag or within 0.35 s of its release counts as a select during a drag.",
+    "Cursor return latency measures the median time from the end of a select or drag window until the live aim cursor is back on screen (pointer present, not stuck in pinch, cooldown, or idle).",
     "softPalmRejectionRate and the other per-frame nuance rates in older goal files aren't reported by this scorer, so a win can't name them yet."
   ],
   "metrics": {
@@ -11,8 +14,25 @@
       "means": "labelled selects that never fired",
       "better": "lower",
       "unit": "selects",
+      "needs": [
+        "positive_select"
+      ],
       "suggest": {
         "minGain": 1,
+        "margin": 0
+      }
+    },
+    "selectsThatPanned": {
+      "label": "selects that turned into pans",
+      "means": "labelled quick-pinch selects where the app started panning (grab-pan) instead of staying still",
+      "better": "lower",
+      "unit": "selects",
+      "needs": [
+        "positive_select"
+      ],
+      "suggest": {
+        "minGainPct": 50,
+        "minGainFloor": 1,
         "margin": 0
       }
     },
@@ -21,6 +41,86 @@
       "means": "selects that fired outside any labelled select",
       "better": "lower",
       "unit": "selects",
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "selectsDuringDrags": {
+      "label": "selects during drags",
+      "means": "selects that fired during or at the release of a labelled drag",
+      "better": "lower",
+      "unit": "selects",
+      "needs": [
+        "drag"
+      ],
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "dragMisses": {
+      "label": "drags that never panned",
+      "means": "labelled drags where the app never entered a real pan (grab-pan); a held pinch (pinch-tap) does not count",
+      "better": "lower",
+      "unit": "drags",
+      "needs": [
+        "drag"
+      ],
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "medianDragTakeHoldMs": {
+      "label": "time for a drag to start panning",
+      "means": "median time from the start of a labelled drag until a real pan (grab-pan) begins",
+      "better": "lower",
+      "unit": "ms",
+      "needs": [
+        "drag"
+      ],
+      "suggest": {
+        "minGainPct": 20,
+        "minGainFloor": 30,
+        "margin": 40
+      }
+    },
+    "medianCursorReturnMs": {
+      "label": "time to get the cursor back",
+      "means": "median time after letting go of a select or drag until the live aim cursor is back on screen (not stuck in pinch, cooldown, or idle)",
+      "better": "lower",
+      "unit": "ms",
+      "needs": [
+        "cursor_return"
+      ],
+      "suggest": {
+        "minGainPct": 20,
+        "minGainFloor": 30,
+        "margin": 40
+      }
+    },
+    "zoomMisses": {
+      "label": "missed zooms",
+      "means": "labelled two-hand zooms that never engaged",
+      "better": "lower",
+      "unit": "zooms",
+      "needs": [
+        "zoom"
+      ],
+      "suggest": {
+        "minGain": 1,
+        "margin": 0
+      }
+    },
+    "falsePans": {
+      "label": "pans you didn't make",
+      "means": "real pans (grab-pan) that started while you were aiming or resting",
+      "better": "lower",
+      "unit": "pans",
+      "needs": [
+        "aim"
+      ],
       "suggest": {
         "minGain": 1,
         "margin": 0
@@ -48,7 +148,7 @@
     },
     "activeEventMisses": {
       "label": "missed active gestures",
-      "means": "labelled continuous gestures (pan, zoom, ...) that never engaged",
+      "means": "labelled continuous gestures (drag, zoom, pinch, ...) that never engaged",
       "better": "lower",
       "unit": "gestures",
       "suggest": {

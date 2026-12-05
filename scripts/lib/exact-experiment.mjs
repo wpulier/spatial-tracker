@@ -291,18 +291,31 @@ export async function exactReference(clipDir, { root, minCoverage = 0.6 } = {}) 
   return { runId: null, tried, reason: cands.length ? `no run is an exact, live-like reference (${tried.join("; ")})` : "no run with an engine tape (sim-live the clip once to make one)" };
 }
 
-/** Split gold windows into two halves at a window boundary: half the grabs (else half the windows) on each side. */
+const ACTIVE_SPLIT_KINDS = new Set(["select", "drag", "zoom", "pinch", "double_pinch", "dismiss"]);
+
+/** Split gold windows into two halves at a window boundary: half the grabs (else half the active gestures, else half the windows) on each side. */
 export function splitHalves(windows, durationSec, usable = null) {
   const ws = [...(windows || [])].filter((w) => typeof w?.startSec === "number").sort((a, b) => a.startSec - b.startSec);
   if (ws.length < 2) return null;
-  const key = ws.some((w) => w.kind === "grab") ? (w) => w.kind === "grab" : () => true;
+  const hasGrabs = ws.some((w) => w.kind === "grab");
+  const activeCount = ws.filter((w) => ACTIVE_SPLIT_KINDS.has(w.kind)).length;
+  const key = hasGrabs
+    ? (w) => w.kind === "grab"
+    : activeCount >= 2
+      ? (w) => ACTIVE_SPLIT_KINDS.has(w.kind)
+      : () => true;
   const total = ws.filter(key).length;
   let seen = 0;
   let cut = null;
   for (let i = 0; i < ws.length - 1; i++) {
     if (key(ws[i])) seen++;
     if (seen >= total / 2) {
-      cut = ws[i + 1].startSec;
+      let nextIdx = i + 1;
+      // Keep a trailing aim/rest window with the gesture that just released so release-select and cursor-return stay intact.
+      if (!hasGrabs && activeCount >= 2 && (ws[nextIdx].kind === "aim" || ws[nextIdx].kind === "rest") && nextIdx + 1 < ws.length) {
+        nextIdx++;
+      }
+      cut = ws[nextIdx].startSec;
       break;
     }
   }
@@ -319,7 +332,7 @@ export function scoreHalf(scorer, rows, eventsDoc, [t0, t1]) {
     const t = extractTraceTimeSec(r);
     return typeof t === "number" && t >= t0 - 0.5 && t <= t1 + 0.8;
   });
-  return scoreJudged(scorer, { traceRows, eventsJson: { ...eventsDoc, windows } });
+  return scoreJudged(scorer, { traceRows, eventsJson: { ...eventsDoc, windows, _halfBounds: [t0, t1] } });
 }
 
 /**

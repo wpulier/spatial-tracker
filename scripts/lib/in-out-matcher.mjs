@@ -206,6 +206,67 @@ export function extractTraceTimeSec(row, firstWallMs = null) {
 }
 
 /**
+ * True when a trace row is an actual pan (`grab-pan` / `pinch-drag` / `pan` channel),
+ * as distinct from a held pinch that has not converted into a pan (`pinch-tap`).
+ */
+export function isRealPanRow(row) {
+  const ctrl = row?.controls && typeof row.controls === "object" ? row.controls : {};
+  const g = String(row?.gesture || ctrl.gesture || "").trim().toLowerCase();
+  const ch = String(row?.activeChannel || ctrl.activeChannel || "").trim().toLowerCase();
+  return g === "grab-pan" || g === "pinch-drag" || ch === "pan";
+}
+
+/**
+ * True when a trace row is a held pinch (`pinch-tap` / `pinch-down`) that has not entered a pan.
+ */
+export function isHeldPinchRow(row) {
+  if (isRealPanRow(row)) return false;
+  const ctrl = row?.controls && typeof row.controls === "object" ? row.controls : {};
+  const g = String(row?.gesture || ctrl.gesture || "").trim().toLowerCase();
+  const ch = String(row?.activeChannel || ctrl.activeChannel || "").trim().toLowerCase();
+  return (
+    g === "pinch-tap" ||
+    g === "pinch-down" ||
+    (Boolean(ctrl.pinchActive) && ch !== "pan" && ch !== "grabthrow")
+  );
+}
+
+/**
+ * True when the live aim cursor is back on screen (matches Studio's reticle visibility:
+ * not stuck in pinch/pan/zoom, not in cooldown or idle arming dwell, and pointer is non-null).
+ */
+export function isLiveAimCursorRow(row) {
+  const ctrl = row?.controls && typeof row.controls === "object" ? row.controls : {};
+  const g = String(row?.gesture || ctrl.gesture || "").trim().toLowerCase();
+  const ch = String(row?.activeChannel || ctrl.activeChannel || "").trim().toLowerCase();
+  if (
+    isRealPanRow(row) ||
+    isHeldPinchRow(row) ||
+    Boolean(ctrl.pinchActive) ||
+    Boolean(ctrl.twoHandScaleActive) ||
+    g === "two-hand-scale" ||
+    g === "two-hand-pinch" ||
+    ch === "zoom"
+  ) {
+    return false;
+  }
+  const hasPointer =
+    row?.pointerNorm !== null &&
+    (typeof row?.pointerNorm?.x === "number" ||
+      (row?.pointerNorm === undefined && typeof ctrl.pointerX === "number"));
+  return hasPointer && (ch === "aim" || g === "point" || g === "open-palm");
+}
+
+function mapTraceRowToDetailedState(row) {
+  const canonical = mapTraceRowToCanonicalState(row);
+  if (canonical === "double_pinch") return "zoom";
+  if (isRealPanRow(row)) return "drag";
+  if (isHeldPinchRow(row)) return "pinch-hold";
+  if (canonical === "palm") return "aim";
+  return "rest";
+}
+
+/**
  * Normalizes a live trace row (real Chrome `trace.json`, Gym `live_trace.jsonl`, or offline `eval-footage.mjs`)
  * into canonical gesture state: `double_pinch | pinch | palm | rest`.
  */
@@ -354,6 +415,10 @@ export function extractActualSegmentsFromTrace(traceRows, opts = {}) {
     .map((r) => ({
       t: extractTraceTimeSec(r, firstWall),
       state: mapTraceRowToCanonicalState(r),
+      detailedState: mapTraceRowToDetailedState(r),
+      realPan: isRealPanRow(r),
+      heldPinch: isHeldPinchRow(r),
+      liveAimCursor: isLiveAimCursorRow(r),
       gesture: String(r.gesture || r.controls?.gesture || ""),
       label: r.connectionLabel ?? null,
       handsCount: typeof r.handsCount === "number" ? r.handsCount : Array.isArray(r.hands) ? r.hands.length : 0,
@@ -371,6 +436,10 @@ export function extractActualSegmentsFromTrace(traceRows, opts = {}) {
       endVideoSec: 0,
       sampleCount: 0,
       segments: [],
+      panSegments: [],
+      pinchHoldSegments: [],
+      detailedSegments: [],
+      timedRows: [],
       selectEvents: [],
       deselectEvents: [],
     };
@@ -438,11 +507,71 @@ export function extractActualSegmentsFromTrace(traceRows, opts = {}) {
   }
   if (cur) segments.push(cur);
 
+  const buildFlagSegments = (pred, stateLabel) => {
+    const out = [];
+    let seg = null;
+    for (let i = 0; i < deduped.length; i++) {
+      const r = deduped[i];
+      const nextT = i + 1 < deduped.length ? deduped[i + 1].t : r.t + defaultFrameDurSec;
+      const stepEnd = Math.min(nextT, r.t + Math.max(defaultFrameDurSec * 2.5, 0.085));
+      if (!pred(r)) {
+        if (seg) {
+          out.push(seg);
+          seg = null;
+        }
+        continue;
+      }
+      if (!seg) {
+        seg = {
+          index: out.length + 1,
+          state: stateLabel,
+          actualInSec: Number(r.t.toFixed(3)),
+          actualOutSec: Number(stepEnd.toFixed(3)),
+          durationMs: Math.round(Math.max(0, stepEnd - r.t) * 1000),
+          sampleCount: 1,
+        };
+      } else {
+        seg.actualOutSec = Number(stepEnd.toFixed(3));
+        seg.durationMs = Math.round(Math.max(0, seg.actualOutSec - seg.actualInSec) * 1000);
+        seg.sampleCount++;
+      }
+    }
+    if (seg) out.push(seg);
+    return out;
+  };
+
+  const panSegments = buildFlagSegments((r) => r.realPan, "drag");
+  const pinchHoldSegments = buildFlagSegments((r) => r.heldPinch, "pinch-hold");
+
+  const detailedSegments = [];
+  let curDet = null;
+  for (let i = 0; i < deduped.length; i++) {
+    const r = deduped[i];
+    const nextT = i + 1 < deduped.length ? deduped[i + 1].t : r.t + defaultFrameDurSec;
+    const stepEnd = Math.min(nextT, r.t + Math.max(defaultFrameDurSec * 2.5, 0.085));
+    if (!curDet || curDet.state !== r.detailedState) {
+      if (curDet) detailedSegments.push(curDet);
+      curDet = {
+        index: detailedSegments.length + 1,
+        state: r.detailedState,
+        actualInSec: Number(r.t.toFixed(3)),
+        actualOutSec: Number(stepEnd.toFixed(3)),
+      };
+    } else {
+      curDet.actualOutSec = Number(stepEnd.toFixed(3));
+    }
+  }
+  if (curDet) detailedSegments.push(curDet);
+
   return {
     startVideoSec: Number(deduped[0].t.toFixed(3)),
     endVideoSec: Number((deduped[deduped.length - 1].t + defaultFrameDurSec).toFixed(3)),
     sampleCount: deduped.length,
     segments,
+    panSegments,
+    pinchHoldSegments,
+    detailedSegments,
+    timedRows: deduped,
     selectEvents,
     deselectEvents,
   };
@@ -911,8 +1040,11 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   const actual = extractActualSegmentsFromTrace(traceRows, { fps: Number(eventsDoc?.fps || 30) });
   const windows = Array.isArray(eventsDoc?.windows) ? eventsDoc.windows : [];
 
-  const selectWindows = windows.filter((w) => String(w.kind).toLowerCase() === "select");
-  const dismissWindows = windows.filter((w) => String(w.kind).toLowerCase() === "dismiss");
+  const selectWindows = windows.filter((w) => String(w.kind).toLowerCase() === "select").sort((a, b) => a.startSec - b.startSec);
+  const dismissWindows = windows.filter((w) => String(w.kind).toLowerCase() === "dismiss").sort((a, b) => a.startSec - b.startSec);
+  const dragWindows = windows.filter((w) => String(w.kind).toLowerCase() === "drag").sort((a, b) => a.startSec - b.startSec);
+  const zoomWindows = windows.filter((w) => String(w.kind).toLowerCase() === "zoom").sort((a, b) => a.startSec - b.startSec);
+  const aimWindows = windows.filter((w) => String(w.kind).toLowerCase() === "aim").sort((a, b) => a.startSec - b.startSec);
   const negSelectWindows = windows.filter((w) => String(w.kind).toLowerCase() === "negative_select");
   const negDismissWindows = windows.filter((w) => String(w.kind).toLowerCase() === "negative_dismiss");
   const gestureWindows = windows.filter((w) => ["pinch", "double_pinch"].includes(String(w.kind).toLowerCase()));
@@ -920,22 +1052,45 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   const bystanderWindows = windows.filter((w) =>
     ["bystander_wave", "bystander_present"].includes(String(w.kind).toLowerCase()),
   );
+  const halfBounds =
+    Array.isArray(eventsDoc?._halfBounds) &&
+    typeof eventsDoc._halfBounds[0] === "number" &&
+    typeof eventsDoc._halfBounds[1] === "number"
+      ? eventsDoc._halfBounds
+      : null;
+  const inHalf = (t) => !halfBounds || (t >= halfBounds[0] - 1e-6 && t <= halfBounds[1] + 1e-6);
 
-  // 1. Symmetric Select Matching (hits + misses + phantoms)
+  // 1. Symmetric Select Matching (hits + misses + phantoms + selects that accidentally panned)
   const matchedSelectEventIdx = new Set();
   let selectHits = 0;
+  let selectsThatPanned = 0;
   for (const w of selectWindows) {
-    const idx = actual.selectEvents.findIndex(
-      (ev, i) => !matchedSelectEventIdx.has(i) && ev.tSec >= w.startSec - padSec && ev.tSec <= w.endSec + padSec,
+    // Prefer an event inside [startSec - 0.05, endSec + padSec] over one deep in the pre-start pad.
+    let idx = actual.selectEvents.findIndex(
+      (ev, i) => !matchedSelectEventIdx.has(i) && ev.tSec >= w.startSec - 0.05 && ev.tSec <= w.endSec + padSec,
     );
+    if (idx < 0) {
+      idx = actual.selectEvents.findIndex(
+        (ev, i) => !matchedSelectEventIdx.has(i) && ev.tSec >= w.startSec - padSec && ev.tSec <= w.endSec + padSec,
+      );
+    }
     if (idx >= 0) {
       matchedSelectEventIdx.add(idx);
       selectHits++;
     }
+    if ((actual.panSegments || []).some((seg) => overlapSec(w.startSec, w.endSec, seg.actualInSec, seg.actualOutSec) > 0)) {
+      selectsThatPanned++;
+    }
   }
   const selectExpected = selectWindows.length;
   const selectMisses = Math.max(0, selectExpected - selectHits);
-  const phantomSelects = Math.max(0, actual.selectEvents.length - matchedSelectEventIdx.size);
+  const unmatchedSelectEvents = actual.selectEvents.filter((_, i) => !matchedSelectEventIdx.has(i));
+  const phantomSelects = unmatchedSelectEvents.filter((ev) => inHalf(ev.tSec)).length;
+
+  // Selects that fired during or at the release of a labelled drag (never matched to a select window).
+  const selectsDuringDrags = unmatchedSelectEvents.filter((ev) =>
+    dragWindows.some((w) => ev.tSec >= w.startSec - 0.05 && ev.tSec <= w.endSec + padSec),
+  ).length;
 
   // 2. Symmetric Dismiss Matching (hits + misses + phantoms)
   const matchedDismissEventIdx = new Set();
@@ -951,12 +1106,88 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
   }
   const dismissExpected = dismissWindows.length;
   const dismissMisses = Math.max(0, dismissExpected - dismissHits);
-  const phantomDismisses = Math.max(0, actual.deselectEvents.length - matchedDismissEventIdx.size);
+  const phantomDismisses = actual.deselectEvents.filter((ev, i) => !matchedDismissEventIdx.has(i) && inHalf(ev.tSec)).length;
 
-  // 3. Active Gesture Window Matching (pinch / double_pinch)
+  // 3. Active Gesture Window Matching:
+  //    - drag: MUST enter real pan (`grab-pan`), NOT merely a held pinch (`pinch-tap`)
+  //    - zoom: matches `double_pinch` (`two-hand-scale`)
+  //    - legacy pinch / double_pinch: unchanged
   let activeHits = 0;
   let totalFlickers = 0;
   const rows = [];
+  let dragHits = 0;
+  const dragTakeHoldSamplesMs = [];
+  for (let i = 0; i < dragWindows.length; i++) {
+    const w = dragWindows[i];
+    const hits = (actual.panSegments || []).filter(
+      (a) => overlapSec(w.startSec, w.endSec, a.actualInSec, a.actualOutSec) > 0,
+    );
+    const matched = hits.length > 0;
+    const heldOnly =
+      !matched &&
+      (actual.pinchHoldSegments || []).some((a) => overlapSec(w.startSec, w.endSec, a.actualInSec, a.actualOutSec) > 0);
+    let takeHoldMs = null;
+    if (matched) {
+      dragHits++;
+      activeHits++;
+      totalFlickers += Math.max(0, hits.length - 1);
+      takeHoldMs = Math.max(0, Math.round((hits[0].actualInSec - w.startSec) * 1000));
+      dragTakeHoldSamplesMs.push(takeHoldMs);
+    }
+    rows.push({
+      segId: w.id || `DRAG-${String(i + 1).padStart(2, "0")}`,
+      state: "drag",
+      isActiveEvent: true,
+      idealInSec: Number(w.startSec),
+      idealOutSec: Number(w.endSec),
+      durationMs: Math.round((w.endSec - w.startSec) * 1000),
+      actualInSec: matched ? hits[0].actualInSec : null,
+      actualOutSec: matched ? hits[hits.length - 1].actualOutSec : null,
+      inDeltaMs: matched ? takeHoldMs : null,
+      outDeltaMs: matched ? Math.round((hits[hits.length - 1].actualOutSec - w.endSec) * 1000) : null,
+      iouOverlap: matched ? 1 : 0,
+      flickerCount: matched ? Math.max(0, hits.length - 1) : 0,
+      verdict: !matched ? "MISSED" : hits.length > 1 ? "FLICKER" : "MATCH",
+      note: heldOnly ? "held pinch only (never panned)" : undefined,
+    });
+  }
+  const dragExpected = dragWindows.length;
+  const dragMisses = Math.max(0, dragExpected - dragHits);
+  const medianDragTakeHoldMs = percentile(dragTakeHoldSamplesMs, 50);
+
+  let zoomHits = 0;
+  for (let i = 0; i < zoomWindows.length; i++) {
+    const w = zoomWindows[i];
+    const hits = actual.segments.filter(
+      (a) =>
+        a.state === "double_pinch" &&
+        overlapSec(w.startSec - padSec, w.endSec + padSec, a.actualInSec, a.actualOutSec) > 0,
+    );
+    const matched = hits.length > 0;
+    if (matched) {
+      zoomHits++;
+      activeHits++;
+      totalFlickers += Math.max(0, hits.length - 1);
+    }
+    rows.push({
+      segId: w.id || `ZOOM-${String(i + 1).padStart(2, "0")}`,
+      state: "zoom",
+      isActiveEvent: true,
+      idealInSec: Number(w.startSec),
+      idealOutSec: Number(w.endSec),
+      durationMs: Math.round((w.endSec - w.startSec) * 1000),
+      actualInSec: matched ? hits[0].actualInSec : null,
+      actualOutSec: matched ? hits[hits.length - 1].actualOutSec : null,
+      inDeltaMs: matched ? Math.round((hits[0].actualInSec - w.startSec) * 1000) : null,
+      outDeltaMs: matched ? Math.round((hits[hits.length - 1].actualOutSec - w.endSec) * 1000) : null,
+      iouOverlap: matched ? 1 : 0,
+      flickerCount: matched ? Math.max(0, hits.length - 1) : 0,
+      verdict: !matched ? "MISSED" : hits.length > 1 ? "FLICKER" : "MATCH",
+    });
+  }
+  const zoomExpected = zoomWindows.length;
+  const zoomMisses = Math.max(0, zoomExpected - zoomHits);
+
   for (let i = 0; i < gestureWindows.length; i++) {
     const w = gestureWindows[i];
     const st = String(w.kind).toLowerCase();
@@ -986,6 +1217,39 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
       verdict: !matched ? "MISSED" : hits.length > 1 ? "FLICKER" : "MATCH",
     });
   }
+
+  // 3B. Unintended real pans starting during aim or rest (after 0.3 s release grace, excluding early drag takes)
+  const PAN_GRACE_SEC = 0.3;
+  let falsePans = 0;
+  for (const w of [...aimWindows, ...restWindows]) {
+    const nextDrag = dragWindows.find((d) => Math.abs(d.startSec - w.endSec) <= 0.05);
+    for (const seg of actual.panSegments || []) {
+      if (seg.actualInSec < w.startSec + PAN_GRACE_SEC || seg.actualInSec > w.endSec) continue;
+      if (nextDrag && seg.actualInSec >= w.endSec - PAN_GRACE_SEC && seg.actualOutSec >= nextDrag.startSec) continue;
+      falsePans++;
+    }
+  }
+
+  // 3C. Cursor return latency after releasing a select or drag into an aim window
+  const cursorReturnSamplesMs = [];
+  const pinchReleaseWindows = [...selectWindows, ...dragWindows].sort((a, b) => a.startSec - b.startSec);
+  const timedRows = actual.timedRows || [];
+  for (const w of pinchReleaseWindows) {
+    const nextAim = aimWindows.find(
+      (a) => a.startSec >= w.endSec - 0.05 && a.startSec <= w.endSec + 0.1 && a.endSec > w.endSec + 0.05,
+    );
+    if (!nextAim) continue;
+    const afterRows = timedRows.filter((r) => r.t >= w.endSec - 1e-6 && r.t <= nextAim.endSec + 1e-6);
+    if (!afterRows.length) continue;
+    const firstLive = afterRows.find((r) => r.liveAimCursor);
+    const ms = firstLive
+      ? Math.max(0, Math.round((firstLive.t - w.endSec) * 1000))
+      : Math.round((nextAim.endSec - w.endSec) * 1000);
+    cursorReturnSamplesMs.push(ms);
+  }
+  const medianCursorReturnMs = percentile(cursorReturnSamplesMs, 50);
+  const p90CursorReturnMs = percentile(cursorReturnSamplesMs, 90);
+  const cursorReturnCount = cursorReturnSamplesMs.length;
 
   // 4. Bystander & Rest inspection on raw trace rows
   const firstWall = (Array.isArray(traceRows) ? traceRows : []).find(
@@ -1021,7 +1285,7 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
 
   const zeroHandDropRate =
     expectedHandFrames > 0 ? Number(((zeroHandDropFrames / expectedHandFrames) * 100).toFixed(2)) : 0;
-  const activeExpected = gestureWindows.length;
+  const activeExpected = gestureWindows.length + dragExpected + zoomExpected;
   const activeMisses = Math.max(0, activeExpected - activeHits);
 
   return {
@@ -1033,6 +1297,8 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
       selectHits,
       selectMisses,
       phantomSelects,
+      selectsDuringDrags,
+      selectsThatPanned,
       selectRecallPct: selectExpected > 0 ? Number(((selectHits / selectExpected) * 100).toFixed(2)) : null,
       selectPrecisionPct:
         selectHits + phantomSelects > 0
@@ -1047,6 +1313,19 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
         dismissHits + phantomDismisses > 0
           ? Number(((dismissHits / (dismissHits + phantomDismisses)) * 100).toFixed(2))
           : 100,
+      dragExpected,
+      dragHits,
+      dragMisses,
+      medianDragTakeHoldMs,
+      dragTakeHoldSamplesMs,
+      zoomExpected,
+      zoomHits,
+      zoomMisses,
+      falsePans,
+      medianCursorReturnMs,
+      p90CursorReturnMs,
+      cursorReturnCount,
+      cursorReturnSamplesMs,
       activeEventExpected: activeExpected,
       activeEventHits: activeHits,
       activeEventMisses: activeMisses,
@@ -1058,14 +1337,23 @@ export function evaluateEventWindowsFromTrace(traceRows, eventsDoc, opts = {}) {
     },
     coverage: {
       positive_select: selectExpected > 0,
-      negative_select: negSelectWindows.length > 0 || restWindows.length > 0 || gestureWindows.length > 0,
+      negative_select:
+        negSelectWindows.length > 0 ||
+        restWindows.length > 0 ||
+        gestureWindows.length > 0 ||
+        dragExpected > 0 ||
+        aimWindows.length > 0,
       positive_dismiss: dismissExpected > 0,
       negative_dismiss: negDismissWindows.length > 0 || restWindows.length > 0 || gestureWindows.length > 0,
       bystander: bystanderWindows.length > 0,
       rest: restWindows.length > 0,
       soft_palm: false,
-      gestures: gestureWindows.length > 0,
-      non_gesture: restWindows.length > 0 || negSelectWindows.length > 0 || negDismissWindows.length > 0,
+      gestures: gestureWindows.length > 0 || dragExpected > 0 || zoomExpected > 0,
+      non_gesture: restWindows.length > 0 || aimWindows.length > 0 || negSelectWindows.length > 0 || negDismissWindows.length > 0,
+      drag: dragExpected > 0,
+      zoom: zoomExpected > 0,
+      aim: aimWindows.length > 0,
+      cursor_return: cursorReturnCount > 0,
     },
     rows,
   };
@@ -1088,11 +1376,39 @@ export function poolScenarioMetrics(scenarioEvals) {
   const selectHits = sum((e) => e.pooledCounts?.selectHits);
   const selectMisses = sum((e) => e.pooledCounts?.selectMisses);
   const phantomSelects = sum((e) => e.pooledCounts?.phantomSelects);
+  const selectsDuringDrags = sum((e) => e.pooledCounts?.selectsDuringDrags);
+  const selectsThatPanned = sum((e) => e.pooledCounts?.selectsThatPanned);
 
   const dismissExpected = sum((e) => e.pooledCounts?.dismissExpected);
   const dismissHits = sum((e) => e.pooledCounts?.dismissHits);
   const dismissMisses = sum((e) => e.pooledCounts?.dismissMisses);
   const phantomDismisses = sum((e) => e.pooledCounts?.phantomDismisses);
+
+  const dragExpected = sum((e) => e.pooledCounts?.dragExpected);
+  const dragHits = sum((e) => e.pooledCounts?.dragHits);
+  const dragMisses = sum((e) => e.pooledCounts?.dragMisses);
+  const allDragTakeHold = list.flatMap((e) =>
+    Array.isArray(e.pooledCounts?.dragTakeHoldSamplesMs) ? e.pooledCounts.dragTakeHoldSamplesMs : [],
+  );
+  const medianDragTakeHoldMs = allDragTakeHold.length
+    ? percentile(allDragTakeHold, 50)
+    : avgDefined(list.map((e) => e.pooledCounts?.medianDragTakeHoldMs));
+
+  const zoomExpected = sum((e) => e.pooledCounts?.zoomExpected);
+  const zoomHits = sum((e) => e.pooledCounts?.zoomHits);
+  const zoomMisses = sum((e) => e.pooledCounts?.zoomMisses);
+  const falsePans = sum((e) => e.pooledCounts?.falsePans);
+
+  const allCursorReturn = list.flatMap((e) =>
+    Array.isArray(e.pooledCounts?.cursorReturnSamplesMs) ? e.pooledCounts.cursorReturnSamplesMs : [],
+  );
+  const cursorReturnCount = allCursorReturn.length || sum((e) => e.pooledCounts?.cursorReturnCount);
+  const medianCursorReturnMs = allCursorReturn.length
+    ? percentile(allCursorReturn, 50)
+    : avgDefined(list.map((e) => e.pooledCounts?.medianCursorReturnMs));
+  const p90CursorReturnMs = allCursorReturn.length
+    ? percentile(allCursorReturn, 90)
+    : avgDefined(list.map((e) => e.pooledCounts?.p90CursorReturnMs));
 
   const activeEventExpected = sum((e) => e.pooledCounts?.activeEventExpected);
   const activeEventHits = sum((e) => e.pooledCounts?.activeEventHits);
@@ -1111,6 +1427,10 @@ export function poolScenarioMetrics(scenarioEvals) {
     soft_palm: list.some((e) => e.coverage?.soft_palm),
     gestures: list.some((e) => e.coverage?.gestures),
     non_gesture: list.some((e) => e.coverage?.non_gesture),
+    drag: dragExpected > 0 || list.some((e) => e.coverage?.drag),
+    zoom: zoomExpected > 0 || list.some((e) => e.coverage?.zoom),
+    aim: list.some((e) => e.coverage?.aim),
+    cursor_return: cursorReturnCount > 0 || list.some((e) => e.coverage?.cursor_return),
   };
 
   return {
@@ -1120,12 +1440,25 @@ export function poolScenarioMetrics(scenarioEvals) {
     selectHits,
     selectMisses,
     phantomSelects,
+    selectsDuringDrags,
+    selectsThatPanned,
     selectRecallPct: selectExpected > 0 ? Number(((selectHits / selectExpected) * 100).toFixed(2)) : null,
     dismissExpected,
     dismissHits,
     dismissMisses,
     phantomDismisses,
     dismissRecallPct: dismissExpected > 0 ? Number(((dismissHits / dismissExpected) * 100).toFixed(2)) : null,
+    dragExpected,
+    dragHits,
+    dragMisses,
+    medianDragTakeHoldMs,
+    zoomExpected,
+    zoomHits,
+    zoomMisses,
+    falsePans,
+    medianCursorReturnMs,
+    p90CursorReturnMs,
+    cursorReturnCount,
     activeEventExpected,
     activeEventHits,
     activeEventMisses,
