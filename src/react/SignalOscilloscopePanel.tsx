@@ -305,7 +305,7 @@ export function SignalOscilloscopePanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[11px] text-white/80">
       {/* Live 60Hz Multi-Channel Oscilloscope Canvas */}
-      <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#06080F]">
+      <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#1c1c1c]">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-2.5 py-1.5">
           <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-emerald-300">
             <Waves size={11} />
@@ -319,7 +319,7 @@ export function SignalOscilloscopePanel() {
                 onClick={() => setFilterPreset(p)}
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] transition ${
                   filterPreset === p
-                    ? "bg-emerald-400 font-semibold text-[#05080D]"
+                    ? "bg-[#ff7a2c] font-semibold text-[#1d1d1d]"
                     : "border border-white/10 bg-white/[0.03] text-white/60 hover:text-white"
                 }`}
               >
@@ -374,7 +374,7 @@ export function SignalOscilloscopePanel() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter channels (hand, face.bs, depth, controls...)"
-            className="w-full rounded-lg border border-white/10 bg-[#06080F] py-1 pr-2 pl-6 font-mono text-[10px] text-white placeholder:text-white/35 focus:border-emerald-400/50 focus:outline-none"
+            className="w-full rounded-lg border border-white/10 bg-[#1c1c1c] py-1 pr-2 pl-6 font-mono text-[10px] text-white placeholder:text-white/35 focus:border-emerald-400/50 focus:outline-none"
           />
         </div>
         <div className="flex max-h-[112px] flex-wrap gap-1 overflow-y-auto">
@@ -431,14 +431,14 @@ export function SignalOscilloscopePanel() {
               value={oscHost}
               onChange={(e) => setOscHost(e.target.value)}
               aria-label="OSC Target Host"
-              className="rounded-lg border border-white/10 bg-[#06080F] px-2 py-1 font-mono text-[10px] text-white"
+              className="rounded-lg border border-white/10 bg-[#1c1c1c] px-2 py-1 font-mono text-[10px] text-white"
             />
             <input
               type="text"
               value={oscPort}
               onChange={(e) => setOscPort(e.target.value)}
               aria-label="OSC Target Port"
-              className="rounded-lg border border-white/10 bg-[#06080F] px-2 py-1 font-mono text-[10px] text-white"
+              className="rounded-lg border border-white/10 bg-[#1c1c1c] px-2 py-1 font-mono text-[10px] text-white"
             />
           </div>
           <label className="mt-2 flex cursor-pointer items-center gap-2 text-[10px] text-white/65">

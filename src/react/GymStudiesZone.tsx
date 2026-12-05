@@ -63,11 +63,11 @@ export function GymStudiesZone({ scenarioId, contextTitle }: { scenarioId: strin
   };
 
   return (
-    <section className="mt-4 rounded-[20px] border border-white/[0.08] bg-white/[0.02] p-3" data-testid="gym-studies-zone">
-      <div className="mb-2 px-1 text-[11.5px] text-white/50">
-        Rec Test files into <b className="text-white/80">{target || ownStudy}</b>
+    <section className="mt-3 rounded-[6px] border border-[#333333] bg-[#242424] p-3" data-testid="gym-studies-zone">
+      <div className="mb-2 px-1 text-[11px] text-[#888888]">
+        Rec Test files into <b className="font-medium text-[#e8e8e8]">{target || ownStudy}</b>
         {target ? (
-          <button type="button" className="ml-2 text-sky-300/90 hover:text-sky-200" onClick={() => choose(null)}>
+          <button type="button" className="ml-2 text-[#ff7a2c] hover:underline" onClick={() => choose(null)}>
             back to {ownStudy}
           </button>
         ) : null}

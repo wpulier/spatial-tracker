@@ -193,7 +193,7 @@ export function ModelsHardwareModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-      <div className="flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0F18] text-white shadow-[0_32px_96px_rgba(0,0,0,0.8)]">
+      <div className="flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#242424] text-white shadow-[0_32px_96px_rgba(0,0,0,0.8)]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div>
@@ -212,7 +212,7 @@ export function ModelsHardwareModal({
         </div>
 
         {/* Clean 3-tab switcher */}
-        <div className="flex gap-1 border-b border-white/[0.08] bg-[#080B12] px-5 py-2">
+        <div className="flex gap-1 border-b border-[#333333] bg-[#1d1d1d] px-5 py-2">
           {(
             [
               { id: "custom", label: "Add Category / Model", icon: Plus },
@@ -228,7 +228,7 @@ export function ModelsHardwareModal({
                 onClick={() => setTab(t.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition ${
                   tab === t.id
-                    ? "bg-white text-[#07090F]"
+                    ? "bg-[#333333] text-[#e8e8e8]"
                     : "text-white/60 hover:bg-white/[0.06] hover:text-white"
                 }`}
               >
@@ -296,10 +296,10 @@ export function ModelsHardwareModal({
                       onChange={(e) => setNewCatGroup(e.target.value as ModalityGroupId)}
                       className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-[11.5px] text-white outline-none"
                     >
-                      <option value="custom" className="bg-[#0B0F18]">Custom</option>
-                      <option value="human" className="bg-[#0B0F18]">Human</option>
-                      <option value="scene" className="bg-[#0B0F18]">Scene & Depth</option>
-                      <option value="world" className="bg-[#0B0F18]">Room & AI</option>
+                      <option value="custom" className="bg-[#242424]">Custom</option>
+                      <option value="human" className="bg-[#242424]">Human</option>
+                      <option value="scene" className="bg-[#242424]">Scene & Depth</option>
+                      <option value="world" className="bg-[#242424]">Room & AI</option>
                     </select>
                   </div>
                   <div>
@@ -321,7 +321,7 @@ export function ModelsHardwareModal({
                     className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-[11.5px] text-white outline-none"
                   >
                     {categories.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-[#0B0F18]">
+                      <option key={c.id} value={c.id} className="bg-[#242424]">
                         {c.name} ({c.id})
                       </option>
                     ))}
@@ -373,7 +373,7 @@ export function ModelsHardwareModal({
                 <button
                   type="submit"
                   disabled={registering}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-2 text-[11.5px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-4 py-2 text-[11.5px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
                 >
                   {registering ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
                   Register Model
@@ -425,7 +425,7 @@ export function ModelsHardwareModal({
                       type="button"
                       disabled={tracker.bridgeStarting}
                       onClick={() => void tracker.startLocalService()}
-                      className="rounded-xl bg-emerald-400 px-3 py-1.5 text-[11px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-50"
+                      className="rounded-[4px] bg-[#ff7a2c] px-3 py-1.5 text-[11px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
                     >
                       {tracker.bridgeStarting ? "Starting :8770…" : "Start Router (:8770)"}
                     </button>
@@ -540,7 +540,7 @@ export function ModelsHardwareModal({
                       type="button"
                       disabled={tracker.bridgeStarting}
                       onClick={() => void tracker.startLocalService()}
-                      className="rounded-xl bg-emerald-400 px-3 py-1.5 text-[11px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-50"
+                      className="rounded-[4px] bg-[#ff7a2c] px-3 py-1.5 text-[11px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
                     >
                       {tracker.bridgeStarting ? "Starting…" : "Start Router"}
                     </button>
@@ -608,12 +608,12 @@ export function ModelsHardwareModal({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <div className="flex items-center rounded-lg border border-white/10 bg-[#07090F] p-0.5 text-[10px]">
+                    <div className="flex items-center rounded-lg border border-white/10 bg-[#1c1c1c] p-0.5 text-[10px]">
                       <button
                         type="button"
                         onClick={() => setLogsFilter("all")}
                         className={`rounded-md px-2 py-0.5 font-medium transition ${
-                          logsFilter === "all" ? "bg-white text-[#07090F]" : "text-white/60 hover:text-white"
+                          logsFilter === "all" ? "bg-[#333333] text-[#e8e8e8]" : "text-white/60 hover:text-white"
                         }`}
                       >
                         All
@@ -622,7 +622,7 @@ export function ModelsHardwareModal({
                         type="button"
                         onClick={() => setLogsFilter("issues")}
                         className={`rounded-md px-2 py-0.5 font-medium transition ${
-                          logsFilter === "issues" ? "bg-white text-[#07090F]" : "text-white/60 hover:text-white"
+                          logsFilter === "issues" ? "bg-[#333333] text-[#e8e8e8]" : "text-white/60 hover:text-white"
                         }`}
                       >
                         Warn &amp; Err

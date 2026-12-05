@@ -104,7 +104,7 @@ export function GestureFlipStrip({
         className={
           embedded
             ? "flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
-            : "flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2"
+            : "flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#242424] px-3.5 py-2"
         }
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-white/60">
@@ -191,7 +191,7 @@ export function GestureFlipStrip({
       className={
         embedded
           ? "flex items-center justify-between gap-2.5 px-3.5 py-2"
-          : "flex items-center justify-between gap-2.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2"
+          : "flex items-center justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#242424] px-3.5 py-2"
       }
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -240,7 +240,7 @@ export function GestureFlipStrip({
                     </button>
 
                     {isOpen && (
-                      <div className="absolute bottom-10 left-0 z-50 w-[315px] rounded-2xl border border-white/[0.14] bg-[#0B0F1A]/98 p-3 text-white shadow-[0_24px_64px_rgba(0,0,0,0.82)] backdrop-blur-2xl">
+                      <div className="absolute bottom-10 left-0 z-50 w-[315px] rounded-[6px] border border-[#333333] bg-[#242424] p-3 text-[#dddddd] shadow-[0_18px_48px_rgba(0,0,0,0.7)]">
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <div>
                             <div className="text-[12px] font-semibold text-white">
@@ -352,7 +352,7 @@ export function GestureFlipStrip({
                                       <option
                                         key={opt.id}
                                         value={opt.id}
-                                        className="bg-[#0B0F1A] text-white"
+                                        className="bg-[#242424] text-[#e8e8e8]"
                                       >
                                         {getHumanEngineNameById(opt.id, tracker.engines)}
                                         {!opt.available ? " (offline)" : ""}

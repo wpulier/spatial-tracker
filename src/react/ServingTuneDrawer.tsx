@@ -162,7 +162,7 @@ function ZoomCurveVisualizer({
     : null;
 
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-[#060911] p-2.5">
+    <div className="rounded-xl border border-white/[0.08] bg-[#1c1c1c] p-2.5">
       <div className="mb-1.5 flex items-center justify-between text-[10px]">
         <span className="font-medium text-white/65">
           Pull Distance ({zoom.referenceMode === "body-head" ? "Body Head-Widths" : "Screen Span"}) → Zoom
@@ -497,7 +497,7 @@ export function ServingTunePanel({
       {/* Category Tabs (only when tuning multi-category stack & not hidden by parent workbench) */}
       {safeCategories.length > 1 && !hideCategoryTabs && (
         <div
-          className={`flex flex-wrap gap-1 border-b border-white/[0.07] bg-[#0B0E17] ${
+          className={`flex flex-wrap gap-1 border-b border-white/[0.07] bg-[#242424] ${
             compact ? "px-3 py-1.5" : "px-4 py-2"
           }`}
         >
@@ -984,7 +984,7 @@ export function ServingTunePanel({
 
       {/* Footer */}
       <div
-        className={`flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0B0E17] ${
+        className={`flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#242424] ${
           compact ? "px-3 py-2.5" : "px-4 py-3"
         }`}
       >
@@ -1018,8 +1018,8 @@ export function ServingTunePanel({
               onClick={handleSaveSession}
               className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-[11px] font-semibold transition ${
                 savedFlash
-                  ? "bg-emerald-400 text-[#05080D]"
-                  : "bg-white text-[#07090F] hover:bg-emerald-300"
+                  ? "bg-[#32b877] text-[#1d1d1d]"
+                  : "bg-[#ff7a2c] text-[#1d1d1d] hover:opacity-90"
               }`}
             >
               {savedFlash ? (
@@ -1097,7 +1097,7 @@ export function ServingTuneDrawer({
         aria-modal="true"
         aria-label={title ?? "Tune Model & Feel"}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-[420px] flex-col border-l border-white/[0.12] bg-[#090C14] shadow-2xl"
+        className="flex h-full w-full max-w-[420px] flex-col border-l border-[#333333] bg-[#242424] shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">

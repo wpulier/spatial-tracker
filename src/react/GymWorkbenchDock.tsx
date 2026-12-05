@@ -119,20 +119,20 @@ export function GymWorkbenchDock({
     <aside
       data-testid="gym-workbench-dock"
       aria-label="Live Model Workbench"
-      className="flex h-full max-h-[calc(100svh-124px)] flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#090C14] shadow-[0_20px_56px_rgba(0,0,0,0.45)] xl:sticky xl:top-[68px]"
+      className="flex h-full max-h-[calc(100svh-76px)] flex-col overflow-hidden rounded-[6px] border border-[#333333] bg-[#272727] xl:sticky xl:top-[60px]"
     >
       {/* Context-Anchored Header (Always crystal-clear which Gym model/stack you're inspecting!) */}
-      <div className="flex items-start justify-between gap-2 border-b border-white/[0.08] bg-[#0C101B] px-3.5 py-2.5">
+      <div className="flex items-start justify-between gap-2 border-b border-[#333333] bg-[#242424] px-3 py-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                tracker.running ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/30"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                tracker.running ? "bg-[#32b877]" : "bg-[#585858]"
               }`}
             />
-            <h3 className="truncate text-[12.5px] font-semibold text-white">{contextTitle}</h3>
+            <h3 className="truncate text-[12.5px] font-semibold text-[#e8e8e8]">{contextTitle}</h3>
           </div>
-          <p className="mt-0.5 truncate font-mono text-[10px] text-white/50">
+          <p className="mt-0.5 truncate font-mono text-[10px] text-[#888888]">
             {contextSubtitle ??
               (safeCategories.length === 1
                 ? `${getHumanEngineNameById(primaryModelId, tracker.engines)}${
@@ -147,64 +147,64 @@ export function GymWorkbenchDock({
           type="button"
           aria-label="Close Live Workbench"
           onClick={onClose}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-white/50 transition hover:bg-white/10 hover:text-white"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-[#888888] transition hover:bg-[#333333] hover:text-[#e8e8e8]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
       {/* 4-Tab Switcher: Tune | X-Ray | Scope | Grade */}
-      <div className="border-b border-white/[0.08] bg-[#0B0E17] px-3 py-2">
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-[#07090F] p-0.5">
+      <div className="border-b border-[#333333] bg-[#242424] px-2.5 py-2">
+        <div className="grid grid-cols-4 gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5">
           <button
             type="button"
             onClick={() => onChangeTab("tune")}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 text-[10.5px] font-medium transition ${
               activeTab === "tune"
-                ? "bg-white font-semibold text-[#07090E] shadow-sm"
-                : "text-white/60 hover:text-white"
+                ? "bg-[#333333] font-semibold text-[#e8e8e8]"
+                : "text-[#888888] hover:text-[#e8e8e8]"
             }`}
           >
-            <SlidersHorizontal size={11} />
+            <SlidersHorizontal size={10} />
             Tune
             {tracker.sessionDirtyDiff.tuningChanged && (
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff7a2c]" />
             )}
           </button>
           <button
             type="button"
             onClick={() => onChangeTab("xray")}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 text-[10.5px] font-medium transition ${
               activeTab === "xray"
-                ? "bg-white font-semibold text-[#07090E] shadow-sm"
-                : "text-white/60 hover:text-white"
+                ? "bg-[#333333] font-semibold text-[#e8e8e8]"
+                : "text-[#888888] hover:text-[#e8e8e8]"
             }`}
           >
-            <Activity size={11} />
+            <Activity size={10} />
             X-Ray
           </button>
           <button
             type="button"
             onClick={() => onChangeTab("scope")}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 text-[10.5px] font-medium transition ${
               activeTab === "scope"
-                ? "bg-white font-semibold text-[#07090E] shadow-sm"
-                : "text-white/60 hover:text-white"
+                ? "bg-[#333333] font-semibold text-[#e8e8e8]"
+                : "text-[#888888] hover:text-[#e8e8e8]"
             }`}
           >
-            <Waves size={11} />
+            <Waves size={10} />
             Scope
           </button>
           <button
             type="button"
             onClick={() => onChangeTab("grade")}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 text-[10.5px] font-medium transition ${
               activeTab === "grade"
-                ? "bg-white font-semibold text-[#07090E] shadow-sm"
-                : "text-white/60 hover:text-white"
+                ? "bg-[#333333] font-semibold text-[#e8e8e8]"
+                : "text-[#888888] hover:text-[#e8e8e8]"
             }`}
           >
-            <Award size={11} />
+            <Award size={10} />
             Grade
             {hasAlerts && <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />}
           </button>
@@ -217,10 +217,10 @@ export function GymWorkbenchDock({
               <button
                 type="button"
                 onClick={() => setCatSelection({ scopeKey, value: "all" })}
-                className={`rounded-lg px-2 py-0.5 text-[10px] font-medium transition ${
+                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-medium transition ${
                   selectedFilter === "all"
-                    ? "bg-emerald-400 font-semibold text-[#05080D]"
-                    : "border border-white/[0.08] bg-white/[0.03] text-white/60 hover:text-white"
+                    ? "bg-[#ff7a2c] font-semibold text-[#1d1d1d]"
+                    : "border border-[#333333] bg-[#202020] text-[#aaaaaa] hover:text-[#e8e8e8]"
                 }`}
               >
                 All ({safeCategories.length})
@@ -281,7 +281,7 @@ export function GymWorkbenchDock({
       {activeTab === "grade" && (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-[11px]">
           {/* Scorecard Hero */}
-          <section className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0B0F19] p-3">
+          <section className="space-y-2.5 rounded-[4px] border border-[#333333] bg-[#202020] p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-[12px] font-semibold text-white">
@@ -307,7 +307,7 @@ export function GymWorkbenchDock({
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 rounded-xl border border-white/[0.06] bg-[#070A12] p-2 font-mono text-[10px]">
+            <div className="grid grid-cols-4 gap-1.5 rounded-[4px] border border-[#2c2c2c] bg-[#1c1c1c] p-2 font-mono text-[10px]">
               <div>
                 <div className="text-[8.5px] text-white/42">FALSE %</div>
                 <div
@@ -351,7 +351,7 @@ export function GymWorkbenchDock({
             </div>
 
             {scorecard && scorecard.totalEvaluatedFrames > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#070A12] p-2 font-mono text-[9px]">
+              <div className="overflow-x-auto rounded-[4px] border border-[#2c2c2c] bg-[#1c1c1c] p-2 font-mono text-[9px]">
                 <table className="w-full border-collapse text-center">
                   <thead>
                     <tr className="text-white/45">
@@ -415,7 +415,7 @@ export function GymWorkbenchDock({
           </section>
 
           {/* Misfire Flight Recorder (Press F) */}
-          <section className="space-y-2 rounded-xl border border-white/[0.08] bg-[#0B0F19] p-3">
+          <section className="space-y-2 rounded-[4px] border border-[#333333] bg-[#202020] p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-white">
                 <Flag size={12} className="text-rose-300" />

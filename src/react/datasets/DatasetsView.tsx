@@ -701,7 +701,7 @@ export function DatasetsView({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
       {/* LEFT VAULT RAIL */}
       <aside className="flex flex-col gap-3">
-        <div className="rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-3">
+        <div className="rounded-2xl border border-white/[0.09] bg-[#242424] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Database size={14} className="text-emerald-300" />
@@ -740,7 +740,7 @@ export function DatasetsView({
               <select
                 value={importSchema}
                 onChange={(e) => setImportSchema(e.target.value)}
-                className="w-full rounded-lg border border-white/12 bg-[#0B0F18] px-2 py-1 text-white outline-none"
+                className="w-full rounded-lg border border-white/12 bg-[#242424] px-2 py-1 text-white outline-none"
               >
                 {(catalog?.schemas ?? [{ id: "hand-4state-v1", name: "4-State Hand Gesture Grammar" }]).map((sc) => (
                   <option key={sc.id} value={sc.id}>
@@ -770,7 +770,7 @@ export function DatasetsView({
               <button
                 type="submit"
                 disabled={importing || !importRawFile}
-                className="w-full rounded-lg bg-emerald-400 py-1.5 text-[11px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-40"
+                className="w-full rounded-lg bg-[#ff7a2c] py-1.5 text-[11px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-40"
               >
                 {importing ? "Uploading to Vault…" : "Upload to Untagged"}
               </button>
@@ -847,7 +847,7 @@ export function DatasetsView({
         )}
 
         {!selectedStudy && !detail && !loadingDetail && (
-          <div className="grid min-h-[420px] place-items-center rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-8 text-center">
+          <div className="grid min-h-[420px] place-items-center rounded-2xl border border-white/[0.09] bg-[#242424] p-8 text-center">
             <div className="max-w-md space-y-2">
               <Database size={26} className="mx-auto text-emerald-300" />
               <h2 className="text-sm font-semibold text-white">Select or Record a Ground-Truth Test Set</h2>
@@ -859,7 +859,7 @@ export function DatasetsView({
         )}
 
         {loadingDetail && !detail && (
-          <div className="grid min-h-[320px] place-items-center rounded-2xl border border-white/[0.09] bg-[#0B0F18] text-xs text-white/60">
+          <div className="grid min-h-[320px] place-items-center rounded-2xl border border-white/[0.09] bg-[#242424] text-xs text-white/60">
             <span className="inline-flex items-center gap-2">
               <Loader2 size={14} className="animate-spin" /> Loading dataset…
             </span>
@@ -869,7 +869,7 @@ export function DatasetsView({
         {detail && (
           <>
             {/* HEADER CARD */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.09] bg-[#0B0F18] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.09] bg-[#242424] px-4 py-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate text-[14px] font-semibold text-white">{detail.summary.title}</h2>
@@ -891,7 +891,7 @@ export function DatasetsView({
                     type="button"
                     disabled={busyAction === "forging" || activeJob?.status === "running"}
                     onClick={() => void handleForge(detail.summary)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-[11.5px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff7a2c] px-3 py-1.5 text-[11.5px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-50"
                   >
                     {activeJob?.status === "running" ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
                     {activeJob?.status === "running" ? `Forging ${activeJob.percent}%…` : "Forge A→Z (Frames + Oracle + Audit)"}
@@ -948,7 +948,7 @@ export function DatasetsView({
                     type="button"
                     disabled={busyAction === "promoting"}
                     onClick={() => void handlePromote(false)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1.5 text-[11px] font-semibold text-[#05080D] hover:bg-emerald-300"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#ff7a2c] px-2.5 py-1.5 text-[11px] font-semibold text-[#1d1d1d] hover:opacity-90"
                   >
                     <ShieldCheck size={12} /> Promote Verified
                   </button>
@@ -995,7 +995,7 @@ export function DatasetsView({
 
             {/* UNTAGGED RAW PREVIEW (before Forge) */}
             {!timeline && rawPlaybackUrl && (
-              <div className="rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-4">
+              <div className="rounded-2xl border border-white/[0.09] bg-[#242424] p-4">
                 <div className={`grid gap-3 ${overlayPlaybackUrl ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"}`}>
                   <div>
                     <div className="mb-1.5 font-mono text-[10.5px] text-white/60">RAW ORIGINAL CAPTURE</div>
@@ -1015,7 +1015,7 @@ export function DatasetsView({
                   <button
                     type="button"
                     onClick={() => void handleForge(detail.summary)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 font-semibold text-[#05080D] hover:bg-emerald-300"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff7a2c] px-3 py-1.5 font-semibold text-[#1d1d1d] hover:opacity-90"
                   >
                     <Zap size={12} /> Run A→Z Forge Now
                   </button>
@@ -1027,15 +1027,15 @@ export function DatasetsView({
             {timeline && (
               <>
                 {/* SYNCED MULTI-VIEW STAGE */}
-                <div className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#070910]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0B0F18] px-3.5 py-2">
+                <div className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#1d1d1d]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#242424] px-3.5 py-2">
                     <div className="flex items-center gap-1.5">
                       <div className="inline-flex rounded-lg border border-white/10 bg-black/40 p-0.5 text-[11px]">
                         <button
                           type="button"
                           onClick={() => setViewMode("raw")}
                           className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
-                            viewMode === "raw" ? "bg-white text-[#07090F]" : "text-white/65 hover:text-white"
+                            viewMode === "raw" ? "bg-[#333333] text-[#e8e8e8]" : "text-white/65 hover:text-white"
                           }`}
                         >
                           <Film size={11} /> Raw Video
@@ -1045,7 +1045,7 @@ export function DatasetsView({
                             type="button"
                             onClick={() => setViewMode("split")}
                             className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
-                              viewMode === "split" ? "bg-white text-[#07090F]" : "text-white/65 hover:text-white"
+                              viewMode === "split" ? "bg-[#333333] text-[#e8e8e8]" : "text-white/65 hover:text-white"
                             }`}
                           >
                             <Columns2 size={11} /> Raw | Overlay Split
@@ -1055,7 +1055,7 @@ export function DatasetsView({
                           type="button"
                           onClick={() => setViewMode("loupe")}
                           className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
-                            viewMode === "loupe" ? "bg-white text-[#07090F]" : "text-white/65 hover:text-white"
+                            viewMode === "loupe" ? "bg-[#333333] text-[#e8e8e8]" : "text-white/65 hover:text-white"
                           }`}
                         >
                           <Search size={11} /> 3.5× Finger Loupe
@@ -1105,7 +1105,7 @@ export function DatasetsView({
 
                   {/* VIDEO / SPLIT / 3.5x LOUPE VIEWPORT */}
                   {viewMode === "loupe" ? (
-                    <div className="grid grid-cols-1 gap-3 bg-[#05070C] p-3 md:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-3 bg-[#141414] p-3 md:grid-cols-3">
                       <div className="flex flex-col gap-1.5">
                         <div className="flex justify-between font-mono text-[10.5px] text-white/60">
                           <span>CLICK FRAME TO AIM LOUPE</span>
@@ -1202,7 +1202,7 @@ export function DatasetsView({
                   )}
 
                   {/* TRANSPORT BAR */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0B0F18] px-3.5 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#242424] px-3.5 py-2">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -1289,7 +1289,7 @@ export function DatasetsView({
                 </div>
 
                 {/* 3-LAYER SYNCHRONIZED TIMELINE: TRUTH + ACTUAL + DIFF + TELEMETRY */}
-                <div className="space-y-2 rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-3.5">
+                <div className="space-y-2 rounded-2xl border border-white/[0.09] bg-[#242424] p-3.5">
                   <div className="flex items-center justify-between text-[10.5px]">
                     <span className="font-mono font-semibold tracking-wider text-white/60 uppercase">
                       Track 1 · Pixel-Verified Ground Truth ({timeline.segments.length} segs)
@@ -1390,7 +1390,7 @@ export function DatasetsView({
 
                   {/* Telemetry Canvas */}
                   <div
-                    className="relative cursor-ew-resize overflow-hidden rounded-lg border border-white/10 bg-[#06080D]"
+                    className="relative cursor-ew-resize overflow-hidden rounded-lg border border-white/10 bg-[#1c1c1c]"
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
                       const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
@@ -1407,7 +1407,7 @@ export function DatasetsView({
                 </div>
 
                 {/* LOWER TABS */}
-                <div className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0F18]">
+                <div className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#242424]">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2">
                     <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-0.5 text-[11.5px]">
                       {(
@@ -1423,7 +1423,7 @@ export function DatasetsView({
                           type="button"
                           onClick={() => setLowerTab(tabId)}
                           className={`rounded-lg px-3 py-1 font-medium transition ${
-                            lowerTab === tabId ? "bg-white text-[#07090F]" : "text-white/65 hover:text-white"
+                            lowerTab === tabId ? "bg-[#333333] text-[#e8e8e8]" : "text-white/65 hover:text-white"
                           }`}
                         >
                           {label}
@@ -1455,7 +1455,7 @@ export function DatasetsView({
                   {lowerTab === "cues" && (
                     <div className="max-h-[420px] overflow-auto">
                       <table className="w-full border-collapse text-left text-[11.5px]">
-                        <thead className="sticky top-0 bg-[#0D121D] text-[10px] tracking-wider text-white/45 uppercase">
+                        <thead className="sticky top-0 bg-[#202020] text-[10px] tracking-wider text-white/45 uppercase">
                           <tr>
                             <th className="px-3 py-2">Seg</th>
                             <th className="px-3 py-2">State &amp; L/R</th>
@@ -1551,7 +1551,7 @@ export function DatasetsView({
                               className="rounded-lg border border-white/12 bg-black/45 px-2.5 py-1.5 font-mono text-[11px] text-white outline-none"
                             >
                               {detail.evals.map((ev) => (
-                                <option key={ev.id} value={ev.id} className="bg-[#0B0F18]">
+                                <option key={ev.id} value={ev.id} className="bg-[#242424]">
                                   {ev.source} · F1 {ev.metrics.macroF1}% ({ev.id})
                                 </option>
                               ))}
@@ -1694,7 +1694,7 @@ export function DatasetsView({
                         <select
                           value={newEdgeCat}
                           onChange={(e) => setNewEdgeCat(e.target.value)}
-                          className="rounded-lg border border-white/12 bg-[#0B0F18] px-2 py-1 text-white"
+                          className="rounded-lg border border-white/12 bg-[#242424] px-2 py-1 text-white"
                         >
                           <option value="near_contact_excluded">Excluded Near-Contact</option>
                           <option value="soft_palm">Soft-Hand Palm</option>
@@ -1704,7 +1704,7 @@ export function DatasetsView({
                         <select
                           value={newEdgeHand}
                           onChange={(e) => setNewEdgeHand(e.target.value)}
-                          className="rounded-lg border border-white/12 bg-[#0B0F18] px-2 py-1 text-white"
+                          className="rounded-lg border border-white/12 bg-[#242424] px-2 py-1 text-white"
                         >
                           <option value="L">L</option>
                           <option value="R">R</option>
@@ -1794,7 +1794,7 @@ export function DatasetsView({
                             type="button"
                             disabled={!detail.rubricReport.passed || busyAction === "promoting"}
                             onClick={() => void handlePromote(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-40"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff7a2c] px-3 py-1.5 text-xs font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-40"
                           >
                             <ShieldCheck size={13} /> Promote to Verified ★
                           </button>

@@ -122,17 +122,17 @@ export function DefaultsHubView({
   return (
     <div className="space-y-6">
       {/* 1. TIER 1: TRACKER GLOBAL CATEGORY DEFAULTS (ALL CATEGORIES) */}
-      <section className="rounded-2xl border border-emerald-400/20 bg-[#0B0E17] p-5 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
+      <section className="rounded-[6px] border border-[#333333] bg-[#242424] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[9.5px] font-semibold tracking-wide text-emerald-200 uppercase">
-                <Star size={9} className="fill-current" />
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-wide text-[#ff7a2c] uppercase">
+                <Star size={10} className="fill-current" />
                 Tracker Global
               </span>
-              <h2 className="text-[15px] font-semibold text-white">Category Defaults</h2>
+              <h2 className="text-[14px] font-semibold text-[#e8e8e8]">Category Defaults</h2>
             </div>
-            <p className="mt-0.5 text-[11.5px] text-white/50">
+            <p className="mt-0.5 text-[11.5px] text-[#888888]">
               Best model per category across Tracker. Powered projects inherit these automatically unless they pin a project-specific override.
             </p>
           </div>
@@ -141,7 +141,7 @@ export function DefaultsHubView({
               <button
                 type="button"
                 onClick={onOpenPowering}
-                className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/20"
+                className="rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
               >
                 Per-Project Overrides → Powering
               </button>
@@ -149,7 +149,7 @@ export function DefaultsHubView({
             <button
               type="button"
               onClick={() => tracker.resetDefaults()}
-              className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] text-[#aaaaaa] transition hover:border-[#555555] hover:text-[#e8e8e8]"
             >
               <RotateCcw size={11} />
               Reset Factory Defaults
@@ -157,47 +157,47 @@ export function DefaultsHubView({
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-white/[0.08]">
+        <div className="overflow-x-auto rounded-[4px] border border-[#333333]">
           <table className="w-full border-collapse text-left text-[12px]">
             <thead>
-              <tr className="border-b border-white/[0.07] bg-white/[0.02] text-[10.5px] font-semibold tracking-wider text-white/45 uppercase">
-                <th className="px-3.5 py-2">Category</th>
-                <th className="px-3.5 py-2">Winning Default Model</th>
-                <th className="px-3.5 py-2">Runtime</th>
-                <th className="px-3.5 py-2 text-right">Actions</th>
+              <tr className="border-b border-[#333333] bg-[#202020] font-mono text-[10px] font-medium tracking-wider text-[#777777] uppercase">
+                <th className="px-3 py-2">Category</th>
+                <th className="px-3 py-2">Winning Default Model</th>
+                <th className="px-3 py-2">Runtime</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.06]">
+            <tbody className="divide-y divide-[#2c2c2c]">
               {categories.map((cat) => {
                 const defaultModelId =
                   tracker.defaults.categoryDefaults[cat.id] ?? cat.defaultModelId;
                 const options = getModelsForCategory(cat.id, tracker.engines);
                 return (
-                  <tr key={cat.id} className="hover:bg-white/[0.02]">
-                    <td className="px-3.5 py-2.5">
-                      <div className="font-medium text-white">{cat.name}</div>
-                      <div className="text-[10px] text-white/45">{cat.tagline}</div>
+                  <tr key={cat.id} className="group transition hover:bg-[#282828]">
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-[#e8e8e8]">{cat.name}</div>
+                      <div className="text-[10px] text-[#777777]">{cat.tagline}</div>
                     </td>
-                    <td className="px-3.5 py-2.5">
+                    <td className="px-3 py-2">
                       <select
                         aria-label={`Default model for ${cat.name}`}
                         value={defaultModelId}
                         onChange={(e) => tracker.setCategoryDefault(cat.id, e.target.value)}
-                        className="rounded-lg border border-white/12 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-emerald-400/50"
+                        className="rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2.5 py-1 text-[11.5px] text-[#e8e8e8] outline-none hover:border-[#555555] focus:border-[#ff7a2c]"
                       >
                         {options.map((opt) => (
-                          <option key={opt.id} value={opt.id} className="bg-[#0B0E17] text-white">
+                          <option key={opt.id} value={opt.id} className="bg-[#242424] text-[#e8e8e8]">
                             {getHumanEngineNameById(opt.id, tracker.engines)}
                             {!opt.available ? " (Not Live)" : ""}
                           </option>
                         ))}
                       </select>
                     </td>
-                    <td className="px-3.5 py-2.5 font-mono text-[11px] text-white/55">
+                    <td className="px-3 py-2 font-mono text-[10.5px] text-[#888888]">
                       {getModelRuntimeTag(defaultModelId, tracker.engines)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className="px-3 py-2 text-right">
+                      <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() =>
@@ -208,21 +208,21 @@ export function DefaultsHubView({
                               title: `Tune ${cat.shortName} Default`,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/80 hover:bg-white/10 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-transparent px-2 py-1 text-[11px] font-medium text-[#aaaaaa] transition hover:border-[#333333] hover:bg-[#202020] hover:text-[#e8e8e8]"
                         >
                           <SlidersHorizontal size={10} /> Tune
                         </button>
                         <button
                           type="button"
                           onClick={() => onTestSoloInGym(cat.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/80 hover:bg-white/10 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-transparent px-2 py-1 text-[11px] font-medium text-[#aaaaaa] transition hover:border-[#333333] hover:bg-[#202020] hover:text-[#e8e8e8]"
                         >
                           <Sparkles size={10} /> Gym
                         </button>
                         <button
                           type="button"
                           onClick={() => onCompareSolo(cat.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/80 hover:bg-white/10 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-transparent px-2 py-1 text-[11px] font-medium text-[#aaaaaa] transition hover:border-[#333333] hover:bg-[#202020] hover:text-[#e8e8e8]"
                         >
                           <GitCompareArrows size={10} /> Compare
                         </button>
@@ -236,8 +236,8 @@ export function DefaultsHubView({
         </div>
       </section>
 
-      {/* 2. REUSABLE STACK PRESET EDITOR (Shared Templates — per-project overrides live in Powering) */}
-      <section className="rounded-2xl border border-white/[0.09] bg-[#0B0F18] p-5">
+      {/* 2. REUSABLE STACK PRESET EDITOR */}
+      <section className="rounded-[6px] border border-[#333333] bg-[#242424] p-4">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -260,7 +260,7 @@ export function DefaultsHubView({
               className="rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-[12px] font-medium text-white outline-none focus:border-emerald-400/50"
             >
               {tracker.defaults.stacks.map((s) => (
-                <option key={s.id} value={s.id} className="bg-[#0B0F18] text-white">
+                <option key={s.id} value={s.id} className="bg-[#242424] text-white">
                   {s.name}
                 </option>
               ))}
@@ -292,7 +292,7 @@ export function DefaultsHubView({
         </div>
 
         {/* Live Registration Strip: always shows what's registering right now without switching tabs */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#080B13] px-3 py-2">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#202020] px-3 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ActiveGesturePill
               variant="inline"
@@ -309,7 +309,7 @@ export function DefaultsHubView({
                   tracker.enterStackGym(inspectedStack.id);
                   void tracker.smartStart();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+                className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 py-1 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
               >
                 <Play size={10} />
                 Test Gestures Live
@@ -369,11 +369,11 @@ export function DefaultsHubView({
                     }
                     className="cursor-pointer bg-transparent font-medium text-white outline-none"
                   >
-                    <option value="__inherit__" className="bg-[#0B0F18] text-emerald-200">
+                    <option value="__inherit__" className="bg-[#242424] text-emerald-200">
                       Inherit Default ({getModelDisplayName(catDefaultId, tracker.engines)})
                     </option>
                     {opts.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-[#0B0F18] text-white">
+                      <option key={opt.id} value={opt.id} className="bg-[#242424] text-white">
                         Pin: {getHumanEngineNameById(opt.id, tracker.engines)}
                         {!opt.available ? " (offline)" : ""}
                       </option>
@@ -466,7 +466,7 @@ export function DefaultsHubView({
                           className="rounded-lg border border-white/12 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-emerald-400/50"
                         >
                           {primitives.map((p) => (
-                            <option key={p.id} value={p.id} className="bg-[#0B0F18] text-white">
+                            <option key={p.id} value={p.id} className="bg-[#242424] text-white">
                               {p.label}
                             </option>
                           ))}
@@ -508,14 +508,14 @@ export function DefaultsHubView({
                                   }
                                   className="cursor-pointer bg-transparent font-medium text-white outline-none"
                                 >
-                                  <option value="__inherit__" className="bg-[#0B0F18] text-emerald-200">
+                                  <option value="__inherit__" className="bg-[#242424] text-emerald-200">
                                     Default ({getModelDisplayName(catDefaultId, tracker.engines)})
                                   </option>
                                   {opts.map((opt) => (
                                     <option
                                       key={opt.id}
                                       value={opt.id}
-                                      className="bg-[#0B0F18] text-white"
+                                      className="bg-[#242424] text-white"
                                     >
                                       Pin: {getHumanEngineNameById(opt.id, tracker.engines)}
                                       {!opt.available ? " (offline)" : ""}
@@ -585,7 +585,7 @@ export function DefaultsHubView({
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
                   isEditing
                     ? "border-sky-400/35 bg-sky-500/[0.05]"
-                    : "border-white/[0.08] bg-[#0B0E17]"
+                    : "border-white/[0.08] bg-[#242424]"
                 }`}
               >
                 <div>

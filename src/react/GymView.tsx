@@ -38,7 +38,13 @@ import { suggestBlueprintForStack } from "../core/project-blueprints";
 import { mergeScenarioBindings } from "../core/gym-study";
 import { resolveSoloScenarioBindingOps } from "../core/session-store";
 import { getOrFallbackGymScenario } from "../gym";
-import type { CategoryId, SpatialGestureKind } from "../protocol";
+import type {
+  CategoryId,
+  CategoryRoutingStatus,
+  RouterEngineDescriptor,
+  SpatialGestureKind,
+} from "../protocol";
+import { getModelLoadingPhase } from "../runtime/model-loading-presenter";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { GestureFlipStrip } from "./GestureFlipStrip";
@@ -73,6 +79,192 @@ export interface GymViewProps {
     categoryId: CategoryId;
     stackId: string | null;
   }) => void;
+}
+
+interface GymStackCategoryPillProps {
+  catId: CategoryId;
+  catShortName: string;
+  catName: string;
+  curModelId: string;
+  options: RouterEngineDescriptor[];
+  engines: RouterEngineDescriptor[];
+  status: CategoryRoutingStatus | undefined;
+  serviceConnected: boolean;
+  localSupported: boolean;
+  isSandbox: boolean;
+  isPinned: boolean;
+  onSwitchModel: (catId: CategoryId, nextModelId: string) => void;
+}
+
+function GymStackCategoryPill({
+  catId,
+  catShortName,
+  catName,
+  curModelId,
+  options,
+  engines,
+  status,
+  serviceConnected,
+  localSupported,
+  isSandbox,
+  isPinned,
+  onSwitchModel,
+}: GymStackCategoryPillProps) {
+  const isBusy = status?.state === "switching" || status?.state === "warming";
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [justLanded, setJustLanded] = useState(false);
+  const wasBusyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (isBusy) {
+      const sameModel = wasBusyRef.current === curModelId;
+      wasBusyRef.current = curModelId;
+      const resetT = sameModel
+        ? null
+        : window.setTimeout(() => {
+            setElapsedMs(0);
+            setJustLanded(false);
+          }, 0);
+      const tickId = window.setInterval(() => {
+        setElapsedMs((prev) => prev + 150);
+      }, 150);
+      return () => {
+        if (resetT !== null) window.clearTimeout(resetT);
+        window.clearInterval(tickId);
+      };
+    }
+
+    const prev = wasBusyRef.current;
+    wasBusyRef.current = null;
+    if (
+      prev &&
+      prev === curModelId &&
+      status?.state === "live" &&
+      status.requestedModelId === curModelId
+    ) {
+      const startT = window.setTimeout(() => {
+        setElapsedMs(0);
+        setJustLanded(true);
+      }, 0);
+      const endT = window.setTimeout(() => setJustLanded(false), 400);
+      return () => {
+        window.clearTimeout(startT);
+        window.clearTimeout(endT);
+      };
+    }
+
+    const clearT = window.setTimeout(() => setElapsedMs(0), 0);
+    return () => window.clearTimeout(clearT);
+  }, [isBusy, curModelId, status?.state, status?.requestedModelId, status?.epoch]);
+
+  const selectedDesc = options.find((o) => o.id === curModelId);
+  const loadingPhase = isBusy
+    ? getModelLoadingPhase({
+        modelId: curModelId,
+        status,
+        descriptor: selectedDesc,
+        elapsedMs,
+      })
+    : null;
+
+  const unavailPres =
+    status?.state === "unavailable"
+      ? getUnavailablePresentation(status, { serviceConnected, localSupported })
+      : null;
+  const isNotLive = Boolean(unavailPres?.isNotLive);
+  const isErrorFault =
+    status?.state === "fallback" ||
+    (status?.state === "unavailable" && !isNotLive);
+  const isOnDemand = status?.state === "on-demand";
+  const latMs =
+    status?.latencyMs != null && status.latencyMs > 0
+      ? Math.round(status.latencyMs)
+      : null;
+
+  return (
+    <div
+      title={
+        loadingPhase
+          ? loadingPhase.detailLine
+          : unavailPres
+            ? `${unavailPres.isNotLive ? "Not live (not a bug)" : "Error"}: ${unavailPres.headline}${unavailPres.hint ? ` · ${unavailPres.hint}` : ""}`
+            : undefined
+      }
+      className={`relative inline-flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-[4px] border px-2 py-1 text-[11px] transition-colors duration-150 ${
+        justLanded
+          ? "border-[#32b877]/75 bg-[#1f2622]"
+          : isErrorFault
+            ? "border-rose-400/35 bg-rose-500/10"
+            : isNotLive
+              ? "border-amber-400/35 bg-amber-500/10"
+              : isBusy
+                ? "border-[#ff7a2c]/65 bg-[#25211e]"
+                : "border-[#333333] bg-[#202020]"
+      }`}
+    >
+      {isBusy && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[#ff7a2c]/15"
+        >
+          <span className="st-shimmer-rail block h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[#ff7a2c] to-transparent" />
+        </span>
+      )}
+      {isBusy ? (
+        <Loader2 size={10} className="shrink-0 animate-spin text-[#ff7a2c]" />
+      ) : justLanded ? (
+        <Check size={10} className="shrink-0 text-[#32b877]" />
+      ) : (
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            isErrorFault
+              ? "bg-rose-400"
+              : isNotLive
+                ? "bg-amber-400"
+                : isOnDemand
+                  ? "bg-[#aaaaaa]"
+                  : "bg-[#32b877]"
+          }`}
+        />
+      )}
+      <span className="font-medium text-[#888888]">{catShortName}</span>
+      <select
+        aria-label={`Model for ${catName}`}
+        value={curModelId}
+        onChange={(e) => onSwitchModel(catId, e.target.value)}
+        className="cursor-pointer bg-transparent font-medium text-[#e8e8e8] outline-none"
+      >
+        {options.map((opt) => (
+          <option key={opt.id} value={opt.id} className="bg-[#242424] text-[#e8e8e8]">
+            {getHumanEngineNameById(opt.id, engines)}
+            {!opt.available ? " (not live)" : ""}
+          </option>
+        ))}
+      </select>
+      {isBusy && loadingPhase ? (
+        <span className="font-mono text-[9.5px] text-[#ff7a2c] tabular-nums">
+          {loadingPhase.elapsedLabel || loadingPhase.shortBadge}
+        </span>
+      ) : isErrorFault ? (
+        <span className="font-mono text-[9px] text-rose-300">
+          {status?.state === "fallback" ? "Fallback" : unavailPres?.pillBadge ?? "Error"}
+        </span>
+      ) : isNotLive && unavailPres ? (
+        <span className="font-mono text-[9px] text-amber-200">
+          {unavailPres.pillBadge}
+        </span>
+      ) : isOnDemand ? (
+        <span className="font-mono text-[9px] text-[#aaaaaa]">Ready</span>
+      ) : latMs !== null ? (
+        <span className="font-mono text-[9.5px] text-[#888888] tabular-nums">
+          {latMs}ms
+        </span>
+      ) : null}
+      <span className="font-mono text-[9px] text-[#666666]">
+        {isSandbox ? "Sandbox" : isPinned ? "Pinned" : "Inherited"}
+      </span>
+    </div>
+  );
 }
 
 export function GymView({
@@ -349,12 +541,12 @@ export function GymView({
     <div
       className={
         workbenchOpen && !discoverOpen
-          ? "grid grid-cols-1 gap-3.5 lg:grid-cols-[216px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_368px]"
-          : "grid grid-cols-1 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]"
+          ? "grid grid-cols-1 gap-3 lg:grid-cols-[216px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_364px]"
+          : "grid grid-cols-1 gap-3 lg:grid-cols-[228px_minmax(0,1fr)]"
       }
     >
       {/* LEFT CALM RAIL: Quick-Jump + Discover + Solo Categories | Stacked Situations */}
-      <aside className="flex flex-col gap-2.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17] p-2.5">
+      <aside className="flex flex-col gap-2.5 rounded-[6px] border border-[#333333] bg-[#272727] p-2.5 lg:sticky lg:top-[60px] lg:max-h-[calc(100svh-72px)]">
         <GymQuickJump
           onSelectDimension={(catId, scenId) => handleSelectSoloCategory(catId, scenId)}
           onSelectStack={(stackId) => handleSelectStack(stackId)}
@@ -363,52 +555,48 @@ export function GymView({
           type="button"
           aria-pressed={discoverOpen}
           onClick={() => setDiscoverOpen((v) => !v)}
-          className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-[12px] font-medium transition ${
+          className={`flex w-full items-center justify-between rounded-[4px] border px-2.5 py-1.5 text-[11.5px] font-medium transition ${
             discoverOpen
-              ? "border-white/25 bg-white text-[#07090F] shadow-sm"
-              : "border-white/[0.08] bg-[#07090F] text-white/80 hover:border-white/18 hover:bg-white/[0.04] hover:text-white"
+              ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+              : "border-[#333333] bg-[#202020] text-[#bbbbbb] hover:border-[#555555] hover:text-[#e8e8e8]"
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
-            <Compass size={13} />
+            <Compass size={12} className={discoverOpen ? "text-[#ff7a2c]" : "text-[#888888]"} />
             Discover
           </span>
-          <span
-            className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] ${
-              discoverOpen ? "bg-black/10 text-[#07090F]/75" : "bg-white/[0.05] text-white/45"
-            }`}
-          >
+          <span className="font-mono text-[9.5px] text-[#888888]">
             {discoverTotalCount} ideas
           </span>
         </button>
         <div className="space-y-1">
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#07090F] p-0.5 text-[11.5px]">
+          <div className="grid grid-cols-2 gap-0.5 rounded-[4px] border border-[#333333] bg-[#202020] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => handleSelectSoloCategory(selectedCategoryId)}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+              className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 font-medium transition ${
                 !discoverOpen && railTab === "solo"
-                  ? "bg-white text-[#07090F]"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-[#333333] text-[#e8e8e8]"
+                  : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Sparkles size={11} />
+              <Sparkles size={10} />
               Solo
             </button>
             <button
               type="button"
               onClick={() => handleSelectStack(selectedStackId)}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+              className={`inline-flex items-center justify-center gap-1 rounded-[3px] py-1 font-medium transition ${
                 !discoverOpen && railTab === "stacks"
-                  ? "bg-white text-[#07090F]"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-[#333333] text-[#e8e8e8]"
+                  : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Layers size={11} />
+              <Layers size={10} />
               Stacks
             </button>
           </div>
-          <p className="px-1 text-center text-[10px] text-white/42">
+          <p className="px-1 text-center text-[10px] text-[#777777]">
             {discoverOpen
               ? "Browse by outcome, zero setup"
               : railTab === "solo"
@@ -418,24 +606,24 @@ export function GymView({
         </div>
 
         {railTab === "solo" ? (
-          <div className="max-h-[calc(100svh-160px)] space-y-2.5 overflow-y-auto pr-0.5">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
             {CATEGORY_GROUPS.map((grp) => {
               const items = categories.filter((c) => c.group === grp.id);
               if (items.length === 0) return null;
               const containsActive = items.some((c) => c.id === selectedCategoryId);
               const isCollapsed = Boolean(collapsedGroups[grp.id]) && !containsActive;
               return (
-                <div key={grp.id} className="space-y-1">
+                <div key={grp.id} className="space-y-0.5">
                   <button
                     type="button"
                     onClick={() => toggleGroupCollapsed(grp.id)}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-0.5 text-[10px] font-semibold tracking-wider text-white/45 uppercase transition hover:bg-white/[0.04] hover:text-white/75"
+                    className="flex w-full items-center justify-between rounded-[4px] px-1.5 py-0.5 font-mono text-[9.5px] font-medium tracking-wider text-[#777777] uppercase transition hover:text-[#bbbbbb]"
                   >
                     <span className="inline-flex items-center gap-1">
                       {isCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
                       {grp.title}
                     </span>
-                    <span className="font-mono text-[9px] text-white/30">{items.length}</span>
+                    <span className="text-[#666666]">{items.length}</span>
                   </button>
                   {!isCollapsed &&
                     items.map((cat) => {
@@ -447,10 +635,10 @@ export function GymView({
                           key={cat.id}
                           type="button"
                           onClick={() => handleSelectSoloCategory(cat.id)}
-                          className={`flex w-full flex-col rounded-xl border px-2.5 py-2 text-left transition ${
+                          className={`flex w-full flex-col rounded-[4px] border px-2 py-1.5 text-left transition ${
                             active
-                              ? "border-white/22 bg-white/[0.09] text-white"
-                              : "border-transparent text-white/70 hover:bg-white/[0.04] hover:text-white"
+                              ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                              : "border-transparent text-[#bbbbbb] hover:bg-[#202020] hover:text-[#e8e8e8]"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5">
@@ -459,19 +647,19 @@ export function GymView({
                               {lensCount > 1 && (
                                 <span
                                   title={`${lensCount} interactive views for ${cat.name}`}
-                                  className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[9px] text-white/45"
+                                  className="font-mono text-[9px] text-[#777777]"
                                 >
                                   {lensCount} views
                                 </span>
                               )}
                               {!cat.builtIn && (
-                                <span className="rounded bg-emerald-400/15 px-1 py-0.5 text-[9px] text-emerald-300">
+                                <span className="font-mono text-[9px] text-[#ff7a2c]">
                                   Custom
                                 </span>
                               )}
                             </div>
                           </div>
-                          <span className="truncate font-mono text-[9.5px] text-white/42">
+                          <span className="truncate font-mono text-[9.5px] text-[#777777]">
                             {getModelDisplayName(defModel, tracker.engines)}
                           </span>
                         </button>
@@ -482,24 +670,22 @@ export function GymView({
             })}
           </div>
         ) : (
-          <div className="max-h-[calc(100svh-160px)] space-y-2.5 overflow-y-auto pr-0.5">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
             {(hasSandboxDraft || selectedStackId === null) && (
               <button
                 type="button"
                 onClick={() => handleSelectStack(null)}
-                className={`flex w-full flex-col rounded-xl border px-2.5 py-2 text-left transition ${
+                className={`flex w-full flex-col rounded-[4px] border px-2 py-1.5 text-left transition ${
                   selectedStackId === null
-                    ? "border-emerald-400/45 bg-emerald-500/12 text-white"
-                    : "border-white/[0.08] bg-white/[0.02] text-white/75 hover:border-white/18 hover:text-white"
+                    ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                    : "border-[#333333] bg-[#202020] text-[#bbbbbb] hover:border-[#555555] hover:text-[#e8e8e8]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="truncate text-[12px] font-medium">Custom Sandbox Stack</span>
-                  <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                    Sandbox
-                  </span>
+                  <span className="font-mono text-[9px] text-[#ff7a2c]">Sandbox</span>
                 </div>
-                <span className="mt-0.5 truncate text-[9.5px] text-white/50">
+                <span className="mt-0.5 truncate text-[9.5px] text-[#888888]">
                   {(tracker.session.sandboxDraft?.categories ?? stackCategories)
                     .map((c) => getCategory(c)?.shortName ?? c)
                     .join(" + ")}
@@ -519,18 +705,18 @@ export function GymView({
               const isCollapsed = Boolean(collapsedGroups[collapseKey]) && !containsActive;
 
               return (
-                <div key={grp.id} className="space-y-1">
+                <div key={grp.id} className="space-y-0.5">
                   <button
                     type="button"
                     title={grp.subtitle}
                     onClick={() => toggleGroupCollapsed(collapseKey)}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-0.5 text-[10px] font-semibold tracking-wider text-white/45 uppercase transition hover:bg-white/[0.04] hover:text-white/75"
+                    className="flex w-full items-center justify-between rounded-[4px] px-1.5 py-0.5 font-mono text-[9.5px] font-medium tracking-wider text-[#777777] uppercase transition hover:text-[#bbbbbb]"
                   >
                     <span className="inline-flex items-center gap-1">
                       {isCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
                       {grp.title}
                     </span>
-                    <span className="font-mono text-[9px] text-white/30">{totalCount}</span>
+                    <span className="text-[#666666]">{totalCount}</span>
                   </button>
 
                   {!isCollapsed &&
@@ -541,7 +727,7 @@ export function GymView({
                         .map((c) => getCategory(c)?.shortName ?? c)
                         .join(" + ");
                       return (
-                        <div key={stack.id} className="space-y-1">
+                        <div key={stack.id} className="space-y-0.5">
                           <button
                             type="button"
                             title={
@@ -550,48 +736,45 @@ export function GymView({
                                 : stack.tagline
                             }
                             onClick={() => handleSelectStack(stack.id)}
-                            className={`flex w-full flex-col rounded-xl border px-2.5 py-2 text-left transition ${
+                            className={`flex w-full flex-col rounded-[4px] border px-2 py-1.5 text-left transition ${
                               active
-                                ? "border-white/22 bg-white/[0.09] text-white"
-                                : "border-transparent text-white/70 hover:bg-white/[0.04] hover:text-white"
+                                ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                                : "border-transparent text-[#bbbbbb] hover:bg-[#202020] hover:text-[#e8e8e8]"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span className="truncate text-[12px] font-medium">{stack.name}</span>
                             </div>
                             <div className="mt-0.5 flex items-center justify-between gap-1">
-                              <span className="truncate text-[9.5px] text-white/45">
+                              <span className="truncate text-[9.5px] text-[#777777]">
                                 {humanCats}
                               </span>
                               {isConsumer && (
-                                <span className="shrink-0 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                <span className="shrink-0 font-mono text-[9px] text-[#32b877]">
                                   {consumerName}
                                 </span>
                               )}
                             </div>
                           </button>
 
-                          {/* First-class shortcut for Luminous Sun Orb AR grouped cleanly beside Depth Brush */}
                           {includeSunOrb && stack.id === "depth-creative" && (
                             <button
                               type="button"
                               title="Hands + Live Depth Fusion — closer hand intensifies a glowing AR solar orb"
                               onClick={() => handleSelectStack("depth-creative", "stack-sun-orb")}
-                              className={`flex w-full flex-col rounded-xl border px-2.5 py-2 text-left transition ${
+                              className={`flex w-full flex-col rounded-[4px] border px-2 py-1.5 text-left transition ${
                                 scenarioOverrideId === "stack-sun-orb"
-                                  ? "border-white/22 bg-white/[0.09] text-white"
-                                  : "border-transparent text-white/70 hover:bg-white/[0.04] hover:text-white"
+                                  ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                                  : "border-transparent text-[#bbbbbb] hover:bg-[#202020] hover:text-[#e8e8e8]"
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1">
                                 <span className="truncate text-[12px] font-medium">
                                   Luminous Sun Orb AR
                                 </span>
-                                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[9px] text-amber-200">
-                                  AR
-                                </span>
+                                <span className="font-mono text-[9px] text-[#ff7a2c]">AR</span>
                               </div>
-                              <span className="mt-0.5 truncate text-[9.5px] text-white/45">
+                              <span className="mt-0.5 truncate text-[9.5px] text-[#777777]">
                                 Hands + Depth
                               </span>
                             </button>
@@ -618,12 +801,12 @@ export function GymView({
           <>
             {/* TOP MODEL BAR (Constant-height monochrome card — Row 1: Models, Row 2: Unlocks OR inline Save/Reset) */}
             {railTab === "solo" ? (
-              <div className="rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2.5">
+              <div className="rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-2">
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="relative flex min-w-0 flex-1 items-center">
                     <span
                       title="Pick which AI model reads the camera feed"
-                      className="mr-2 shrink-0 text-[11px] font-medium text-white/45"
+                      className="mr-2 shrink-0 font-mono text-[10.5px] text-[#777777]"
                     >
                       Model
                     </span>
@@ -647,7 +830,7 @@ export function GymView({
                           type="button"
                           title="Show models that aren't live yet (requires Local Router :8770 or `make setup-all` — not errors)"
                           onClick={() => setShowOfflineModels((v) => !v)}
-                          className="inline-flex shrink-0 items-center whitespace-nowrap rounded-xl border border-white/[0.09] bg-white/[0.02] px-2.5 py-1.5 text-[11px] text-white/50 transition hover:border-amber-400/30 hover:text-amber-100/85"
+                          className="inline-flex shrink-0 items-center whitespace-nowrap rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-1 text-[10.5px] text-[#888888] transition hover:border-[#555555] hover:text-[#dddddd]"
                         >
                           {showOfflineModels ? "Hide not live" : `+ ${offlineSoloCount} not live`}
                         </button>
@@ -656,48 +839,48 @@ export function GymView({
                         type="button"
                         onClick={onOpenHardwareModal}
                         title="Register a new model or download weights"
-                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-dashed border-white/15 px-2.5 py-1.5 text-[11px] text-white/55 transition hover:border-white/30 hover:text-white"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-dashed border-[#444444] px-2 py-1 text-[10.5px] text-[#888888] transition hover:border-[#666666] hover:text-[#e8e8e8]"
                       >
                         <Plus size={11} /> Add
                       </button>
                     </div>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#0B0E17] to-transparent" />
+                    <div className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#242424] to-transparent" />
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       aria-pressed={workbenchOpen && workbenchTab === "tune"}
                       onClick={() => toggleWorkbench("tune")}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                         workbenchOpen && workbenchTab === "tune"
-                          ? "border-emerald-400/50 bg-emerald-500/18 text-emerald-100"
-                          : "border-white/12 bg-white/[0.04] text-white/85 hover:bg-white/10 hover:text-white"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                       }`}
                     >
-                      <SlidersHorizontal size={12} />
+                      <SlidersHorizontal size={11} />
                       Tune
-                      {isSoloTuned && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                      {isSoloTuned && <span className="h-1.5 w-1.5 rounded-full bg-[#ff7a2c]" />}
                     </button>
                     <button
                       type="button"
                       aria-pressed={workbenchOpen && workbenchTab === "xray"}
                       onClick={() => toggleWorkbench("xray")}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                         workbenchOpen && workbenchTab === "xray"
-                          ? "border-sky-400/50 bg-sky-500/18 text-sky-100"
-                          : "border-white/12 bg-white/[0.04] text-white/85 hover:bg-white/10 hover:text-white"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                       }`}
                     >
-                      <Activity size={12} />
+                      <Activity size={11} />
                       X-Ray
                     </button>
                     <button
                       type="button"
                       onClick={() => onJumpToCompare("solo", selectedCategoryId)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                     >
-                      <GitCompareArrows size={12} />
+                      <GitCompareArrows size={11} />
                       Compare
                     </button>
                     {onForkToProject && (
@@ -715,9 +898,9 @@ export function GymView({
                             ...(curModel ? { models: { [selectedCategoryId]: curModel } } : {}),
                           });
                         }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
+                        className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[11px] font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
                       >
-                        <FolderPlus size={12} />
+                        <FolderPlus size={11} />
                         Fork to Project
                       </button>
                     )}
@@ -725,26 +908,26 @@ export function GymView({
                 </div>
 
                 {/* Constant-height monochrome Row 2 (Zero blue box · Zero layout jump) */}
-                <div className="mt-2 flex min-h-[26px] items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5 text-[11px]">
+                <div className="mt-2 flex min-h-[24px] items-center justify-between gap-2 border-t border-[#2c2c2c] pt-1.5 text-[11px]">
                   {hasUnsavedSolo ? (
                     <>
-                      <div className="flex min-w-0 items-center gap-2 text-white/75">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/70" />
+                      <div className="flex min-w-0 items-center gap-2 text-[#bbbbbb]">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff7a2c]" />
                         <span className="truncate">
                           {isSoloModelSwitched && isSoloTuned ? (
                             <>
-                              Previewing <strong className="font-medium text-white">{activeSoloModelName}</strong>{" "}
+                              Previewing <strong className="font-medium text-[#e8e8e8]">{activeSoloModelName}</strong>{" "}
                               with adjusted tuning · default is {savedSoloModelName}
                             </>
                           ) : isSoloModelSwitched ? (
                             <>
-                              Previewing <strong className="font-medium text-white">{activeSoloModelName}</strong> ·
+                              Previewing <strong className="font-medium text-[#e8e8e8]">{activeSoloModelName}</strong> ·
                               default is {savedSoloModelName}
                             </>
                           ) : (
                             <>
                               Tuning adjusted for{" "}
-                              <strong className="font-medium text-white">{activeSoloModelName}</strong>
+                              <strong className="font-medium text-[#e8e8e8]">{activeSoloModelName}</strong>
                             </>
                           )}
                         </span>
@@ -753,7 +936,7 @@ export function GymView({
                         <button
                           type="button"
                           onClick={() => actions.revertSession()}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-white/75 transition hover:bg-white/10 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-0.5 text-[10.5px] font-medium text-[#bbbbbb] transition hover:border-[#555555] hover:text-[#e8e8e8]"
                         >
                           <RotateCcw size={10} />
                           Reset
@@ -764,7 +947,7 @@ export function GymView({
                             actions.saveSessionAsCategoryDefault(selectedCategoryId);
                             flashSoloDefaultSaved();
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
+                          className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
                         >
                           <Star size={10} className="fill-current" />
                           Make Default
@@ -776,26 +959,24 @@ export function GymView({
                       <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[10.5px]">
                         {activeSoloSuperpowers.length > 0 ? (
                           <>
-                            <span className="shrink-0 font-medium text-white/38">
-                              Tracks
-                            </span>
-                            <span className="min-w-0 truncate text-white/62">
+                            <span className="shrink-0 font-mono text-[#777777]">Tracks</span>
+                            <span className="min-w-0 truncate text-[#aaaaaa]">
                               {activeSoloSuperpowers.slice(0, 3).join(" · ")}
                             </span>
                           </>
                         ) : (
-                          <span className="min-w-0 truncate text-white/55">
+                          <span className="min-w-0 truncate text-[#888888]">
                             {activeSoloModelNote}
                           </span>
                         )}
                       </div>
                       {soloDefaultSaved ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-emerald-300">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-[#7ce2ad]">
                           <Check size={11} /> Saved as default
                         </span>
                       ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] text-white/40">
-                          <Star size={10} className="fill-amber-300/80 text-amber-300/80" />
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] text-[#777777]">
+                          <Star size={10} className="fill-[#ff7a2c]/80 text-[#ff7a2c]/80" />
                           Saved default
                         </span>
                       )}
@@ -804,12 +985,12 @@ export function GymView({
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2.5">
+              <div className="rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-2">
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     <span
                       title="Multiple AI models running together for this stack"
-                      className="mr-1 shrink-0 text-[11px] font-medium text-white/45"
+                      className="mr-1 shrink-0 font-mono text-[10.5px] text-[#777777]"
                     >
                       Models
                     </span>
@@ -821,128 +1002,54 @@ export function GymView({
                         tracker.defaults.categoryDefaults[catId] ??
                         "";
                       const isPinned = Boolean(activeStack?.modelOverrides?.[catId]);
-                      const status = tracker.summary.routingStatus[catId];
-                      const isBusy = status?.state === "switching" || status?.state === "warming";
-                      const unavailPres =
-                        status?.state === "unavailable"
-                          ? getUnavailablePresentation(status, {
-                              serviceConnected: tracker.serviceConnected,
-                              localSupported: tracker.bridgeLocalSupported,
-                            })
-                          : null;
-                      const isNotLive = Boolean(unavailPres?.isNotLive);
-                      const isErrorFault =
-                        status?.state === "fallback" ||
-                        (status?.state === "unavailable" && !isNotLive);
-                      const isOnDemand = status?.state === "on-demand";
-                      const latMs =
-                        status?.latencyMs != null && status.latencyMs > 0
-                          ? Math.round(status.latencyMs)
-                          : null;
                       return (
-                        <div
+                        <GymStackCategoryPill
                           key={catId}
-                          title={
-                            unavailPres
-                              ? `${unavailPres.isNotLive ? "Not live (not a bug)" : "Error"}: ${unavailPres.headline}${unavailPres.hint ? ` · ${unavailPres.hint}` : ""}`
-                              : undefined
-                          }
-                          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1 text-[11px] transition ${
-                            isErrorFault
-                              ? "border-rose-400/35 bg-rose-500/10"
-                              : isNotLive
-                                ? "border-amber-400/35 bg-amber-500/10"
-                                : isBusy
-                                  ? "border-sky-400/35 bg-sky-500/10"
-                                  : "border-white/[0.09] bg-white/[0.03]"
-                          }`}
-                        >
-                          {isBusy ? (
-                            <Loader2 size={11} className="shrink-0 animate-spin text-sky-300" />
-                          ) : (
-                            <span
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                isErrorFault
-                                  ? "bg-rose-400"
-                                  : isNotLive
-                                    ? "bg-amber-400"
-                                    : isOnDemand
-                                      ? "bg-indigo-300"
-                                      : "bg-emerald-400"
-                              }`}
-                            />
-                          )}
-                          <span className="font-medium text-white/60">{cat?.shortName ?? catId}</span>
-                          <select
-                            aria-label={`Model for ${cat?.name ?? catId}`}
-                            value={curModelId}
-                            onChange={(e) => actions.switchSessionModel(catId, e.target.value)}
-                            className="cursor-pointer bg-transparent font-medium text-white outline-none"
-                          >
-                            {opts.map((opt) => (
-                              <option key={opt.id} value={opt.id} className="bg-[#0B0E17] text-white">
-                                {getHumanEngineNameById(opt.id, tracker.engines)}
-                                {!opt.available ? " (not live)" : ""}
-                              </option>
-                            ))}
-                          </select>
-                          {isBusy ? (
-                            <span className="font-mono text-[9.5px] font-medium text-sky-300">
-                              {status?.state === "switching" ? "Switching…" : "Loading…"}
-                            </span>
-                          ) : isErrorFault ? (
-                            <span className="rounded bg-rose-400/20 px-1 py-0.5 font-mono text-[9px] font-medium text-rose-200">
-                              {status?.state === "fallback" ? "Fallback" : unavailPres?.pillBadge ?? "Error"}
-                            </span>
-                          ) : isNotLive && unavailPres ? (
-                            <span className="rounded bg-amber-400/20 px-1 py-0.5 font-mono text-[9px] font-medium text-amber-200">
-                              {unavailPres.pillBadge}
-                            </span>
-                          ) : isOnDemand ? (
-                            <span className="rounded bg-indigo-400/18 px-1 py-0.5 font-mono text-[9px] text-indigo-200">
-                              Ready
-                            </span>
-                          ) : latMs !== null ? (
-                            <span className="font-mono text-[9.5px] text-white/45 tabular-nums">
-                              {latMs}ms
-                            </span>
-                          ) : null}
-                          <span className="rounded bg-white/[0.06] px-1 py-0.5 text-[9px] text-white/45">
-                            {selectedStackId === null ? "Sandbox" : isPinned ? "Pinned" : "Inherited"}
-                          </span>
-                        </div>
+                          catId={catId}
+                          catShortName={cat?.shortName ?? catId}
+                          catName={cat?.name ?? catId}
+                          curModelId={curModelId}
+                          options={opts}
+                          engines={tracker.engines}
+                          status={tracker.summary.routingStatus[catId]}
+                          serviceConnected={tracker.serviceConnected}
+                          localSupported={tracker.bridgeLocalSupported}
+                          isSandbox={selectedStackId === null}
+                          isPinned={isPinned}
+                          onSwitchModel={(cId, mId) => actions.switchSessionModel(cId, mId)}
+                        />
                       );
                     })}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       aria-pressed={workbenchOpen && workbenchTab === "tune"}
                       onClick={() => toggleWorkbench("tune")}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                         workbenchOpen && workbenchTab === "tune"
-                          ? "border-emerald-400/50 bg-emerald-500/18 text-emerald-100"
-                          : "border-white/12 bg-white/[0.04] text-white/85 hover:bg-white/10 hover:text-white"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                       }`}
                     >
-                      <SlidersHorizontal size={12} />
+                      <SlidersHorizontal size={11} />
                       Tune
                       {tracker.sessionDirtyDiff.tuningChanged && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#ff7a2c]" />
                       )}
                     </button>
                     <button
                       type="button"
                       aria-pressed={workbenchOpen && workbenchTab === "xray"}
                       onClick={() => toggleWorkbench("xray")}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                         workbenchOpen && workbenchTab === "xray"
-                          ? "border-sky-400/50 bg-sky-500/18 text-sky-100"
-                          : "border-white/12 bg-white/[0.04] text-white/85 hover:bg-white/10 hover:text-white"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                       }`}
                     >
-                      <Activity size={12} />
+                      <Activity size={11} />
                       X-Ray
                     </button>
                     <button
@@ -950,9 +1057,9 @@ export function GymView({
                       onClick={() =>
                         onJumpToCompare("stacked", selectedStackId === null ? "__sandbox__" : (activeStack?.id ?? "sky-navigation"))
                       }
-                      className="inline-flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                     >
-                      <GitCompareArrows size={12} />
+                      <GitCompareArrows size={11} />
                       Compare Stack
                     </button>
                     {onForkToProject && (
@@ -973,21 +1080,21 @@ export function GymView({
                             recipe: tracker.activeRecipe,
                           });
                         }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
+                        className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[11px] font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
                       >
-                        <FolderPlus size={12} />
+                        <FolderPlus size={11} />
                         Fork to Project
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* Constant-height monochrome Row 2 for Stacks (Zero floating SessionDirtyBar) */}
-                <div className="mt-2 flex min-h-[26px] items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5 text-[11px]">
+                {/* Constant-height monochrome Row 2 for Stacks */}
+                <div className="mt-2 flex min-h-[24px] items-center justify-between gap-2 border-t border-[#2c2c2c] pt-1.5 text-[11px]">
                   {stackDiff.isDirty ? (
                     <>
-                      <div className="flex min-w-0 items-center gap-2 text-white/75">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/70" />
+                      <div className="flex min-w-0 items-center gap-2 text-[#bbbbbb]">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff7a2c]" />
                         <span className="truncate">{stackDiffSummary}</span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -1010,11 +1117,11 @@ export function GymView({
                               value={newStackName}
                               onChange={(e) => setNewStackName(e.target.value)}
                               placeholder="New stack name…"
-                              className="h-[22px] w-32 rounded-md border border-white/20 bg-black/60 px-2 text-[10.5px] text-white outline-none focus:border-white/50"
+                              className="h-[22px] w-32 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 text-[10.5px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
                             />
                             <button
                               type="submit"
-                              className="rounded-md bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
+                              className="rounded-[4px] bg-[#ff7a2c] px-2 py-0.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
                             >
                               Create
                             </button>
@@ -1024,7 +1131,7 @@ export function GymView({
                                 setNamingNewStack(false);
                                 setNewStackName("");
                               }}
-                              className="rounded-md px-1.5 py-0.5 text-[10.5px] text-white/55 hover:text-white"
+                              className="rounded-[4px] px-1.5 py-0.5 text-[10.5px] text-[#888888] hover:text-[#e8e8e8]"
                             >
                               Cancel
                             </button>
@@ -1034,7 +1141,7 @@ export function GymView({
                             <button
                               type="button"
                               onClick={() => actions.revertSession()}
-                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-white/75 transition hover:bg-white/10 hover:text-white"
+                              className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-0.5 text-[10.5px] font-medium text-[#bbbbbb] transition hover:border-[#555555] hover:text-[#e8e8e8]"
                             >
                               <RotateCcw size={10} />
                               Reset
@@ -1046,7 +1153,7 @@ export function GymView({
                                   actions.saveSessionToStack(selectedStackId);
                                   flashStackSaved();
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
+                                className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
                               >
                                 <Save size={10} />
                                 Save to Stack
@@ -1055,7 +1162,7 @@ export function GymView({
                             <button
                               type="button"
                               onClick={() => setNamingNewStack(true)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+                              className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-0.5 text-[10.5px] font-medium text-[#dddddd] transition hover:border-[#555555]"
                             >
                               <Plus size={10} />
                               New
@@ -1066,11 +1173,11 @@ export function GymView({
                     </>
                   ) : (
                     <>
-                      <span className="min-w-0 truncate text-[10.5px] text-white/55">
+                      <span className="min-w-0 truncate text-[10.5px] text-[#888888]">
                         {activeStack?.purpose ? (
                           <>
-                            <span className="text-white/80">{activeStack.purpose}</span>
-                            <span className="mx-1.5 text-white/25">·</span>
+                            <span className="text-[#dddddd]">{activeStack.purpose}</span>
+                            <span className="mx-1.5 text-[#555555]">·</span>
                             <span>
                               {stackCategories.length} model{stackCategories.length === 1 ? "" : "s"} running
                               together
@@ -1079,19 +1186,19 @@ export function GymView({
                         ) : (
                           <>
                             Running{" "}
-                            <strong className="font-medium text-white/80">
+                            <strong className="font-medium text-[#dddddd]">
                               {stackCategories.length} model{stackCategories.length === 1 ? "" : "s"}
                             </strong>{" "}
-                            together for <span className="text-emerald-200">{activeContextTitle}</span>
+                            together for <span className="text-[#ff7a2c]">{activeContextTitle}</span>
                           </>
                         )}
                       </span>
                       {stackSavedNotice ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-emerald-300">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-[#7ce2ad]">
                           <Check size={11} /> Saved to stack
                         </span>
                       ) : (
-                        <span className="shrink-0 text-[10px] text-white/40">
+                        <span className="shrink-0 text-[10px] text-[#777777]">
                           Changes stay in Gym until saved
                         </span>
                       )}
@@ -1113,17 +1220,17 @@ export function GymView({
               onOpenDataset={onOpenDataset}
               viewTabs={
                 railTab === "solo" && soloDimensions.length > 1 ? (
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       title="Different interactive experiments for the active model above — switching keeps the same model running"
-                      className="text-[12px] font-medium text-white/50"
+                      className="font-mono text-[10.5px] text-[#777777]"
                     >
                       Experiment
                     </span>
                     <div
                       role="tablist"
                       aria-label={`${activeCategory?.name ?? "Category"} experiments`}
-                      className="flex flex-wrap items-center gap-1 rounded-2xl border border-white/[0.08] bg-[#07090F] p-1"
+                      className="flex flex-wrap items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5"
                     >
                       {soloDimensions.map((dim) => {
                         const isSelected = activeScenarioId === dim.gymScenarioId;
@@ -1145,43 +1252,29 @@ export function GymView({
                               setScenarioOverrideId(dim.gymScenarioId);
                               setBackdropOverride(null);
                             }}
-                            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-medium transition ${
+                            className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 text-[11.5px] font-medium transition ${
                               isSelected
-                                ? "bg-white text-[#07090F] shadow-sm"
+                                ? "bg-[#333333] text-[#e8e8e8]"
                                 : sup === "unsupported"
-                                  ? "text-white/40 hover:bg-white/[0.05] hover:text-white/75"
-                                  : "text-white/75 hover:bg-white/[0.07] hover:text-white"
+                                  ? "text-[#666666] hover:text-[#aaaaaa]"
+                                  : "text-[#aaaaaa] hover:bg-[#242424] hover:text-[#e8e8e8]"
                             }`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
                                 sup === "native"
-                                  ? isSelected
-                                    ? "bg-emerald-600"
-                                    : "bg-emerald-400"
+                                  ? "bg-[#32b877]"
                                   : sup === "derived"
                                     ? "bg-amber-400"
-                                    : "bg-white/30"
+                                    : "bg-[#585858]"
                               }`}
                             />
                             <span>{dim.shortLabel}</span>
                             {sup === "derived" && (
-                              <span
-                                className={`rounded px-1 text-[9px] font-semibold ${
-                                  isSelected ? "bg-amber-500/20 text-amber-900" : "bg-amber-400/15 text-amber-200"
-                                }`}
-                              >
-                                Est.
-                              </span>
+                              <span className="font-mono text-[9px] text-amber-300">Est.</span>
                             )}
                             {sup === "unsupported" && (
-                              <span
-                                className={`rounded px-1 text-[9px] font-semibold uppercase ${
-                                  isSelected ? "bg-black/15 text-black/70" : "bg-white/10 text-white/45"
-                                }`}
-                              >
-                                N/A
-                              </span>
+                              <span className="font-mono text-[9px] uppercase text-[#666666]">N/A</span>
                             )}
                           </button>
                         );
@@ -1207,7 +1300,7 @@ export function GymView({
                     <button
                       type="button"
                       onClick={() => actions.switchSessionModel(selectedCategoryId, suggestedNativeModel.id)}
-                      className="shrink-0 rounded-lg bg-emerald-400 px-2.5 py-0.5 text-[10px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+                      className="shrink-0 rounded-[4px] bg-[#ff7a2c] px-2.5 py-0.5 text-[10px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
                     >
                       Switch to {suggestedNativeModel.shortLabel}
                     </button>
@@ -1262,17 +1355,17 @@ export function GymView({
             aria-modal="true"
             aria-label={`Gestures · ${activeContextTitle}`}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-[430px] flex-col border-l border-white/[0.12] bg-[#090C14] shadow-2xl"
+            className="flex h-full w-full max-w-[430px] flex-col border-l border-[#333333] bg-[#242424] shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-[#333333] px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <SlidersHorizontal size={13} className="text-emerald-300" />
-                  <h3 className="truncate text-[13px] font-semibold text-white">
+                  <SlidersHorizontal size={13} className="text-[#ff7a2c]" />
+                  <h3 className="truncate text-[13px] font-semibold text-[#e8e8e8]">
                     Gestures · {activeContextTitle}
                   </h3>
                 </div>
-                <p className="mt-0.5 truncate text-[10.5px] text-white/50">
+                <p className="mt-0.5 truncate text-[10.5px] text-[#888888]">
                   Changes save to this stack when you click Save to Stack
                 </p>
               </div>
@@ -1280,7 +1373,7 @@ export function GymView({
                 type="button"
                 aria-label="Close Gestures drawer"
                 onClick={() => setControlsOpen(false)}
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-[4px] text-[#888888] hover:bg-[#333333] hover:text-[#e8e8e8]"
               >
                 <X size={15} />
               </button>

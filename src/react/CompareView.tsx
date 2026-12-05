@@ -32,6 +32,7 @@ import {
   type ZoomCurvePresetId,
 } from "../core/serving-controls";
 import type { AbcSlotId, CategoryId } from "../protocol";
+import { getModelLoadingPhase } from "../runtime/model-loading-presenter";
 import { getHumanEngineNameById } from "./human-labels";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
 import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
@@ -187,34 +188,84 @@ export function CompareView({
     : [];
   const stackedCategories = kind === "stacked" ? getStackCategoriesForCompare() : [];
 
+  // Track active contender card loading elapsed time cleanly
+  const activeContenderCats: CategoryId[] =
+    kind === "solo" ? [targetId as CategoryId] : stackedCategories;
+  const activeContenderBusyCat =
+    tracker.running
+      ? (activeContenderCats.find((cId) => {
+          const st = tracker.summary.routingStatus[cId]?.state;
+          return st === "warming" || st === "switching";
+        }) ?? null)
+      : null;
+  const isActiveContenderWarming =
+    Boolean(activeContenderBusyCat) ||
+    (tracker.abcBenchmarkRunning && tracker.abcBenchmarkPhase === "warming");
+  const activeBusyStatus = activeContenderBusyCat
+    ? tracker.summary.routingStatus[activeContenderBusyCat]
+    : undefined;
+  const activeBusyKey = isActiveContenderWarming
+    ? `${tracker.activeMethodId}:${activeContenderBusyCat ?? "bench"}:${activeBusyStatus?.requestedModelId ?? ""}:${activeBusyStatus?.epoch ?? 0}`
+    : "";
+  const [activeLoadElapsedMs, setActiveLoadElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!isActiveContenderWarming) {
+      const clearT = window.setTimeout(() => setActiveLoadElapsedMs(0), 0);
+      return () => window.clearTimeout(clearT);
+    }
+    const resetT = window.setTimeout(() => setActiveLoadElapsedMs(0), 0);
+    const tickId = window.setInterval(() => {
+      setActiveLoadElapsedMs((prev) => prev + 150);
+    }, 150);
+    return () => {
+      window.clearTimeout(resetT);
+      window.clearInterval(tickId);
+    };
+  }, [isActiveContenderWarming, activeBusyKey]);
+
+  const activeBusyModelId =
+    activeBusyStatus?.requestedModelId ??
+    (activeContenderBusyCat
+      ? getSlotModelId(tracker.activeMethodId, activeContenderBusyCat)
+      : "");
+  const activeBusyPhase = isActiveContenderWarming
+    ? getModelLoadingPhase({
+        modelId: activeBusyModelId,
+        status: activeBusyStatus,
+        descriptor: tracker.engines.find((e) => e.id === activeBusyModelId),
+        elapsedMs: activeLoadElapsedMs,
+      })
+    : null;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* TOP BAR: Solo | Stacked + Target Selector + Split/Ghost + Run Auto-Test */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#07090F] p-0.5 text-[11.5px]">
+          <div className="flex items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => handleKindChange("solo")}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2.5 py-1 font-medium transition ${
                 kind === "solo"
-                  ? "bg-white text-[#07090F]"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-[#333333] text-[#e8e8e8]"
+                  : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Sparkles size={11} />
+              <Sparkles size={10} />
               Solo Category
             </button>
             <button
               type="button"
               onClick={() => handleKindChange("stacked")}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2.5 py-1 font-medium transition ${
                 kind === "stacked"
-                  ? "bg-white text-[#07090F]"
-                  : "text-white/60 hover:text-white"
+                  ? "bg-[#333333] text-[#e8e8e8]"
+                  : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Layers size={11} />
+              <Layers size={10} />
               Stacked Situation
             </button>
           </div>
@@ -223,23 +274,23 @@ export function CompareView({
             aria-label="Compare target"
             value={targetId}
             onChange={(e) => handleTargetChange(e.target.value)}
-            className="rounded-xl border border-white/14 bg-black/45 px-3 py-1.5 text-[12px] font-medium text-white outline-none focus:border-emerald-400/50"
+            className="h-7 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2.5 text-[11.5px] font-medium text-[#e8e8e8] outline-none hover:border-[#555555] focus:border-[#ff7a2c]"
           >
             {kind === "solo" ? (
               categories.map((c) => (
-                <option key={c.id} value={c.id} className="bg-[#0B0E17] text-white">
+                <option key={c.id} value={c.id} className="bg-[#242424] text-[#e8e8e8]">
                   {c.name}
                 </option>
               ))
             ) : (
               <>
                 {hasSandboxDraft && (
-                  <option value="__sandbox__" className="bg-[#0B0E17] text-white">
+                  <option value="__sandbox__" className="bg-[#242424] text-[#e8e8e8]">
                     Current Sandbox Stack
                   </option>
                 )}
                 {stacks.map((s) => (
-                  <option key={s.id} value={s.id} className="bg-[#0B0E17] text-white">
+                  <option key={s.id} value={s.id} className="bg-[#242424] text-[#e8e8e8]">
                     {s.name}
                   </option>
                 ))}
@@ -252,23 +303,23 @@ export function CompareView({
           <button
             type="button"
             onClick={() => tracker.setSplitWipeEnabled(!tracker.splitWipeEnabled)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2.5 text-[11px] font-medium transition ${
               tracker.splitWipeEnabled
-                ? "border-sky-400/45 bg-sky-500/18 text-sky-100"
-                : "border-white/12 bg-white/[0.04] text-white/75 hover:text-white"
+                ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
             }`}
           >
-            <Columns2 size={12} />
+            <Columns2 size={11} />
             Split-Wipe A|B
           </button>
 
           <button
             type="button"
             onClick={() => tracker.setGhostCompareEnabled(!tracker.ghostCompareEnabled)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2.5 text-[11px] font-medium transition ${
               tracker.ghostCompareEnabled
-                ? "border-violet-400/45 bg-violet-500/18 text-violet-100"
-                : "border-white/12 bg-white/[0.04] text-white/75 hover:text-white"
+                ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
             }`}
           >
             Overlay A+B
@@ -278,9 +329,9 @@ export function CompareView({
             <button
               type="button"
               onClick={() => tracker.cancelAbcBenchmark()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-[11.5px] font-semibold text-rose-200 hover:bg-rose-500/25"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-rose-400/40 bg-rose-500/15 px-3 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
             >
-              <Square size={11} />
+              <Square size={10} />
               Stop (
               {tracker.abcBenchmarkPhase === "warming"
                 ? `Warming ${tracker.abcBenchmarkStage ?? "…"}`
@@ -291,9 +342,9 @@ export function CompareView({
             <button
               type="button"
               onClick={() => void tracker.runAbcBenchmark()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+              className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-3 text-[11px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
             >
-              <Play size={11} />
+              <Play size={10} fill="currentColor" />
               Run A → B → C
             </button>
           )}
@@ -302,8 +353,8 @@ export function CompareView({
 
       {/* DIMENSION-AWARE COMPARE PILL STRIP (Solo mode with >1 dimension) */}
       {kind === "solo" && soloDimensions.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17] px-3.5 py-2">
-          <span className="mr-1 text-[10.5px] font-semibold text-white/50">Compare Dimension:</span>
+        <div className="flex flex-wrap items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-1.5">
+          <span className="mr-1 font-mono text-[10px] text-[#777777]">Dimension</span>
           {soloDimensions.map((dim) => {
             const active = activeDimension?.id === dim.id;
             return (
@@ -315,10 +366,10 @@ export function CompareView({
                   setSelectedDimensionId(dim.id);
                   tracker.selectDynamicCompareSuite("solo", targetId, dim.id);
                 }}
-                className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium transition ${
                   active
-                    ? "border-white/25 bg-white text-[#07090F]"
-                    : "border-white/[0.09] bg-white/[0.03] text-white/75 hover:border-white/20 hover:text-white"
+                    ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                    : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
                 }`}
               >
                 {dim.shortLabel}
@@ -328,15 +379,35 @@ export function CompareView({
         </div>
       )}
 
-      {/* REPLAY DECK + LIVE PREVIEW */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.10] bg-[#070910]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0C0F18] px-3.5 py-2 text-[11px]">
+      {/* REPLAY DECK + HORIZONTAL LIVE PREVIEW */}
+      <div className="overflow-hidden rounded-[6px] border border-[#333333] bg-[#1d1d1d]">
+        <div className="relative h-[clamp(260px,42svh,460px)] w-full bg-[#141414]">
+          <SpatialOverlayCanvas
+            channel={tracker.channel}
+            videoStream={tracker.videoStream}
+            mjpegUrl={tracker.mjpegUrl}
+            onMjpegError={tracker.refreshBlackmagicStream}
+            previewSource={tracker.previewSource}
+            layers={tracker.config.layers}
+            mirrorX={tracker.config.calibration.mirrorX}
+            splitWipeEnabled={tracker.splitWipeEnabled}
+            splitWipeX={tracker.splitWipeX}
+            onChangeSplitWipeX={tracker.setSplitWipeX}
+            className="h-full w-full"
+          />
+          <ModelTransitionOverlay />
+          {tracker.running &&
+            tracker.config.sourceKind === "blackmagic" &&
+            !tracker.blackmagicLive && <BlackmagicConnectCard variant="stage" />}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2c2c2c] bg-[#242424] px-3 py-1.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={tracker.capturingVideoClip}
               onClick={() => void tracker.captureWebcamVideoClip(6000)}
-              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-semibold text-[#07090F] transition hover:bg-emerald-300 disabled:opacity-50"
+              className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#2c2c2c] px-2 font-medium text-[#e8e8e8] transition hover:border-[#ff7a2c] disabled:opacity-50"
             >
               {tracker.capturingVideoClip ? (
                 <Loader2 size={11} className="animate-spin" />
@@ -359,7 +430,7 @@ export function CompareView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1 font-medium text-white/85 hover:bg-white/10"
+              className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-transparent px-2 font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
             >
               <Upload size={11} />
               Upload Video
@@ -372,14 +443,14 @@ export function CompareView({
                   activeCategory?.recommendedClip ?? "viewport-navigation",
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 font-medium text-white/70 hover:bg-white/10 hover:text-white"
+              className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-transparent px-2 font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
             >
               <Film size={11} />
               Demo Clip
             </button>
 
             {tracker.config.sourceKind === "recorded-video" && (
-              <span className="rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">
+              <span className="font-mono text-[10px] text-[#888888]">
                 {tracker.recordedScenario === "captured" || tracker.recordedScenario === "uploaded"
                   ? "Real Pixels"
                   : "Simulated Demo"}
@@ -393,12 +464,12 @@ export function CompareView({
                 <button
                   type="button"
                   onClick={() => tracker.setPlaybackPlaying(!tracker.playbackPlaying)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-white/85 hover:bg-white/10"
+                  className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[#dddddd] hover:border-[#555555]"
                 >
-                  {tracker.playbackPlaying ? <Pause size={11} /> : <Play size={11} />}
+                  {tracker.playbackPlaying ? <Pause size={10} /> : <Play size={10} />}
                   {tracker.playbackPlaying ? "Pause" : "Play"}
                 </button>
-                <span className="font-mono text-[10px] text-white/55">
+                <span className="font-mono text-[10px] text-[#888888]">
                   {tracker.playbackTimeSec.toFixed(1)}s / {tracker.playbackDurationSec.toFixed(1)}s
                 </span>
               </>
@@ -407,31 +478,11 @@ export function CompareView({
               type="button"
               onClick={() => tracker.resetAbcMetrics()}
               title="Reset benchmark metrics"
-              className="grid h-6 w-6 place-items-center rounded-lg border border-white/12 bg-white/[0.05] text-white/70 hover:text-white"
+              className="grid h-6 w-6 place-items-center rounded-[4px] border border-transparent text-[#888888] hover:border-[#333333] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
             >
               <RotateCcw size={11} />
             </button>
           </div>
-        </div>
-
-        <div className="relative h-[clamp(260px,38svh,420px)] w-full bg-[#05070D]">
-          <SpatialOverlayCanvas
-            channel={tracker.channel}
-            videoStream={tracker.videoStream}
-            mjpegUrl={tracker.mjpegUrl}
-            onMjpegError={tracker.refreshBlackmagicStream}
-            previewSource={tracker.previewSource}
-            layers={tracker.config.layers}
-            mirrorX={tracker.config.calibration.mirrorX}
-            splitWipeEnabled={tracker.splitWipeEnabled}
-            splitWipeX={tracker.splitWipeX}
-            onChangeSplitWipeX={tracker.setSplitWipeX}
-            className="h-full w-full"
-          />
-          <ModelTransitionOverlay />
-          {tracker.running &&
-            tracker.config.sourceKind === "blackmagic" &&
-            !tracker.blackmagicLive && <BlackmagicConnectCard variant="stage" />}
         </div>
       </div>
 
@@ -443,35 +494,58 @@ export function CompareView({
           const isActive = tracker.activeMethodId === slot;
           const isWinner = tracker.abcWinner?.winnerId === slot;
           const isRunningSlot = tracker.abcBenchmarkRunning && tracker.abcBenchmarkStage === slot;
+          const isSlotLoading =
+            (isActive && Boolean(activeContenderBusyCat)) ||
+            (isRunningSlot && tracker.abcBenchmarkPhase === "warming");
           const soloModelId = kind === "solo" ? getSlotModelId(slot, targetId as CategoryId) : "";
+          const activeLiveLatencyMs =
+            isActive && tracker.running && !isSlotLoading
+              ? activeContenderCats.reduce((sum, cId) => {
+                  const st = tracker.summary.routingStatus[cId];
+                  const ms = st?.state === "live" && st.latencyMs != null && st.latencyMs > 0 ? st.latencyMs : 0;
+                  return sum + ms;
+                }, 0)
+              : 0;
 
           return (
             <div
               key={slot}
               onClick={() => tracker.selectMethod(slot)}
-              className={`cursor-pointer rounded-2xl border p-4 transition ${
+              className={`relative cursor-pointer overflow-hidden rounded-[6px] border p-3.5 transition ${
                 isActive
-                  ? "border-white/30 bg-white/[0.07] shadow-[0_12px_36px_rgba(0,0,0,0.35)]"
-                  : "border-white/[0.08] bg-[#0B0E17] hover:border-white/18"
+                  ? isSlotLoading
+                    ? "border-[#ff7a2c]/70 bg-[#25211e]"
+                    : "border-[#ff7a2c] bg-[#23201e]"
+                  : "border-[#333333] bg-[#242424] hover:border-[#555555]"
               }`}
             >
+              {isSlotLoading && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[#ff7a2c]/15"
+                >
+                  <div className="st-shimmer-rail h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[#ff7a2c] to-transparent" />
+                </div>
+              )}
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`grid h-6 w-6 place-items-center rounded-lg font-mono text-[11px] font-bold ${
+                    className={`grid h-6 w-6 place-items-center rounded-[4px] font-mono text-[11px] font-semibold ${
                       isActive
-                        ? "bg-white text-[#07090F]"
-                        : "bg-white/[0.08] text-white/75"
+                        ? "bg-[#ff7a2c] text-[#1d1d1d]"
+                        : "bg-[#2c2c2c] text-[#bbbbbb]"
                     }`}
                   >
                     {slot}
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate text-[12.5px] font-semibold text-white">
+                    <div className="truncate text-[12.5px] font-semibold text-[#e8e8e8]">
                       {method?.name ?? `Slot ${slot}`}
                     </div>
-                    <div className="truncate text-[10px] text-white/48">
-                      {method?.tagline || "Click to preview live"}
+                    <div className="truncate text-[10px] text-[#888888]">
+                      {isSlotLoading && activeBusyPhase
+                        ? activeBusyPhase.detailLine
+                        : method?.tagline || "Click to preview live"}
                     </div>
                   </div>
                 </div>
@@ -480,12 +554,12 @@ export function CompareView({
                   const sup = getModelDimensionSupport(soloModelId, activeDimension.id, tracker.engines);
                   return (
                     <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                      className={`shrink-0 font-mono text-[9.5px] uppercase ${
                         sup === "native"
-                          ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                          ? "text-[#7ce2ad]"
                           : sup === "derived"
-                            ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
-                            : "border-rose-400/35 bg-rose-500/15 text-rose-200"
+                            ? "text-amber-200"
+                            : "text-rose-300"
                       }`}
                     >
                       {sup === "native" ? "Native ✓" : sup === "derived" ? "Proxy ~" : "N/A ✕"}
@@ -493,20 +567,29 @@ export function CompareView({
                   );
                 })()}
 
-                {isWinner && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                {isSlotLoading && activeBusyPhase ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-[#ff7a2c] tabular-nums">
+                    <Loader2 size={11} className="shrink-0 animate-spin" />
+                    {activeBusyPhase.elapsedLabel || activeBusyPhase.shortBadge}
+                  </span>
+                ) : isRunningSlot ? (
+                  <Loader2 size={13} className="shrink-0 animate-spin text-[#ff7a2c]" />
+                ) : isWinner ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-semibold text-[#ff7a2c]">
                     <Trophy size={10} /> Winner
                   </span>
-                )}
-                {isRunningSlot && (
-                  <Loader2 size={14} className="shrink-0 animate-spin text-sky-300" />
-                )}
+                ) : isActive && activeLiveLatencyMs > 0 ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-[#aaaaaa] tabular-nums">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#32b877]" />
+                    {Math.round(activeLiveLatencyMs)} ms
+                  </span>
+                ) : null}
               </div>
 
               {/* Direct Model Picker in Solo Mode */}
               {kind === "solo" && soloOptions.length > 0 && (
                 <div
-                  className="mt-3"
+                  className="mt-2.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <select
@@ -525,10 +608,10 @@ export function CompareView({
                       });
                       if (isActive) tracker.selectMethod(slot);
                     }}
-                    className="w-full rounded-xl border border-white/12 bg-black/45 px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-400/50"
+                    className="w-full rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1.5 text-[11px] text-[#e8e8e8] outline-none hover:border-[#555555] focus:border-[#ff7a2c]"
                   >
                     {soloOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-[#0B0E17] text-white">
+                      <option key={opt.id} value={opt.id} className="bg-[#242424] text-[#e8e8e8]">
                         {getHumanEngineNameById(opt.id, tracker.engines)}
                         {!opt.available ? " (offline)" : ""}
                       </option>
@@ -540,7 +623,7 @@ export function CompareView({
               {/* Editable Per-Category Model Pickers in Stacked Mode */}
               {kind === "stacked" && stackedCategories.length > 0 && (
                 <div
-                  className="mt-3 space-y-1.5"
+                  className="mt-2.5 space-y-1.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {stackedCategories.map((catId) => {
@@ -549,7 +632,7 @@ export function CompareView({
                     const val = getSlotModelId(slot, catId);
                     return (
                       <div key={catId} className="flex items-center justify-between gap-2">
-                        <span className="w-20 shrink-0 truncate text-[10.5px] font-medium text-white/55">
+                        <span className="w-20 shrink-0 truncate text-[10.5px] font-medium text-[#888888]">
                           {cat?.shortName ?? catId}
                         </span>
                         <select
@@ -568,10 +651,10 @@ export function CompareView({
                             });
                             if (isActive) tracker.selectMethod(slot);
                           }}
-                          className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/45 px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+                          className="min-w-0 flex-1 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
                         >
                           {opts.map((opt) => (
-                            <option key={opt.id} value={opt.id} className="bg-[#0B0E17] text-white">
+                            <option key={opt.id} value={opt.id} className="bg-[#242424] text-[#e8e8e8]">
                               {getHumanEngineNameById(opt.id, tracker.engines)}
                               {!opt.available ? " (offline)" : ""}
                             </option>
@@ -610,18 +693,18 @@ export function CompareView({
                     }
                     if (isActive) tracker.selectMethod(slot);
                   }}
-                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-white/80 outline-none focus:border-emerald-400/50"
+                  className="min-w-0 flex-1 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[10px] text-[#bbbbbb] outline-none focus:border-[#ff7a2c]"
                 >
-                  <option value="default" className="bg-[#0B0E17] text-white">
+                  <option value="default" className="bg-[#242424] text-[#e8e8e8]">
                     Serving: Default
                   </option>
-                  <option value="speed" className="bg-[#0B0E17] text-white">
+                  <option value="speed" className="bg-[#242424] text-[#e8e8e8]">
                     Serving: Speed
                   </option>
-                  <option value="balanced" className="bg-[#0B0E17] text-white">
+                  <option value="balanced" className="bg-[#242424] text-[#e8e8e8]">
                     Serving: Balanced
                   </option>
-                  <option value="precision" className="bg-[#0B0E17] text-white">
+                  <option value="precision" className="bg-[#242424] text-[#e8e8e8]">
                     Serving: Precision
                   </option>
                 </select>
@@ -642,15 +725,15 @@ export function CompareView({
                       });
                       if (isActive) tracker.selectMethod(slot);
                     }}
-                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-emerald-200/90 outline-none focus:border-emerald-400/50"
+                    className="min-w-0 flex-1 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[10px] text-[#dddddd] outline-none focus:border-[#ff7a2c]"
                   >
-                    <option value="fine" className="bg-[#0B0E17] text-white">
+                    <option value="fine" className="bg-[#242424] text-[#e8e8e8]">
                       Zoom: Fine 3·8·20×
                     </option>
-                    <option value="sky-telescope" className="bg-[#0B0E17] text-white">
+                    <option value="sky-telescope" className="bg-[#242424] text-[#e8e8e8]">
                       Zoom: Wide 10·30·100×
                     </option>
-                    <option value="deep-space" className="bg-[#0B0E17] text-white">
+                    <option value="deep-space" className="bg-[#242424] text-[#e8e8e8]">
                       Zoom: Ultra 20·80·300×
                     </option>
                   </select>
@@ -680,11 +763,11 @@ export function CompareView({
                     value={newStackName}
                     onChange={(e) => setNewStackName(e.target.value)}
                     placeholder="Stack name…"
-                    className="min-w-0 flex-1 rounded-lg border border-white/20 bg-black/50 px-2 py-1 text-[11px] text-white outline-none focus:border-emerald-400/60"
+                    className="min-w-0 flex-1 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[11px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
                   />
                   <button
                     type="submit"
-                    className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-[#05080D] hover:bg-emerald-300"
+                    className="rounded-[4px] bg-[#ff7a2c] px-2.5 py-1 text-[10.5px] font-semibold text-[#1d1d1d] hover:opacity-90"
                   >
                     Save
                   </button>
@@ -692,29 +775,29 @@ export function CompareView({
               )}
 
               {/* Honest Metrics Grid */}
-              <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-white/[0.06] bg-black/30 p-2.5 text-center font-mono">
+              <div className="mt-3 grid grid-cols-3 gap-2 rounded-[4px] border border-[#2c2c2c] bg-[#202020] p-2 text-center font-mono">
                 <div>
-                  <div className="text-[12px] font-semibold text-white">
+                  <div className="text-[12px] font-semibold text-[#e8e8e8]">
                     {metrics?.frames ? `${metrics.avgFps}` : "—"}
                   </div>
-                  <div className="text-[9px] text-white/45">FPS</div>
+                  <div className="text-[9px] text-[#777777]">FPS</div>
                 </div>
                 <div>
-                  <div className="text-[12px] font-semibold text-white">
+                  <div className="text-[12px] font-semibold text-[#e8e8e8]">
                     {metrics?.frames ? `${metrics.avgLatencyMs}ms` : "—"}
                   </div>
-                  <div className="text-[9px] text-white/45">Latency</div>
+                  <div className="text-[9px] text-[#777777]">Latency</div>
                 </div>
                 <div>
-                  <div className="text-[12px] font-semibold text-white">
+                  <div className="text-[12px] font-semibold text-[#e8e8e8]">
                     {metrics?.frames ? `${metrics.pointerJitterPx}px` : "—"}
                   </div>
-                  <div className="text-[9px] text-white/45">Jitter</div>
+                  <div className="text-[9px] text-[#777777]">Jitter</div>
                 </div>
               </div>
 
               {metrics?.domainMetrics && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-white/55">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-[#888888]">
                   <span>
                     Verified{" "}
                     {typeof metrics.domainMetrics.verifiedFramePct === "number"
@@ -726,7 +809,7 @@ export function CompareView({
                       className={
                         metrics.domainMetrics.fastLaneStarvationPct > 15
                           ? "text-rose-300"
-                          : "text-white/50"
+                          : "text-[#888888]"
                       }
                     >
                       Starvation {metrics.domainMetrics.fastLaneStarvationPct}%
@@ -736,7 +819,7 @@ export function CompareView({
               )}
 
               <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] text-white/40">
+                <span className="font-mono text-[10px] text-[#777777]">
                   {metrics?.frames ? `${metrics.frames} frames` : "Not sampled yet"}
                 </span>
                 <button
@@ -745,10 +828,10 @@ export function CompareView({
                     e.stopPropagation();
                     promoteSlotToDefault(slot);
                   }}
-                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-[11px] font-semibold transition ${
                     promotedSlot === slot
-                      ? "bg-emerald-400 text-[#05080D]"
-                      : "border border-white/14 bg-white/[0.06] text-white hover:bg-white hover:text-[#07090F]"
+                      ? "bg-[#32b877] text-[#1d1d1d]"
+                      : "border border-[#333333] bg-[#202020] text-[#dddddd] hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
                   }`}
                 >
                   {promotedSlot === slot ? (
@@ -768,8 +851,8 @@ export function CompareView({
       </div>
 
       {tracker.abcWinner && (
-        <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.08] px-4 py-2.5 text-[11.5px] text-emerald-100">
-          <strong className="font-semibold">Winner ({tracker.abcWinner.winnerId}):</strong>{" "}
+        <div className="rounded-[6px] border border-[#ff7a2c]/40 bg-[#23201e] px-3.5 py-2 text-[11.5px] text-[#e8e8e8]">
+          <strong className="font-semibold text-[#ff7a2c]">Winner ({tracker.abcWinner.winnerId}):</strong>{" "}
           {tracker.abcWinner.reason}
         </div>
       )}

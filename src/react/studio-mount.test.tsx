@@ -159,12 +159,32 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();
     await clickButton((t) => t.includes("Luminous Sun Orb"), container.querySelector("aside")!);
 
-    // 2. Sandbox -> ActiveGesturePill visible -> Solo -> Test Stack in Gym (verifies Custom Sandbox Stack opens!)
+    // 2. Sandbox -> Horizontal 16:9 stage + real category groups + collapsible Spatial Recipe + Solo/Stack + Test Stack in Gym
     const nav = container.querySelector("header nav")!;
     await clickButton((t) => t === "Sandbox", nav);
     expect(container.textContent).toContain("Category Stacker");
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();
-    await clickButton((t) => t === "Solo", container.querySelector("aside")!);
+    // Horizontal 16:9 desktop stage preserved
+    expect(container.querySelector("main .aspect-video")).not.toBeNull();
+    // All real built-in Sandbox category groups preserved verbatim
+    const stackAside = container.querySelector("aside")!;
+    for (const grpTitle of ["Human", "Scene & Depth", "Room & AI", "Bio & Signals", "Spatial Frontier"]) {
+      expect(stackAside.textContent).toContain(grpTitle);
+    }
+    // Spatial Recipe drawer starts collapsed and expands on click
+    const recipeToggle = container.querySelector('[data-testid="recipe-flow-toggle"]') as HTMLButtonElement | null;
+    expect(recipeToggle).not.toBeNull();
+    expect(recipeToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="toggle-zone-draw-btn"]')).toBeNull();
+    await act(async () => {
+      recipeToggle!.click();
+    });
+    expect(recipeToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[data-testid="toggle-zone-draw-btn"]')).not.toBeNull();
+    // Solo / Stack mode behavior across real categories
+    await clickButton((t) => t === "Stack", stackAside);
+    await clickButton((t) => t === "Depth", stackAside);
+    await clickButton((t) => t === "Solo", stackAside);
     await clickButton((t) => t.includes("Test Stack in Gym"), container);
     expect(container.textContent).toContain("Custom Sandbox Stack");
 

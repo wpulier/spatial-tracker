@@ -293,7 +293,7 @@ export function GpuScenarioStage({
     <div className={`relative h-full w-full ${className}`}>
       <canvas ref={canvasRef} className="h-full w-full" />
       <div className="pointer-events-auto absolute bottom-2.5 left-3 z-20 flex flex-wrap items-center gap-1.5">
-        <span className="rounded-full border border-emerald-400/35 bg-[#070A12]/80 px-2.5 py-0.5 font-mono text-[9.5px] text-emerald-200 backdrop-blur-md">
+        <span className="rounded-full border border-emerald-400/35 bg-[#1d1d1d]/84 px-2.5 py-0.5 font-mono text-[9.5px] text-emerald-200 backdrop-blur-md">
           {statusBadge}
         </span>
         <button
@@ -301,7 +301,7 @@ export function GpuScenarioStage({
           onClick={() =>
             setSyncMode((m) => (m === "frame-locked" ? "lowest-latency" : "frame-locked"))
           }
-          className="rounded-full border border-white/15 bg-[#070A12]/80 px-2 py-0.5 font-mono text-[9.5px] text-white/75 transition hover:border-white/30 hover:text-white"
+          className="rounded-full border border-white/15 bg-[#1d1d1d]/84 px-2 py-0.5 font-mono text-[9.5px] text-white/75 transition hover:border-white/30 hover:text-white"
           title="Toggle Frame-Locked vs Lowest-Latency video sync"
         >
           Sync: {syncMode === "frame-locked" ? "Locked" : "Low-Lat"}
@@ -313,7 +313,7 @@ export function GpuScenarioStage({
               onClick={() =>
                 setReliefColorMode((c) => (c === "rgb" ? "normals" : c === "normals" ? "depth" : "rgb"))
               }
-              className="rounded-full border border-white/15 bg-[#070A12]/80 px-2 py-0.5 font-mono text-[9.5px] text-white/75 transition hover:border-white/30 hover:text-white"
+              className="rounded-full border border-white/15 bg-[#1d1d1d]/84 px-2 py-0.5 font-mono text-[9.5px] text-white/75 transition hover:border-white/30 hover:text-white"
             >
               Shade: {reliefColorMode}
             </button>
@@ -323,7 +323,7 @@ export function GpuScenarioStage({
               className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] transition ${
                 reliefPoints
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-100"
-                  : "border-white/15 bg-[#070A12]/80 text-white/75 hover:text-white"
+                  : "border-white/15 bg-[#1d1d1d]/84 text-white/75 hover:text-white"
               }`}
             >
               {reliefPoints ? "Points" : "Mesh"}

@@ -203,7 +203,7 @@ export function ZoneDrawOverlay({
       {/* Compact floating toolbar */}
       <div
         data-zone-toolbar
-        className="absolute top-2.5 right-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#070B14]/92 px-2.5 py-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+        className="absolute top-2.5 right-2.5 flex flex-wrap items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#1d1d1d]/94 px-2.5 py-1.5 text-[11px] text-[#dddddd] shadow-xl backdrop-blur-md"
       >
         <button
           type="button"
@@ -211,10 +211,10 @@ export function ZoneDrawOverlay({
             setMode("polygon-2d");
             setDraftPoints([]);
           }}
-          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
+          className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 font-medium transition ${
             mode === "polygon-2d"
-              ? "bg-emerald-500/25 text-emerald-100"
-              : "text-white/60 hover:text-white"
+              ? "bg-[#23201e] text-[#ff7a2c]"
+              : "text-[#888888] hover:text-[#e8e8e8]"
           }`}
         >
           <Pentagon size={11} />
@@ -226,10 +226,10 @@ export function ZoneDrawOverlay({
             setMode("line-2d");
             setDraftPoints([]);
           }}
-          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
+          className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-1 font-medium transition ${
             mode === "line-2d"
-              ? "bg-sky-500/25 text-sky-100"
-              : "text-white/60 hover:text-white"
+              ? "bg-[#23201e] text-[#ff7a2c]"
+              : "text-[#888888] hover:text-[#e8e8e8]"
           }`}
         >
           <Minus size={11} />
@@ -241,20 +241,20 @@ export function ZoneDrawOverlay({
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           placeholder="Zone name…"
-          className="w-24 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+          className="w-24 rounded-[4px] border border-[#333333] bg-[#141414] px-2 py-1 text-[10.5px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
         />
 
         <select
           aria-label="Zone target"
           value={target}
           onChange={(e) => setTarget(e.target.value as SpatialZoneTarget)}
-          className="rounded-lg border border-white/12 bg-black/50 px-1.5 py-1 text-[10.5px] text-white outline-none"
+          className="rounded-[4px] border border-[#333333] bg-[#141414] px-1.5 py-1 text-[10.5px] text-[#e8e8e8] outline-none"
         >
-          <option value="hand-index" className="bg-[#0B101B]">Hand Index</option>
-          <option value="hand-palm" className="bg-[#0B101B]">Hand Palm</option>
-          <option value="pose-wrist" className="bg-[#0B101B]">Pose Wrist</option>
-          <option value="face" className="bg-[#0B101B]">Face</option>
-          <option value="object" className="bg-[#0B101B]">Object</option>
+          <option value="hand-index" className="bg-[#242424]">Hand Index</option>
+          <option value="hand-palm" className="bg-[#242424]">Hand Palm</option>
+          <option value="pose-wrist" className="bg-[#242424]">Pose Wrist</option>
+          <option value="face" className="bg-[#242424]">Face</option>
+          <option value="object" className="bg-[#242424]">Object</option>
         </select>
 
         {mode === "line-2d" && (
@@ -262,11 +262,11 @@ export function ZoneDrawOverlay({
             aria-label="Tripwire direction"
             value={lineDirection}
             onChange={(e) => setLineDirection(e.target.value as "both" | "positive" | "negative")}
-            className="rounded-lg border border-white/12 bg-black/50 px-1.5 py-1 text-[10.5px] text-white outline-none"
+            className="rounded-[4px] border border-[#333333] bg-[#141414] px-1.5 py-1 text-[10.5px] text-[#e8e8e8] outline-none"
           >
-            <option value="both" className="bg-[#0B101B]">Both ↕</option>
-            <option value="positive" className="bg-[#0B101B]">Positive +</option>
-            <option value="negative" className="bg-[#0B101B]">Negative −</option>
+            <option value="both" className="bg-[#242424]">Both ↕</option>
+            <option value="positive" className="bg-[#242424]">Positive +</option>
+            <option value="negative" className="bg-[#242424]">Negative −</option>
           </select>
         )}
 
@@ -277,7 +277,7 @@ export function ZoneDrawOverlay({
             value={objectLabelsRaw}
             onChange={(e) => setObjectLabelsRaw(e.target.value)}
             placeholder="labels (e.g. cup, phone)"
-            className="w-32 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+            className="w-32 rounded-[4px] border border-[#333333] bg-[#141414] px-2 py-1 text-[10.5px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
           />
         )}
 
@@ -285,7 +285,7 @@ export function ZoneDrawOverlay({
           <button
             type="button"
             onClick={() => commitZone(draftPoints)}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2 py-1 font-semibold text-[#05080D] hover:bg-emerald-300"
+            className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2 py-1 font-semibold text-[#1d1d1d] hover:opacity-90"
           >
             <Check size={11} />
             Finish ({draftPoints.length})
@@ -297,7 +297,7 @@ export function ZoneDrawOverlay({
             type="button"
             title="Clear draft points"
             onClick={() => setDraftPoints([])}
-            className="rounded-lg border border-white/12 px-1.5 py-1 text-white/65 hover:text-white"
+            className="rounded-[4px] border border-[#333333] px-1.5 py-1 text-[#aaaaaa] hover:text-[#e8e8e8]"
           >
             <Trash2 size={11} />
           </button>
@@ -307,7 +307,7 @@ export function ZoneDrawOverlay({
           type="button"
           title="Done drawing"
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 text-white/80 hover:bg-white/12 hover:text-white"
+          className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[#dddddd] hover:border-[#555555] hover:text-[#e8e8e8]"
         >
           <X size={11} />
           Done
@@ -317,7 +317,7 @@ export function ZoneDrawOverlay({
       {/* Bottom hint bar */}
       <div
         data-zone-toolbar
-        className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-white/12 bg-[#070B14]/88 px-3 py-1 text-[10.5px] text-white/75 backdrop-blur-md"
+        className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-[4px] border border-[#333333] bg-[#1d1d1d]/90 px-3 py-1 font-mono text-[10px] text-[#bbbbbb] backdrop-blur-md"
       >
         {mode === "polygon-2d"
           ? `Click stage to place polygon vertices (${draftPoints.length} placed${draftPoints.length >= 3 ? " — click Finish to save" : ", need ≥3"})`
@@ -332,14 +332,14 @@ export function ZoneDrawOverlay({
           {zones.map((z) => (
             <span
               key={z.id}
-              className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-[#070B14]/90 px-2 py-0.5 text-[10px] text-white/80"
+              className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#1d1d1d]/90 px-2 py-0.5 text-[10px] text-[#dddddd]"
             >
               {z.label}
               <button
                 type="button"
                 aria-label={`Delete zone ${z.label}`}
                 onClick={() => onRemoveZone(z.id)}
-                className="text-white/45 hover:text-rose-300"
+                className="text-[#888888] hover:text-rose-300"
               >
                 <X size={10} />
               </button>

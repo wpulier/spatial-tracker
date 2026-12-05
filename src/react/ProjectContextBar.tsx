@@ -98,26 +98,26 @@ function findReadoutAtTime(points: readonly TraceReadoutPoint[], timeSec: number
 function verdictToneClass(verdict: string): string {
   const v = verdict.trim().toLowerCase();
   if (v === "green" || v === "ok" || v === "pass" || v === "ready") {
-    return "border-emerald-400/35 bg-emerald-500/15 text-emerald-200";
+    return "border-[#32b877]/35 bg-[#32b877]/12 text-[#7ce2ad]";
   }
   if (v === "red" || v === "fail" || v === "error" || v === "blocked") {
-    return "border-rose-400/35 bg-rose-500/15 text-rose-200";
+    return "border-rose-400/35 bg-rose-500/12 text-rose-200";
   }
-  return "border-amber-400/35 bg-amber-500/15 text-amber-200";
+  return "border-amber-400/35 bg-amber-500/12 text-amber-200";
 }
 
 function statusPillLabel(status: PortabilityStatusKind): { label: string; cls: string } {
   switch (status) {
     case "web-ready":
-      return { label: "Browser", cls: "text-emerald-300 bg-emerald-500/12 border-emerald-400/25" };
+      return { label: "Browser", cls: "text-[#7ce2ad] bg-[#32b877]/12 border-[#32b877]/25" };
     case "production-pinned":
-      return { label: "Web Pin", cls: "text-emerald-200 bg-emerald-500/15 border-emerald-400/30" };
+      return { label: "Web Pin", cls: "text-[#7ce2ad] bg-[#32b877]/15 border-[#32b877]/30" };
     case "browser-fallback":
-      return { label: "Fallback", cls: "text-sky-200 bg-sky-500/12 border-sky-400/25" };
+      return { label: "Fallback", cls: "text-[#dddddd] bg-[#2a2a2a] border-[#444444]" };
     case "web-disabled":
-      return { label: "Off on Web", cls: "text-white/55 bg-white/[0.05] border-white/12" };
+      return { label: "Off on Web", cls: "text-[#888888] bg-[#202020] border-[#333333]" };
     case "hub-only-no-browser":
-      return { label: "Hub Only", cls: "text-amber-200 bg-amber-500/15 border-amber-400/35" };
+      return { label: "Hub Only", cls: "text-amber-200 bg-amber-500/12 border-amber-400/35" };
   }
 }
 
@@ -423,10 +423,10 @@ export function ProjectContextBar({
 
   const parityTone =
     portability.hubOnlyCount > 0
-      ? "border-amber-400/35 bg-amber-500/12 text-amber-200"
+      ? "border-amber-400/35 bg-amber-500/10 text-amber-200"
       : portability.fallbackCount > 0
-        ? "border-sky-400/30 bg-sky-500/12 text-sky-200"
-        : "border-emerald-400/30 bg-emerald-500/12 text-emerald-200";
+        ? "border-[#444444] bg-[#202020] text-[#dddddd]"
+        : "border-[#333333] bg-[#202020] text-[#bbbbbb]";
 
   const parityLabel =
     portability.hubOnlyCount > 0
@@ -439,24 +439,26 @@ export function ProjectContextBar({
     <section
       data-testid="project-context-bar"
       aria-label={`Project Context: ${project.name}`}
-      className="mb-3 rounded-2xl border border-emerald-400/20 bg-[#0A101B]/95 px-3.5 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.35)]"
+      className="mb-2.5 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-1.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Project Identity + Vault Study Clip Looper */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Compact Project Identity + Vault Study Clip Looper */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1">
+          <div className="flex items-center gap-1.5 pr-1">
             <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                live ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/30"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                live ? "bg-[#32b877]" : "bg-[#585858]"
               }`}
             />
-            <span className="max-w-[160px] truncate text-[12px] font-semibold text-white">
+            <span className="max-w-[150px] truncate text-[12px] font-semibold text-[#e8e8e8]">
               {project.name}
             </span>
-            <span className="font-mono text-[10px] text-white/45">
+            <span className="font-mono text-[10px] text-[#777777]">
               {project.categories.length} {project.categories.length === 1 ? "cat" : "cats"}
             </span>
           </div>
+
+          <span className="h-3.5 w-px bg-[#333333]" />
 
           <button
             type="button"
@@ -465,7 +467,7 @@ export function ProjectContextBar({
               tracker.enterProjectSandbox(project.id);
             }}
             title="Load this project's categories, models, and serving params into Sandbox"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-white/80 transition hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+            className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium text-[#aaaaaa] transition hover:border-[#333333] hover:bg-[#2a2a2a] hover:text-[#e8e8e8]"
           >
             <SlidersHorizontal size={11} />
             Load Config
@@ -474,22 +476,22 @@ export function ProjectContextBar({
           {/* Vault Study Clip Looper */}
           <div className="flex items-center gap-1.5">
             <div className="relative flex items-center">
-              <Film size={12} className="pointer-events-none absolute left-2 text-white/45" />
+              <Film size={11} className="pointer-events-none absolute left-2 text-[#888888]" />
               <select
                 aria-label="Loop project study clip"
                 aria-busy={loadingClip}
                 disabled={clipOptions.length === 0}
                 value={activeVaultMode ? (tracker.activeVaultClipId ?? "") : ""}
                 onChange={(e) => void handleSelectVaultClip(e.target.value)}
-                className="max-w-[230px] truncate rounded-lg border border-white/12 bg-black/45 py-1 pr-2 pl-6.5 text-[11px] font-medium text-white/85 outline-none hover:border-white/25 disabled:opacity-50"
+                className="h-6 max-w-[230px] truncate rounded-[4px] border border-[#333333] bg-[#1c1c1c] pr-2 pl-6 font-mono text-[10.5px] text-[#dddddd] outline-none hover:border-[#555555] focus:border-[#ff7a2c] disabled:opacity-50"
               >
-                <option value="" className="bg-[#0B0F18] text-white/60">
+                <option value="" className="bg-[#242424] text-[#888888]">
                   {clipOptions.length > 0
                     ? `Loop Study Clip (${clipOptions.length})…`
                     : "No study clips yet"}
                 </option>
                 {clipOptions.map((c) => (
-                  <option key={c.clipId} value={c.clipId} className="bg-[#0B0F18] text-white">
+                  <option key={c.clipId} value={c.clipId} className="bg-[#242424] text-[#e8e8e8]">
                     [{c.chip}] {c.studyTitle} · {c.title}
                   </option>
                 ))}
@@ -500,7 +502,7 @@ export function ProjectContextBar({
               <button
                 type="button"
                 onClick={() => void tracker.start("webcam")}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/12 px-2 py-1 text-[10.5px] font-medium text-sky-200 transition hover:bg-sky-500/20"
+                className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[10.5px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
               >
                 <Camera size={11} />
                 Live Camera
@@ -513,20 +515,20 @@ export function ProjectContextBar({
         {activeReadout && (
           <div
             data-testid="project-readout-strip"
-            className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.08] bg-black/35 px-2.5 py-1"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-0.5"
           >
-            <span className="font-mono text-[9.5px] uppercase tracking-wide text-white/40">
-              {activeVaultMode ? "Clip Readout" : "Live Readout"}
+            <span className="font-mono text-[9.5px] uppercase tracking-wide text-[#777777]">
+              {activeVaultMode ? "Clip" : "Live"}
             </span>
             <span
-              className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${verdictToneClass(
+              className={`rounded-[3px] border px-1.5 py-0.25 font-mono text-[10px] font-medium ${verdictToneClass(
                 activeReadout.verdict,
               )}`}
             >
               {activeReadout.verdict}
             </span>
             {activeReadout.reason && activeReadout.reason !== activeReadout.verdict && (
-              <span className="font-mono text-[10px] text-white/65">{activeReadout.reason}</span>
+              <span className="font-mono text-[10px] text-[#aaaaaa]">{activeReadout.reason}</span>
             )}
             {compactChecks.map((c) => {
               const pass = checkPasses(c, Boolean(activeReadout.holding));
@@ -539,12 +541,12 @@ export function ProjectContextBar({
               return (
                 <span
                   key={c.id}
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] ${
+                  className={`rounded-[3px] px-1.5 py-0.25 font-mono text-[9.5px] ${
                     pass === true
-                      ? "bg-emerald-500/12 text-emerald-200"
+                      ? "bg-[#32b877]/12 text-[#7ce2ad]"
                       : pass === false
                         ? "bg-rose-500/15 text-rose-200"
-                        : "bg-white/[0.05] text-white/65"
+                        : "bg-[#242424] text-[#aaaaaa]"
                   }`}
                 >
                   {c.id} {val}
@@ -565,21 +567,21 @@ export function ProjectContextBar({
               data-testid="project-parity-pill"
               aria-expanded={parityOpen}
               onClick={() => setParityOpen((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:brightness-110 ${parityTone}`}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-[4px] border px-2 font-mono text-[10.5px] transition hover:border-[#555555] ${parityTone}`}
             >
-              <Globe size={11} />
+              <Globe size={11} className={portability.hubOnlyCount === 0 ? "text-[#32b877]" : ""} />
               <span>{parityLabel}</span>
-              <ChevronDown size={11} className="opacity-70" />
+              <ChevronDown size={10} className="opacity-70" />
             </button>
 
             {parityOpen && (
-              <div className="absolute top-9 right-0 z-50 w-[390px] rounded-2xl border border-white/[0.12] bg-[#0B101B]/98 p-3.5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
+              <div className="absolute top-8 right-0 z-50 w-[390px] rounded-[6px] border border-[#333333] bg-[#242424] p-3.5 text-[#dddddd] shadow-[0_18px_48px_rgba(0,0,0,0.7)]">
                 <div className="flex items-center justify-between gap-2 pb-2">
                   <div>
-                    <div className="text-[12px] font-semibold text-white">
+                    <div className="text-[12px] font-semibold text-[#e8e8e8]">
                       Local Hub ↔ Standalone Web Parity
                     </div>
-                    <div className="text-[10.5px] text-white/50">
+                    <div className="text-[10.5px] text-[#888888]">
                       Pin explicit browser models (or disable Hub-only categories) for static web deploys.
                     </div>
                   </div>
@@ -587,13 +589,13 @@ export function ProjectContextBar({
                     type="button"
                     aria-label="Close parity panel"
                     onClick={() => setParityOpen(false)}
-                    className="grid h-6 w-6 place-items-center rounded-lg text-white/50 hover:bg-white/10 hover:text-white"
+                    className="grid h-6 w-6 place-items-center rounded-[4px] text-[#888888] hover:bg-[#2a2a2a] hover:text-[#e8e8e8]"
                   >
                     <X size={13} />
                   </button>
                 </div>
 
-                <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+                <div className="space-y-1.5 border-t border-[#333333] pt-2.5">
                   {portability.categories.map((row) => {
                     const pill = statusPillLabel(row.status);
                     const hasExplicitPin = Boolean(
@@ -609,21 +611,21 @@ export function ProjectContextBar({
                     return (
                       <div
                         key={row.category}
-                        className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-2.5 py-2"
+                        className="rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-2"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11.5px] font-medium text-white">
+                              <span className="text-[11.5px] font-medium text-[#e8e8e8]">
                                 {row.categoryLabel}
                               </span>
                               <span
-                                className={`rounded-full border px-1.5 py-0.25 font-mono text-[9.5px] ${pill.cls}`}
+                                className={`rounded-[3px] border px-1.5 py-0.25 font-mono text-[9.5px] ${pill.cls}`}
                               >
                                 {pill.label}
                               </span>
                             </div>
-                            <div className="truncate font-mono text-[10px] text-white/45">
+                            <div className="truncate font-mono text-[10px] text-[#888888]">
                               Local: {getHumanEngineNameById(row.localModelId, tracker.engines)}
                             </div>
                           </div>
@@ -641,17 +643,17 @@ export function ProjectContextBar({
                                 next,
                               );
                             }}
-                            className="max-w-[165px] rounded-lg border border-white/12 bg-black/55 px-2 py-1 text-[10.5px] text-white outline-none hover:border-white/25"
+                            className="max-w-[165px] rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-[#e8e8e8] outline-none hover:border-[#555555] focus:border-[#ff7a2c]"
                           >
-                            <option value="__auto__" className="bg-[#0B101B]">
+                            <option value="__auto__" className="bg-[#242424]">
                               Auto ({row.webModelId ? getHumanEngineNameById(row.webModelId, tracker.engines) : "None"})
                             </option>
                             {row.browserOptions.map((opt) => (
-                              <option key={opt.id} value={opt.id} className="bg-[#0B101B]">
+                              <option key={opt.id} value={opt.id} className="bg-[#242424]">
                                 {opt.label}
                               </option>
                             ))}
-                            <option value="__off__" className="bg-[#0B101B]">
+                            <option value="__off__" className="bg-[#242424]">
                               Disable on Web
                             </option>
                           </select>
@@ -675,7 +677,7 @@ export function ProjectContextBar({
                 ? `Write project settings to ${project.defaultsPath}`
                 : "Register project with repoPath and defaultsPath while Hub is online to enable two-way repo sync"
             }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-semibold text-[#06090F] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-white/40"
+            className="inline-flex h-6 items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-2.5 text-[11px] font-semibold text-[#1d1d1d] transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-[#2c2c2c] disabled:text-[#666666]"
           >
             {syncBusy ? (
               <RefreshCw size={11} className="animate-spin" />
@@ -692,9 +694,9 @@ export function ProjectContextBar({
             aria-label="Exit Project Context"
             title="Exit Project Context (return to Global Studio)"
             onClick={onExitContext}
-            className="grid h-7 w-7 place-items-center rounded-lg border border-white/10 bg-white/[0.03] text-white/55 transition hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+            className="grid h-6 w-6 place-items-center rounded-[4px] border border-transparent text-[#888888] transition hover:border-[#333333] hover:bg-[#2a2a2a] hover:text-[#e8e8e8]"
           >
-            <X size={13} />
+            <X size={12} />
           </button>
         </div>
       </div>
@@ -703,10 +705,10 @@ export function ProjectContextBar({
       {conflict && (
         <div
           data-testid="project-sync-conflict"
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-100"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100"
         >
           <div className="flex items-center gap-2">
-            <AlertTriangle size={14} className="shrink-0 text-amber-300" />
+            <AlertTriangle size={13} className="shrink-0 text-amber-300" />
             <span>
               <strong className="font-semibold">{project.defaultsPath}</strong> changed on disk
               outside Studio
@@ -723,7 +725,7 @@ export function ProjectContextBar({
               type="button"
               disabled={syncBusy}
               onClick={() => void handleReloadFromDisk()}
-              className="rounded-lg border border-amber-300/35 bg-black/35 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-black/55"
+              className="rounded-[4px] border border-amber-300/35 bg-[#1c1c1c] px-2 py-0.5 text-[10.5px] font-medium text-amber-100 hover:bg-[#242424]"
             >
               Reload from Disk
             </button>
@@ -731,14 +733,14 @@ export function ProjectContextBar({
               type="button"
               disabled={syncBusy}
               onClick={() => void handleSaveToRepo(true)}
-              className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-[#080B12] hover:bg-amber-300"
+              className="rounded-[4px] bg-amber-400 px-2 py-0.5 text-[10.5px] font-semibold text-[#1d1d1d] hover:bg-amber-300"
             >
               Overwrite Disk
             </button>
             <button
               type="button"
               onClick={() => setConflict(null)}
-              className="rounded-lg px-2 py-1 text-[11px] text-amber-200/75 hover:text-white"
+              className="rounded-[4px] px-1.5 py-0.5 text-[10.5px] text-amber-200/75 hover:text-white"
             >
               Dismiss
             </button>
@@ -748,7 +750,7 @@ export function ProjectContextBar({
 
       {/* Inline Sync Error */}
       {syncError && !conflict && (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-[4px] border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
           <span>{syncError}</span>
           <button
             type="button"

@@ -539,16 +539,16 @@ export function ValidationHeroStage({
   };
 
   return (
-    <div className="rounded-2xl border border-white/[0.10] bg-[#070910] shadow-[0_24px_64px_rgba(0,0,0,0.48)]">
+    <div className="rounded-[6px] border border-[#333333] bg-[#1d1d1d]">
       {/* SINGLE-ROW UNIFIED STAGE HEADER (View Tabs + Live Status on left | Canvas/AR + Stage Tools on right) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.08] bg-[#0C0F18] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[5px] border-b border-[#2c2c2c] bg-[#242424] px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           {viewTabs ? (
             viewTabs
           ) : (
-            <div className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px]">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              <span className="font-semibold text-white">{plugin.shortTitle}</span>
+            <div className="flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#32b877]" />
+              <span className="font-semibold text-[#e8e8e8]">{plugin.shortTitle}</span>
             </div>
           )}
 
@@ -559,25 +559,25 @@ export function ValidationHeroStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#07090F] p-0.5 text-[10px]">
+          <div className="flex items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5 text-[10px]">
             <button
               type="button"
               onClick={() => onChangeBackdropMode("canvas-pip")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-                !isArBackdrop ? "bg-white text-[#07090E]" : "text-white/60 hover:text-white"
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 font-medium transition ${
+                !isArBackdrop ? "bg-[#333333] text-[#e8e8e8]" : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Layers size={11} />
+              <Layers size={10} />
               Canvas
             </button>
             <button
               type="button"
               onClick={() => onChangeBackdropMode("ar-camera")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
-                isArBackdrop ? "bg-emerald-400 text-[#05080D]" : "text-white/60 hover:text-white"
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 font-medium transition ${
+                isArBackdrop ? "bg-[#ff7a2c] font-semibold text-[#1d1d1d]" : "text-[#888888] hover:text-[#e8e8e8]"
               }`}
             >
-              <Camera size={11} />
+              <Camera size={10} />
               Live AR
             </button>
           </div>
@@ -604,7 +604,7 @@ export function ValidationHeroStage({
           )}
 
           {hasTool("matting-backdrop") && (
-            <div className="flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#07090F] p-0.5 text-[9.5px]">
+            <div className="flex items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5 text-[9.5px]">
               {(
                 [
                   { id: "live-tint", label: "Tint" },
@@ -876,7 +876,7 @@ export function ValidationHeroStage({
 
       {/* Inline Open-Vocab Prompts Bar (shown on objects scenarios; auto-switches to YOLOE-26 on Apply!) */}
       {promptOpen && hasTool("objects-prompt") && (
-        <div className="space-y-1.5 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-2 text-[11px]">
+        <div className="space-y-1.5 border-b border-white/[0.08] bg-[#202020] px-3 py-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-orange-200/85">Detect labels:</span>
             <input
@@ -981,7 +981,7 @@ export function ValidationHeroStage({
 
       {/* Inline Visual Grounding Prompt Bar (shown directly on grounding scenarios) */}
       {hasTool("grounding-prompt") && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#202020] px-3 py-2 text-[11px]">
           <span className="inline-flex items-center gap-1 text-sky-200/90">
             <Search size={11} /> Ground:
           </span>
@@ -1019,7 +1019,7 @@ export function ValidationHeroStage({
 
       {/* Inline Depth Z-Slice Range Bar */}
       {hasTool("depth-slice") && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-1.5 font-mono text-[10px] text-white/75">
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#202020] px-3 py-1.5 font-mono text-[10px] text-white/75">
           <span>Z-Slice Band:</span>
           <label className="inline-flex items-center gap-1.5">
             <span className="text-sky-300">Near {Math.round(depthSliceNear * 100)}%</span>
@@ -1050,7 +1050,7 @@ export function ValidationHeroStage({
 
       {/* Inline Depth Push-to-Click Sensitivity & Body Plane Calibration Bar */}
       {hasTool("depth-poke") && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-1.5 font-mono text-[10px] text-white/75">
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#202020] px-3 py-1.5 font-mono text-[10px] text-white/75">
           <label className="inline-flex items-center gap-2">
             <span className="text-amber-300">
               Push Travel +{Math.round(depthPokeDelta * 100)}%
@@ -1085,7 +1085,7 @@ export function ValidationHeroStage({
 
       {/* Inline YAMNet 521-Class Custom Sound Trigger Picker */}
       {hasTool("yamnet-picker") && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-[#0A0E17] px-3 py-1.5 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-[#202020] px-3 py-1.5 text-[10px]">
           <span className="font-medium text-lime-200/85">Trigger Sounds:</span>
           {["Whistling", "Finger snapping", "Clapping", "Bell", "Typing", "Guitar", "Laughter"].map(
             (cls) => {
@@ -1119,7 +1119,7 @@ export function ValidationHeroStage({
 
       {/* HERO INTERACTIVE STAGE */}
       <div
-        className={`relative h-[clamp(400px,calc(100svh-275px),600px)] w-full overflow-hidden bg-[#05070D] ${
+        className={`relative h-[clamp(400px,calc(100svh-275px),600px)] w-full overflow-hidden bg-[#141414] ${
           !footer ? "rounded-b-2xl" : ""
         } ${
           hasTool("point-track-seed") || exemplarMode
@@ -1239,7 +1239,7 @@ export function ValidationHeroStage({
             className={`absolute right-3 bottom-2.5 z-20 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-medium backdrop-blur-md transition ${
               gpuStageEnabled
                 ? "border-emerald-400/45 bg-emerald-500/20 text-emerald-100"
-                : "border-white/15 bg-[#070A12]/80 text-white/65 hover:text-white"
+                : "border-white/15 bg-[#151515]/84 text-white/65 hover:text-white"
             }`}
             title="Switch between WebGL2 GPU shader pass and Canvas2D fallback"
           >
@@ -1254,7 +1254,7 @@ export function ValidationHeroStage({
 
         {/* Calm Top-Center Coaching Pill */}
         {tracker.running && plugin.id !== "stack-clumsy-gauntlet" && !plugin.useAvatar3DStage && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-20 max-w-[92%] -translate-x-1/2 rounded-full border border-white/[0.11] bg-[#070A12]/80 px-3.5 py-1 text-center text-[10.5px] text-white/80 backdrop-blur-xl">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-20 max-w-[92%] -translate-x-1/2 rounded-full border border-white/[0.11] bg-[#151515]/84 px-3.5 py-1 text-center text-[10.5px] text-white/80 backdrop-blur-xl">
             {plugin.coachingText}
           </div>
         )}
@@ -1269,7 +1269,7 @@ export function ValidationHeroStage({
         {tracker.running &&
           hasTool("operator-pin") &&
           tracker.summary.subjectsPreview.length > 0 && (
-            <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-full border border-white/14 bg-[#070A12]/88 px-2.5 py-1 backdrop-blur-xl">
+            <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-full border border-white/14 bg-[#151515]/90 px-2.5 py-1 backdrop-blur-xl">
               <span className="text-[9.5px] font-semibold text-white/60">Main Person:</span>
               <button
                 type="button"
@@ -1311,7 +1311,7 @@ export function ValidationHeroStage({
 
         {/* Compact Corner PiP Camera Monitor */}
         {!isArBackdrop && !pipHidden && (
-          <div className="absolute right-3 bottom-3 z-20 w-[236px] overflow-hidden rounded-xl border border-white/16 bg-[#07090F]/92 shadow-[0_18px_48px_rgba(0,0,0,0.68)] backdrop-blur-xl">
+          <div className="absolute right-3 bottom-3 z-20 w-[236px] overflow-hidden rounded-[6px] border border-[#333333] bg-[#1d1d1d]/92 shadow-[0_14px_36px_rgba(0,0,0,0.6)] backdrop-blur-md">
             <div className="flex items-center justify-between gap-1.5 border-b border-white/[0.08] px-2.5 py-1 text-[10px]">
               <span
                 title={liveActiveIds.join(" + ") || "No active engines"}
@@ -1382,7 +1382,7 @@ export function ValidationHeroStage({
           <button
             type="button"
             onClick={() => setPipHidden(false)}
-            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#090C14]/90 px-3 py-1.5 text-[11px] font-medium text-white/80 backdrop-blur-xl hover:bg-white/12"
+            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#1d1d1d]/92 px-3 py-1.5 text-[11px] font-medium text-white/80 backdrop-blur-xl hover:bg-white/12"
           >
             <Eye size={12} /> Show PiP
           </button>
@@ -1392,7 +1392,7 @@ export function ValidationHeroStage({
           <button
             type="button"
             onClick={() => onChangeBackdropMode("canvas-pip")}
-            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#090C14]/88 px-3 py-1.5 text-[11px] font-medium text-white/85 backdrop-blur-xl hover:bg-white/12"
+            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#1d1d1d]/90 px-3 py-1.5 text-[11px] font-medium text-white/85 backdrop-blur-xl hover:bg-white/12"
           >
             <Minimize2 size={12} /> Canvas + PiP
           </button>
@@ -1405,14 +1405,14 @@ export function ValidationHeroStage({
 
         {/* Standby Start Overlay */}
         {!tracker.running && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#05070D]/82 p-6 text-center backdrop-blur-md">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#141414]/82 p-6 text-center backdrop-blur-md">
             <h2 className="text-base font-semibold text-white">Start a Camera to Enter the Gym</h2>
             <p className="mt-1 max-w-md text-xs text-white/60">{plugin.tagline}</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={() => void tracker.start("webcam")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#05080D] hover:bg-emerald-300"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#ff7a2c] px-4 py-2 text-xs font-semibold text-[#1d1d1d] hover:opacity-90"
               >
                 <Video size={14} /> Start Webcam
               </button>
@@ -1437,7 +1437,7 @@ export function ValidationHeroStage({
 
       {/* Embedded Stage Footer (attached seamlessly inside the unified stage card) */}
       {footer && (
-        <div className="rounded-b-2xl border-t border-white/[0.08] bg-[#0B0E17]">{footer}</div>
+        <div className="rounded-b-[5px] border-t border-[#2c2c2c] bg-[#242424]">{footer}</div>
       )}
     </div>
   );
