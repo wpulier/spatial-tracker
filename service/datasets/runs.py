@@ -24,7 +24,7 @@ from .clip_status import clip_status, labels_of, read_json
 from .studies import utc_now
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
-RUN_KINDS = ("as-recorded", "replay", "sim-live", "tape-replay")
+RUN_KINDS = ("as-recorded", "replay", "sim-live", "tape-replay", "model-eval")
 VIDEO_EXTS = (".webm", ".mp4", ".mov", ".mkv")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCORE_SCRIPT = REPO_ROOT / "scripts" / "lib" / "score-trace.mjs"

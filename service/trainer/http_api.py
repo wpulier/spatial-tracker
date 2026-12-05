@@ -1,0 +1,247 @@
+"""HTTP endpoints for `/api/trainer/*` mounted on `:8770` Hub.
+
+Strictly stdlib-only (ZERO torch/onnx/ultralytics imports in the Hub parent).
+All mutating endpoints enforce `_require_trusted_control_request()` (strict loopback Origin +
+`X-SpatialTracker: control` header).
+"""
+from __future__ import annotations
+
+from http import HTTPStatus
+import json
+from pathlib import Path
+import shutil
+from typing import Any
+import urllib.parse
+
+from datasets.studies import study_dir as resolve_study_dir
+from trainer.custom_registry import delete_custom_model, get_custom_model, load_custom_models
+from trainer.dataset_split import validate_clip_split
+from trainer.job_manager import TrainerJobManager
+
+
+class TrainerHttpApi:
+    def __init__(
+        self,
+        *,
+        router: Any,
+        vault_root: Path,
+        data_dir: Path | None = None,
+    ) -> None:
+        self.router = router
+        self.vault_root = vault_root
+        self.data_dir = data_dir
+        self.jobs = TrainerJobManager(
+            broadcast_cb=router.broadcast_control_event,
+            on_models_changed_cb=router.sync_custom_models,
+            data_dir=data_dir,
+        )
+
+    def stop(self) -> None:
+        self.jobs.stop()
+
+    def handle_get(self, handler: Any, path: str, query: dict[str, list[str]]) -> bool:
+        if not path.startswith("/api/trainer"):
+            return False
+
+        if path in ("/api/trainer/jobs", "/api/trainer/jobs/"):
+            handler._send_json({"ok": True, "jobs": self.jobs.list_jobs()})
+            return True
+
+        if path.startswith("/api/trainer/jobs/"):
+            jid = urllib.parse.unquote(path[len("/api/trainer/jobs/"):]).strip("/")
+            job = self.jobs.get_job(jid)
+            if job is None:
+                handler._send_json({"ok": False, "error": f"Unknown trainer job: {jid}"}, HTTPStatus.NOT_FOUND)
+                return True
+            handler._send_json({"ok": True, "job": job})
+            return True
+
+        if path in ("/api/trainer/models", "/api/trainer/models/"):
+            project_filter = (query.get("projectId") or [None])[0]
+            models = load_custom_models(self.data_dir)
+            if project_filter:
+                pf = project_filter.strip().lower()
+                models = [m for m in models if str(m.get("projectId") or "").lower() == pf]
+            handler._send_json({"ok": True, "models": models})
+            return True
+
+        if path.startswith("/api/trainer/studies/") and path.endswith("/split-preview"):
+            rest = path[len("/api/trainer/studies/") : -len("/split-preview")].strip("/")
+            parts = [urllib.parse.unquote(p) for p in rest.split("/") if p]
+            if len(parts) != 3:
+                handler._send_json({"ok": False, "error": "Expected /api/trainer/studies/<project>/<surface>/<study>/split-preview"}, HTTPStatus.BAD_REQUEST)
+                return True
+            try:
+                sdir = resolve_study_dir(self.vault_root, parts[0], parts[1], parts[2])
+                split = validate_clip_split(sdir / "footage")
+                handler._send_json(
+                    {
+                        "ok": True,
+                        "trainClipIds": split.train_clip_ids,
+                        "evalClipIds": split.eval_clip_ids,
+                        "clipStatuses": split.clip_statuses,
+                        "promotable": split.promotable,
+                        "promotableBlockers": split.promotable_blockers,
+                    }
+                )
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return True
+
+        return False
+
+    def handle_post(self, handler: Any, path: str, body: dict[str, Any]) -> bool:
+        if not path.startswith("/api/trainer"):
+            return False
+        if not handler._require_trusted_control_request():
+            return True
+
+        if path == "/api/trainer/temporal":
+            project_id = str(body.get("projectId") or "").strip().lower()
+            surface = str(body.get("surface") or "main").strip().lower()
+            study_id = str(body.get("studyId") or body.get("study") or "").strip().lower()
+            if not project_id or not study_id:
+                handler._send_json({"ok": False, "error": "projectId and studyId are required"}, HTTPStatus.BAD_REQUEST)
+                return True
+            try:
+                sdir = resolve_study_dir(self.vault_root, project_id, surface, study_id)
+                validate_clip_split(
+                    sdir / "footage",
+                    body.get("trainClipIds"),
+                    body.get("evalClipIds"),
+                )
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+
+            res = self.jobs.start_job(
+                "temporal",
+                {
+                    "studyDir": str(sdir),
+                    "projectId": project_id,
+                    "surface": surface,
+                    "studyId": study_id,
+                    "modelName": str(body.get("modelName") or f"{project_id}-{study_id}"),
+                    "featureProfile": str(body.get("featureProfile") or "hand-v1"),
+                    "trainClipIds": body.get("trainClipIds"),
+                    "evalClipIds": body.get("evalClipIds"),
+                    "classes": body.get("classes"),
+                    "windowSize": int(body.get("windowSize") or 24),
+                    "stride": int(body.get("stride") or 2),
+                    "epochs": int(body.get("epochs") or 25),
+                    "batchSize": int(body.get("batchSize") or 32),
+                },
+            )
+            handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
+            return True
+
+        if path.startswith("/api/trainer/jobs/") and path.endswith("/cancel"):
+            jid = urllib.parse.unquote(path[len("/api/trainer/jobs/") : -len("/cancel")]).strip("/")
+            res = self.jobs.cancel_job(jid)
+            handler._send_json(res, HTTPStatus(int(res.get("status", 200))))
+            return True
+
+        if path.startswith("/api/trainer/models/") and path.endswith("/promote"):
+            mid = urllib.parse.unquote(path[len("/api/trainer/models/") : -len("/promote")]).strip("/")
+            res = self._promote_model(mid, body)
+            handler._send_json(res, HTTPStatus(int(res.get("status", 200 if res.get("ok") else 400))))
+            return True
+
+        return False
+
+    def handle_delete(self, handler: Any, path: str) -> bool:
+        if not path.startswith("/api/trainer/models/"):
+            return False
+        if not handler._require_trusted_control_request():
+            return True
+        mid = urllib.parse.unquote(path[len("/api/trainer/models/"):]).strip("/")
+        deleted = delete_custom_model(mid, self.data_dir)
+        if not deleted:
+            handler._send_json({"ok": False, "error": f"Custom model not found: {mid}"}, HTTPStatus.NOT_FOUND)
+            return True
+        self.router.sync_custom_models()
+        handler._send_json({"ok": True, "deletedId": mid, "models": load_custom_models(self.data_dir)})
+        return True
+
+    def _promote_model(self, model_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        entry = get_custom_model(model_id, self.data_dir)
+        if entry is None:
+            return {"ok": False, "status": 404, "error": f"Custom model '{model_id}' not found"}
+
+        allow_exploratory = bool(body.get("allowExploratory", False))
+        if not entry.get("promotable") and not allow_exploratory:
+            blockers = entry.get("promotableBlockers") or ["Model did not pass VALID held-out gold evaluation"]
+            return {
+                "ok": False,
+                "status": 400,
+                "error": "; ".join(str(b) for b in blockers),
+                "promotableBlockers": blockers,
+            }
+
+        target_pid = str(body.get("projectId") or entry.get("projectId") or "").strip().lower()
+        proj_res = self.router.get_project(target_pid)
+        if not proj_res.get("ok") or not isinstance(proj_res.get("project"), dict):
+            return {"ok": False, "status": 404, "error": f"Target project '{target_pid}' is not registered"}
+        project = proj_res["project"]
+
+        repo_raw = str(project.get("repoPath") or "").strip()
+        if not repo_raw:
+            return {"ok": False, "status": 400, "error": f"Project '{target_pid}' does not declare repoPath"}
+        repo_root = Path(repo_raw).expanduser().resolve()
+        if not repo_root.is_dir():
+            return {"ok": False, "status": 400, "error": f"Project repoPath does not exist: {repo_root}"}
+
+        onnx_src = Path(str(entry.get("onnxPath") or ""))
+        meta_src = Path(str(entry.get("metaPath") or ""))
+        if not onnx_src.is_file():
+            return {"ok": False, "status": 404, "error": f"ONNX file missing: {onnx_src}"}
+
+        slug = str(entry.get("slug") or model_id.split(":")[-1])
+        dest_dir = (repo_root / "public" / "tracker-models").resolve()
+        try:
+            dest_dir.relative_to(repo_root)
+        except ValueError:
+            return {"ok": False, "status": 400, "error": "Invalid public/tracker-models destination"}
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        onnx_dest = dest_dir / f"{slug}.onnx"
+        shutil.copy2(onnx_src, onnx_dest)
+        meta_dest = dest_dir / f"{slug}.meta.json"
+        if meta_src.is_file():
+            shutil.copy2(meta_src, meta_dest)
+
+        # Also wire project defaults if defaultsPath is configured (409-safe!)
+        write_res = None
+        if project.get("defaultsPath"):
+            rel_bundle = f"/tracker-models/{slug}.onnx"
+            cal_over = dict(project.get("calibrationOverrides") or {})
+            mp_over = dict(project.get("modelParamOverrides") or {})
+            mp_over[model_id] = {
+                "bundleUrl": rel_bundle,
+                "metaUrl": f"/tracker-models/{slug}.meta.json",
+                "featureProfile": entry.get("featureProfile"),
+            }
+            write_res = self.router.write_project_defaults_to_repo(
+                target_pid,
+                {
+                    "expectedBundledHash": body.get("expectedBundledHash"),
+                    "force": bool(body.get("force", False)),
+                    "patch": {
+                        "modelParamOverrides": mp_over,
+                        "calibrationOverrides": cal_over,
+                    },
+                },
+            )
+            if write_res.get("conflict"):
+                return write_res
+
+        return {
+            "ok": True,
+            "status": 200,
+            "modelId": model_id,
+            "projectId": target_pid,
+            "copiedOnnxPath": str(onnx_dest),
+            "copiedMetaPath": str(meta_dest) if meta_dest.is_file() else None,
+            "publicUrl": f"/tracker-models/{slug}.onnx",
+            "writeDefaults": write_res,
+        }

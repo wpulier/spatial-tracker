@@ -520,6 +520,9 @@ class PerceptionRouter:
         self._hydrate_from_manifest = bool(hydrate_from_manifest)
         data_dir = resolve_tracker_data_dir()
         using_default_dir = profiles_path is None and defaults_path is None and projects_path is None
+        self._custom_models_data_dir = profiles_path.parent if profiles_path is not None else data_dir
+        self._custom_temporal_runners: dict[str, Any] = {}
+        self._custom_detector_runners: dict[str, Any] = {}
         self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
         self._defaults_path = defaults_path or (
             profiles_path.with_name("tracker-defaults.json") if profiles_path else (data_dir / "tracker-defaults.json")
@@ -618,6 +621,8 @@ class PerceptionRouter:
 
         self.registry = BackendPluginRegistry(hydrate_from_manifest=self._hydrate_from_manifest)
         register_builtin_plugins(self.registry, self, MODELS_DIR)
+        if self._hydrate_from_manifest:
+            self._hydrate_custom_models_from_disk()
 
         self._latencies: dict[str, deque[float]] = {}
         self._seq = 0
@@ -1378,6 +1383,169 @@ class PerceptionRouter:
         with self._lock:
             ro = self._project_readouts.get(pid)
             return {"ok": True, "projectId": pid, "readout": dict(ro) if isinstance(ro, dict) else None}
+
+    # ------------------------------------------------------------------
+    # Persisted Custom ONNX Model Hydration & Worker IPC Hot-Sync (Phases 4-6a)
+    # ------------------------------------------------------------------
+    def _hydrate_custom_models_from_disk(self, data_dir: Path | None = None) -> int:
+        from router.plugin_registry import ModelRunnerPlugin
+        from trainer.custom_registry import load_custom_models
+
+        target_dir = data_dir or self._custom_models_data_dir
+        entries = load_custom_models(target_dir)
+        active_ids: set[str] = set()
+
+        for entry in entries:
+            mid = str(entry.get("id") or "").strip().lower()
+            if not mid:
+                continue
+            active_ids.add(mid)
+            kind = str(entry.get("kind") or "custom-temporal")
+            modality = str(entry.get("modality") or ("objects" if kind == "custom-detector" else "hands"))
+            name = str(entry.get("name") or mid)
+            onnx_path = Path(str(entry.get("onnxPath") or ""))
+
+            if kind == "custom-detector":
+                def _make_det_runner(m_id: str, e_doc: dict[str, Any]):
+                    def _run_det(ctx: Any, sub: dict[str, Any]) -> float | None:
+                        runner = self._custom_detector_runners.get(m_id)
+                        if runner is None:
+                            from router.runners.custom_detector_runner import CustomDetectorOnnxRunner
+
+                            runner = CustomDetectorOnnxRunner(e_doc)
+                            self._custom_detector_runners[m_id] = runner
+                        bgr = ctx.get_bgr()
+                        if bgr is None:
+                            return None
+                        res = runner.infer_bgr(bgr)
+                        if not res.get("ok"):
+                            return None
+                        sub["objects"] = res.get("objects") or []
+                        sub["activeEngines"]["objects"] = m_id
+                        sub["timingsMs"][m_id] = res.get("latencyMs", 0.0)
+                        return float(res.get("latencyMs", 0.0))
+
+                    return _run_det
+
+                self.registry.register_runner(
+                    ModelRunnerPlugin(
+                        id=mid,
+                        category=modality,
+                        label=f"{name} (Custom Detector)",
+                        short_label=name[:22],
+                        runtime="onnx-coreml",
+                        runtime_tag="ORT CoreML",
+                        lane="fast-60hz",
+                        tier="custom",
+                        notes=f"Custom trained ONNX object detector ({len(entry.get('classes') or [])} classes)",
+                        backend_task=modality,
+                        signature=f"{mid}:v1",
+                        worker_pool="worker-onnx",
+                        is_available=lambda p=onnx_path: p.is_file(),
+                        status_detail=lambda avail, p=onnx_path: "Ready (Custom ONNX Detector)" if avail else f"Missing ONNX: {p.name}",
+                        run=_make_det_runner(mid, dict(entry)),
+                    )
+                )
+            else:
+                def _make_temp_runner(m_id: str, e_doc: dict[str, Any]):
+                    def _run_temp(ctx: Any, sub: dict[str, Any]) -> float | None:
+                        out = self._run_custom_temporal_inproc(m_id, e_doc, sub)
+                        if out is None or not out.get("ok"):
+                            return None
+                        sub.setdefault("customOutputs", {})[m_id] = {
+                            "categoryId": modality,
+                            "engineId": m_id,
+                            "timestampMs": int(time.time() * 1000),
+                            "data": out,
+                        }
+                        sub["timingsMs"][m_id] = out.get("latencyMs", 0.0)
+                        return float(out.get("latencyMs", 0.0))
+
+                    return _run_temp
+
+                self.registry.register_runner(
+                    ModelRunnerPlugin(
+                        id=mid,
+                        category=modality,
+                        label=f"{name} (Custom Temporal)",
+                        short_label=name[:22],
+                        runtime="onnx-cpu",
+                        runtime_tag="ONNX <1ms",
+                        lane="fast-60hz",
+                        tier="custom",
+                        notes=f"Custom trained 1D-TCN temporal classifier ({entry.get('featureProfile') or 'hand-v1'})",
+                        backend_task=modality,
+                        signature=f"{mid}:v1",
+                        worker_pool="worker-onnx",
+                        is_available=lambda p=onnx_path: p.is_file(),
+                        status_detail=lambda avail, p=onnx_path: "Ready (Custom Temporal ONNX)" if avail else f"Missing ONNX: {p.name}",
+                        run=_make_temp_runner(mid, dict(entry)),
+                    )
+                )
+
+        # Prune deleted custom runners from cache
+        for stale in list(self._custom_temporal_runners.keys()):
+            if stale not in active_ids:
+                self._custom_temporal_runners.pop(stale, None)
+        for stale in list(self._custom_detector_runners.keys()):
+            if stale not in active_ids:
+                self._custom_detector_runners.pop(stale, None)
+        return len(active_ids)
+
+    def _run_custom_temporal_inproc(
+        self,
+        model_id: str,
+        entry: dict[str, Any],
+        frame: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        runner = self._custom_temporal_runners.get(model_id)
+        if runner is None:
+            from router.runners.custom_temporal_runner import CustomTemporalOnnxRunner
+
+            runner = CustomTemporalOnnxRunner(entry)
+            self._custom_temporal_runners[model_id] = runner
+        return runner.step_frame(frame)
+
+    def infer_custom_temporal(self, model_id: str, frame: dict[str, Any]) -> dict[str, Any]:
+        """Executes a `custom-temporal:<id>` ONNX model in the `realtime` worker pool (or inproc)."""
+        mid = model_id.strip().lower()
+        if self._ml_supervisor is not None and self.worker_mode == "subprocess":
+            return self._ml_supervisor.call_rpc(
+                "realtime",
+                "infer_custom_temporal",
+                {"modelId": mid, "frame": frame},
+            )
+        from trainer.custom_registry import get_custom_model
+
+        entry = get_custom_model(mid, self._custom_models_data_dir)
+        if entry is None:
+            return {"ok": False, "error": f"Unknown custom temporal model: {mid}"}
+        out = self._run_custom_temporal_inproc(mid, entry, frame)
+        return out if isinstance(out, dict) else {"ok": False, "error": "Temporal inference failed"}
+
+    def sync_custom_models(self, data_dir: Path | None = None) -> dict[str, Any]:
+        """Re-hydrates custom models from disk and hot-syncs any live `realtime` ml_worker subprocess."""
+        if data_dir is not None:
+            self._custom_models_data_dir = Path(data_dir)
+        count = self._hydrate_custom_models_from_disk(self._custom_models_data_dir)
+        worker_synced = False
+        if self._ml_supervisor is not None:
+            pool = self._ml_supervisor.get_pool("realtime")
+            if pool._is_child_alive(pool._child):
+                try:
+                    self._ml_supervisor.call_rpc(
+                        "realtime",
+                        "sync_custom_models",
+                        {"dataDir": str(self._custom_models_data_dir)},
+                        timeout=5.0,
+                    )
+                    worker_synced = True
+                except Exception:
+                    worker_synced = False
+        self.broadcast_control_event(
+            {"type": "models_updated", "key": "custom-models", "count": count, "updatedAtMs": int(time.time() * 1000)}
+        )
+        return {"ok": True, "count": count, "workerSynced": worker_synced}
 
     def heartbeat_project(self, project_id: str, url: str | None = None) -> dict[str, Any]:
         pid = project_id.strip().lower()

@@ -210,6 +210,20 @@ def main() -> int:
                 _send({"reqId": req_id, "ok": True, "unloaded": unloaded})
                 return
 
+            if op == "sync_custom_models":
+                dd = req.get("dataDir")
+                res = router.sync_custom_models(Path(dd) if isinstance(dd, str) and dd else None)
+                _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
+            if op == "infer_custom_temporal":
+                res = router.infer_custom_temporal(
+                    str(req.get("modelId") or ""),
+                    dict(req.get("frame") or {}),
+                )
+                _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
             if op == "test_crash":
                 # Deterministic test hook used only by unit tests to verify supervisor crash recovery
                 os._exit(139)
