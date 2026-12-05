@@ -1,5 +1,6 @@
 import { MutableSpatialStreamChannel } from "../channel";
 import { mergeModelCatalog } from "../core/registry";
+import { isBackendEngineId } from "../core/engine-id";
 import type { SpatialProjectManifest } from "../core/projects-store";
 import {
   DEFAULT_TRACKER_SERVICE_URL,
@@ -215,6 +216,7 @@ export class TrackerStore {
       serviceConnected: false,
       qaRevision: 0,
       latestProjectReadouts: Object.freeze({}),
+      latestTrainerEvent: null,
       serviceState: this.isStandalone ? "offline" : "checking",
       sseConnected: false,
       controlTransport: "none",
@@ -466,6 +468,7 @@ export class TrackerStore {
       serviceConnected: conn.isServiceOnline(),
       qaRevision: conn.qaRevision,
       latestProjectReadouts: conn.latestProjectReadouts,
+      latestTrainerEvent: conn.latestTrainerEvent,
       serviceState: conn.serviceState,
       sseConnected: conn.sseConnected,
       controlTransport: conn.controlTransport,
@@ -692,7 +695,7 @@ export class TrackerStore {
       switchSessionModel: (categoryId, modelId) => pd.switchSessionModel(categoryId, modelId),
       retryCategoryModel: async (categoryId: CategoryId, modelId: string) => {
         const epoch = this.lifeEpoch;
-        if (modelId.startsWith("backend:")) {
+        if (isBackendEngineId(modelId)) {
           const health = await conn.probeService({ silent: false });
           if (this.disposed || this.unmounted || epoch !== this.lifeEpoch) return;
           if (health?.ok) {
@@ -726,7 +729,7 @@ export class TrackerStore {
         ];
         // Also pre-warm :8770 backend engines (ANE worker, CoreML depth, Python MP hands) if online
         const backendEngines = Object.values(cfg.router)
-          .filter((slot) => slot?.enabled && slot.primaryEngineId.startsWith("backend:"))
+          .filter((slot) => slot?.enabled && isBackendEngineId(slot.primaryEngineId))
           .map((slot) => slot.primaryEngineId);
         if (backendEngines.length > 0) {
           tasks.push(

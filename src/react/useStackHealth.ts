@@ -8,6 +8,7 @@ import {
   type SpatialProjectConfigRecord,
 } from "../core/projects-store";
 import { getCategory, getModelDisplayName, getModelsForCategory } from "../core/registry";
+import { hasCustomBrowserBundle, isBackendEngineId } from "../core/engine-id";
 import type { SpatialDefaultsState } from "../core/defaults-store";
 import type {
   CategoryId,
@@ -132,10 +133,14 @@ export function resolveStackHealthSnapshots(params: {
       reason = "Mac ANE camera requires a backend model for this lane.";
     } else if (!running) {
       const desc = getModelsForCategory(categoryId, engines).find((m) => m.id === requestedModelId);
-      if (requestedModelId.startsWith("backend:") && !serviceConnected) {
+      const hasStandaloneBundle = hasCustomBrowserBundle(
+        requestedModelId,
+        project?.modelParamOverrides,
+      );
+      if (isBackendEngineId(requestedModelId) && !hasStandaloneBundle && !serviceConnected) {
         uiState = "fallback";
         reason = "Hub :8770 offline — will fall back to on-device browser model when started.";
-      } else if (desc && !desc.available) {
+      } else if (desc && !desc.available && !hasStandaloneBundle) {
         uiState = "unavailable";
         reason = desc.statusDetail || "Model not currently available on this machine.";
       } else {
@@ -164,7 +169,14 @@ export function resolveStackHealthSnapshots(params: {
         default:
           uiState = "idle";
       }
-    } else if (requestedModelId.startsWith("backend:") && !serviceConnected) {
+    } else if (
+      isBackendEngineId(requestedModelId) &&
+      !hasCustomBrowserBundle(
+        requestedModelId,
+        project?.modelParamOverrides,
+      ) &&
+      !serviceConnected
+    ) {
       uiState = "fallback";
       reason = "Running on-device browser fallback while :8770 is offline.";
     }

@@ -52,6 +52,7 @@ export interface DatasetsViewProps {
   initialDatasetId?: string | null;
   onLoadIntoGym?: (videoUrl: string, title: string) => void;
   onLoadIntoSandbox?: (videoUrl: string, title: string) => void;
+  onTestCustomModelInSandbox?: (projectId: string, modelId?: string, kind?: string) => void;
   onUntaggedCountChange?: (count: number) => void;
 }
 
@@ -110,6 +111,7 @@ export function DatasetsView({
   initialDatasetId = null,
   onLoadIntoGym,
   onLoadIntoSandbox,
+  onTestCustomModelInSandbox,
   onUntaggedCountChange,
 }: DatasetsViewProps) {
   const tracker = useSpatialTracker();
@@ -828,6 +830,11 @@ export function DatasetsView({
                   projectId={projId}
                   surface={surfId}
                   studyId={stId}
+                  onTestInSandbox={
+                    onTestCustomModelInSandbox
+                      ? (modelId, kind) => onTestCustomModelInSandbox(projId, modelId, kind)
+                      : undefined
+                  }
                 />
               )}
             </>

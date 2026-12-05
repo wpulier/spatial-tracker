@@ -18,6 +18,7 @@ import {
   type SpatialLineSegment,
   type SpatialMaskField,
   type SpatialNormalField,
+  type SpatialObject,
   type SpatialOpticsState,
   type SpatialPointTrackState,
   type SpatialPose,
@@ -37,6 +38,7 @@ import {
   getModelUpstreamRequirements,
   resolveEffectiveModelParams,
 } from "../core/serving-controls";
+import { isBackendEngineId } from "../core/engine-id";
 import { createDefaultBrowserPlugins } from "./browser-plugins";
 import {
   recordBrowserDiagnosticEvent,
@@ -61,6 +63,7 @@ export interface BrowserFrameResult {
   edges?: SpatialEdgeField | null;
   lines?: SpatialLineSegment[];
   segmentation?: SpatialMaskField | null;
+  objects?: SpatialObject[];
   preprocess?: SpatialPreprocessMeta | null;
   acoustic?: SpatialAcousticState | null;
   affect?: SpatialAffectState | null;
@@ -443,7 +446,7 @@ export class BrowserPerceptionRouter {
     const helperOnlyCats = new Set<CategoryId>();
     const addBrowserHelper = (cat: CategoryId, pluginId: string) => {
       if (requestedByCategory.has(cat)) return;
-      if (router[cat]?.enabled && router[cat].primaryEngineId.startsWith("backend:") && backendAvailableIds.has(router[cat].primaryEngineId)) {
+      if (router[cat]?.enabled && isBackendEngineId(router[cat].primaryEngineId) && backendAvailableIds.has(router[cat].primaryEngineId)) {
         return;
       }
       if (!this.plugins.has(pluginId)) return;
@@ -629,6 +632,7 @@ export class BrowserPerceptionRouter {
     if (patch.edges !== undefined && userCats.has("geometry")) out.edges = patch.edges;
     if (patch.lines !== undefined && userCats.has("geometry")) out.lines = patch.lines;
     if (patch.segmentation !== undefined && userCats.has("segmentation")) out.segmentation = patch.segmentation;
+    if (patch.objects !== undefined && userCats.has("objects")) out.objects = patch.objects;
     if (patch.preprocess !== undefined && userCats.has("preprocess")) out.preprocess = patch.preprocess;
     if (patch.acoustic !== undefined && userCats.has("acoustic")) out.acoustic = patch.acoustic;
     if (patch.affect !== undefined && userCats.has("affect")) out.affect = patch.affect;

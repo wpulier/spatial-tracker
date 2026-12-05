@@ -114,10 +114,26 @@ def get_custom_model(model_id: str, data_dir: Path | None = None) -> dict[str, A
 
 
 def delete_custom_model(model_id: str, data_dir: Path | None = None) -> bool:
+    import shutil
+
     mid = model_id.strip().lower()
     cur = load_custom_models(data_dir)
+    removed = [m for m in cur if str(m.get("id") or "").lower() == mid]
     next_list = [m for m in cur if str(m.get("id") or "").lower() != mid]
     if len(next_list) == len(cur):
         return False
     save_custom_models(next_list, data_dir)
+    # Purge artifact directory safely inside `<data_dir>/custom-models/` so deleted models leave zero orphans
+    artifacts_root = custom_models_artifacts_dir(data_dir).resolve()
+    for entry in removed:
+        slug = str(entry.get("slug") or mid.split(":")[-1]).strip()
+        if not slug or "/" in slug or "\\" in slug or ".." in slug:
+            continue
+        art_dir = (artifacts_root / slug).resolve()
+        try:
+            art_dir.relative_to(artifacts_root)
+            if art_dir != artifacts_root and art_dir.is_dir():
+                shutil.rmtree(art_dir, ignore_errors=True)
+        except ValueError:
+            pass
     return True

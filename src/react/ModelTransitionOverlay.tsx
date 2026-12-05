@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Film, Loader2, Play, PowerOff, Radio, RotateCw, SlidersHorizontal, Wrench } from "lucide-react";
 import type { CategoryId, CategoryRoutingStatus } from "../protocol";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
+import { isBackendEngineId } from "../core/engine-id";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
 
@@ -111,7 +112,7 @@ export function ModelTransitionOverlay({
     if (busy.length > 0) {
       const p = busy[0].status;
       const isReconnectingRouter =
-        tracker.serviceState === "reconnecting" && p.requestedModelId.startsWith("backend:");
+        tracker.serviceState === "reconnecting" && isBackendEngineId(p.requestedModelId);
       return {
         kind: "busy",
         cat: busy[0].cat,
@@ -302,7 +303,7 @@ export function ModelTransitionOverlay({
       isRouterOffline &&
       !tracker.serviceConnected &&
       tracker.bridgeLocalSupported &&
-      notice.primary.requestedModelId.startsWith("backend:");
+      isBackendEngineId(notice.primary.requestedModelId);
 
     const containerTone = isAwaitingInput
       ? "border-indigo-400/35 bg-[#0D1020]/90 text-indigo-100"

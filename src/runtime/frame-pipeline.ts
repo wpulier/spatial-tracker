@@ -27,8 +27,10 @@ import {
   type UxProfileConfig,
 } from "../protocol";
 import { getGesturePrimitives, getModelRuntimeTag } from "../core/registry";
+import { hasCustomBrowserBundle, isBackendEngineId } from "../core/engine-id";
 import { resolveEffectiveModelParams } from "../core/serving-controls";
 import type { BrowserPerceptionRouter, BrowserRouterAssetOptions } from "../processors/browser-router";
+import type { CustomBrowserOnnxManager } from "../processors/custom-browser-onnx-manager";
 import {
   getRecipeGatedModalities,
   SpatialRecipeRunner,
@@ -473,6 +475,9 @@ export class SpatialRuntimePipeline {
   private testedDomains: Record<string, DomainCoverageEntry> = {};
   private testedDomainsDirty = false;
   private latestRecordedPhase: string | null = null;
+  private customOnnxManager: CustomBrowserOnnxManager | null = null;
+  private customOnnxLoading = false;
+  private pipelineDisposed = false;
 
   constructor(
     private readonly channel: MutableSpatialStreamChannel,
@@ -1074,6 +1079,7 @@ export class SpatialRuntimePipeline {
   }
 
   dispose(): void {
+    this.pipelineDisposed = true;
     this.stopLoop();
     this.disconnectSse();
     this.unsubFieldDemand?.();
@@ -1081,7 +1087,48 @@ export class SpatialRuntimePipeline {
     this.audioVad?.stop();
     this.browserRouter?.dispose();
     this.browserRouter = null;
+    this.customOnnxManager?.dispose();
+    this.customOnnxManager = null;
     this.channel.reset();
+  }
+
+  private hasCustomBrowserBundleConfigured(cfg: SpatialTrackerConfig): boolean {
+    const mp = cfg.calibration.modelParams;
+    if (!mp) return false;
+    const objId = cfg.router.objects?.enabled ? cfg.router.objects.primaryEngineId : null;
+    if (hasCustomBrowserBundle(objId, mp)) return true;
+    for (const [mid, val] of Object.entries(mp)) {
+      if (
+        mid.startsWith("custom-temporal:") &&
+        val &&
+        typeof val === "object" &&
+        val.enabled !== false &&
+        typeof val.bundleUrl === "string" &&
+        val.bundleUrl.trim().length > 0
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private getOrLoadCustomOnnxManager(cfg: SpatialTrackerConfig): CustomBrowserOnnxManager | null {
+    if (this.pipelineDisposed) return null;
+    if (this.customOnnxManager) return this.customOnnxManager;
+    if (!this.hasCustomBrowserBundleConfigured(cfg)) return null;
+    if (!this.customOnnxLoading) {
+      this.customOnnxLoading = true;
+      void import("../processors/custom-browser-onnx-manager")
+        .then((mod) => {
+          if (this.pipelineDisposed) return;
+          this.customOnnxManager = new mod.CustomBrowserOnnxManager();
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.customOnnxLoading = false;
+        });
+    }
+    return null;
   }
 
   private scheduleBackendInfer(
@@ -1137,6 +1184,18 @@ export class SpatialRuntimePipeline {
       if (cfg.calibration.darkRoomBoost || cfg.router.preprocess?.enabled) {
         const preEng = cfg.router.preprocess?.primaryEngineId ?? "backend:opencv-clahe-gamma";
         out[preEng] = resolveEffectiveModelParams("preprocess", preEng, cfg.calibration.modelParams);
+      }
+      // Forward active Gear 1 `custom-temporal:*` sidecar configs on landmark lanes so the Hub
+      // executes them right after Stage-1 landmarks without a second HTTP round-trip!
+      if (
+        cfg.calibration.modelParams &&
+        plan.modalities.some((m) => m === "hands" || m === "pose" || m === "face")
+      ) {
+        for (const [mid, mpVal] of Object.entries(cfg.calibration.modelParams)) {
+          if (mid.startsWith("custom-temporal:") && mpVal && typeof mpVal === "object" && mpVal.enabled !== false) {
+            out[mid] = { ...mpVal };
+          }
+        }
       }
       return out;
     };
@@ -1849,7 +1908,7 @@ export class SpatialRuntimePipeline {
         if (cfg.router.pose.enabled) simulatedCats.add("pose");
         const segReq = cfg.router.segmentation.primaryEngineId;
         const segBackendPending =
-          serviceOnline && segReq.startsWith("backend:") && backendAvailableSet.has(segReq);
+          serviceOnline && isBackendEngineId(segReq) && backendAvailableSet.has(segReq);
         if (
           cfg.router.segmentation.enabled &&
           !backendInfer?.activeEngines.segmentation &&
@@ -1859,7 +1918,7 @@ export class SpatialRuntimePipeline {
         }
         const objReq = cfg.router.objects.primaryEngineId;
         const objBackendPending =
-          serviceOnline && objReq.startsWith("backend:") && backendAvailableSet.has(objReq);
+          serviceOnline && isBackendEngineId(objReq) && backendAvailableSet.has(objReq);
         if (
           cfg.router.objects.enabled &&
           !backendInfer?.activeEngines.objects &&
@@ -2238,6 +2297,7 @@ export class SpatialRuntimePipeline {
     if (frame) {
       this.attachAvatarAndBodyActions(frame, cfg);
       this.attachCustomGestureActions(frame);
+      this.getOrLoadCustomOnnxManager(cfg)?.stepTemporalModels(frame, cfg);
       this.applySpatialRecipe(frame, nowMs);
       this.abcCollector?.recordFrame(activeMethodId, frame, frameProcMs);
       this.channel.publish(frame);
@@ -2346,7 +2406,7 @@ export class SpatialRuntimePipeline {
     if (serviceState === "reconnecting") {
       const micActiveForReconnect = Boolean(this.audioVad?.isActive());
       for (const [cat, slot] of Object.entries(cfg.router)) {
-        if (!slot?.enabled || !slot.primaryEngineId.startsWith("backend:")) continue;
+        if (!slot?.enabled || !isBackendEngineId(slot.primaryEngineId)) continue;
         if (cat === "grounding" || cat === "scene3d") continue;
         if ((cat === "audio" || cat === "acoustic") && !micActiveForReconnect) continue;
         const desc = allEngines.find((e) => e.id === slot.primaryEngineId);
@@ -2567,7 +2627,21 @@ export class SpatialRuntimePipeline {
     const instanceMasks = isCatActive("segmentation") || isCatActive("objects") ? (backendSource?.instanceMasks ?? null) : null;
     const normals = isCatActive("depth") || isCatActive("geometry") ? (backendSource?.normals ?? browserRes?.normals ?? null) : null;
     const bodyParts = isCatActive("segmentation") ? (backendSource?.bodyParts ?? null) : null;
-    const objects = isCatActive("objects") ? (backendSource?.objects ?? []) : [];
+    const customObjSnap =
+      isCatActive("objects") &&
+      !pickBackend("objects") &&
+      hasCustomBrowserBundle(cfg.router.objects?.primaryEngineId, cfg.calibration.modelParams)
+        ? this.getOrLoadCustomOnnxManager(cfg)?.stepVisualObjectModel(
+            sourceEl instanceof HTMLImageElement ? null : sourceEl,
+            cfg,
+            nowMs,
+          ) ?? null
+        : null;
+    const objects = isCatActive("objects")
+      ? (pickBackend("objects")
+          ? (backendSource?.objects ?? [])
+          : (customObjSnap?.objects ?? browserRes?.objects ?? backendSource?.objects ?? []))
+      : [];
     const semantics =
       isCatActive("semantics") || isCatActive("objects")
         ? (backendSource?.semantics ?? this.latestSemantics ?? null)
@@ -2631,6 +2705,8 @@ export class SpatialRuntimePipeline {
         activeEngines[cat] = backendEnginesMap[cat];
       } else if (browserRes?.activeEngines[cat]) {
         activeEngines[cat] = browserRes.activeEngines[cat];
+      } else if (cat === "objects" && customObjSnap?.activeEngineId) {
+        activeEngines.objects = customObjSnap.activeEngineId;
       } else if (cat === "subjects" && multiRes) {
         activeEngines.subjects = backendEnginesMap.subjects ?? "browser:iou-tracker";
       } else if (cat === "audio" && liveMic) {
@@ -2650,6 +2726,7 @@ export class SpatialRuntimePipeline {
     const timingsMs: Record<string, number> = {
       ...(backendSource?.timingsMs ?? {}),
       ...(browserRes?.timingsMs ?? {}),
+      ...(customObjSnap?.timingsMs ?? {}),
       ...(this.latestBackendAudio && activeEngines.audio?.startsWith("backend:")
         ? { [activeEngines.audio]: this.latestBackendAudio.latencyMs }
         : {}),
@@ -2657,8 +2734,13 @@ export class SpatialRuntimePipeline {
 
     const customOutputs: Record<string, CustomCategoryOutput> = {
       ...(browserRes?.customOutputs ?? {}),
+      ...(customObjSnap?.customOutputs ?? {}),
       ...(backendSource?.customOutputs ?? {}),
     };
+
+    const mergedBrowserStatus = customObjSnap?.routingStatus
+      ? { ...(browserRes?.routingStatus ?? {}), objects: customObjSnap.routingStatus }
+      : browserRes?.routingStatus;
 
     const mergedBackendStatus = this.buildAugmentedBackendStatus(
       cfg,
@@ -2671,7 +2753,7 @@ export class SpatialRuntimePipeline {
     const routingStatus = this.switchController.reconcile({
       router: cfg.router,
       activeEngines,
-      browserStatus: browserRes?.routingStatus,
+      browserStatus: mergedBrowserStatus,
       backendStatus: mergedBackendStatus,
       timingsMs,
       nowMs,
@@ -2680,6 +2762,7 @@ export class SpatialRuntimePipeline {
       backendOnline: serviceOnline,
       backendAvailableIds: availIds,
       gatedSleepCategories: gatedSleepCats,
+      modelParams: cfg.calibration.modelParams,
     });
 
     const motionFlow = cfg.router.motion.enabled ? (backendInfer?.motionFlow ?? (sseFresh ? sseFrame!.motionFlow : null)) : null;
@@ -2735,7 +2818,7 @@ export class SpatialRuntimePipeline {
       if (!engId) continue;
       const catId = cat as CategoryId;
       const fromBackend = backendInfer?.modalityFrames?.[catId];
-      if (fromBackend && engId.startsWith("backend:")) {
+      if (fromBackend && isBackendEngineId(engId)) {
         modalityFrames[catId] = fromBackend;
       } else {
         const lat = typeof timingsMs[engId] === "number" ? timingsMs[engId] : Math.max(0, performance.now() - tickT0);

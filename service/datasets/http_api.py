@@ -1191,11 +1191,47 @@ class DatasetHttpApi:
             _, d = found
             prompts_raw = body.get("prompts")
             prompts = [str(x).strip() for x in prompts_raw if str(x).strip()] if isinstance(prompts_raw, list) else None
+            unlock_flag = bool(body.get("unlock", False))
+
+            # Delegate optional pre-labeling through `router.infer_jpeg()` -> `realtime` worker pool
+            # (strictly zero heavy ML imports in `:8770` Hub parent!)
+            detector_fn = None
+            drafted_src = "keyframes-diverse"
+            router_ref = self.defaults_store
+            if router_ref is not None and hasattr(router_ref, "infer_jpeg") and body.get("runDetector", True) is not False:
+                import cv2
+
+                preferred_eng = "backend:yoloe-26" if prompts else "backend:yolo26"
+                drafted_src = preferred_eng
+
+                def _router_detector(bgr: Any, pr: list[str] | None) -> list[dict[str, Any]]:
+                    ok_enc, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+                    if not ok_enc:
+                        return []
+                    eng = "backend:yoloe-26" if pr else "backend:yolo26"
+                    task = "yoloe-26" if pr else "yolo26"
+                    res_inf = router_ref.infer_jpeg(
+                        buf.tobytes(),
+                        tasks=[task],
+                        engines={"objects": eng},
+                        mirror_x=False,
+                        broadcast=False,
+                        open_vocab_prompts=pr,
+                    )
+                    if isinstance(res_inf, dict) and isinstance(res_inf.get("objects"), list):
+                        return res_inf["objects"]
+                    return []
+
+                detector_fn = _router_detector
+
             try:
                 res = assist_keyframe_boxes(
                     d,
                     max_frames=int(body.get("maxFrames") or 30),
                     prompts=prompts,
+                    detector_fn=detector_fn,
+                    drafted_from=drafted_src,
+                    unlock=unlock_flag,
                 )
             except Exception as exc:
                 handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)

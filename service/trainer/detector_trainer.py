@@ -185,23 +185,37 @@ def _train_tiny_onnx_detector(
     cls_targets: list[int] = []
     side = max(96, min(320, int(imgsz)))
 
+    from router.runners.custom_detector_runner import letterbox_bgr
+
     for ip in train_imgs:
         bgr = cv2.imread(str(ip), cv2.IMREAD_COLOR)
         if bgr is None:
             continue
-        rgb = cv2.cvtColor(cv2.resize(bgr, (side, side)), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        tensor, lb = letterbox_bgr(bgr, side)
         lbl_p = dataset_root / "labels" / "train" / f"{ip.stem}.txt"
         lines = [ln.strip() for ln in lbl_p.read_text(encoding="utf-8").splitlines() if ln.strip()] if lbl_p.is_file() else []
         if lines:
             parts = lines[0].split()
             cid = int(parts[0])
             cx, cy, bw, bh = [float(v) for v in parts[1:5]]
-            x1 = max(0.0, cx - bw * 0.5)
-            y1 = max(0.0, cy - bh * 0.5)
-            x2 = min(1.0, cx + bw * 0.5)
-            y2 = min(1.0, cy + bh * 0.5)
-            xs.append(np.transpose(rgb, (2, 0, 1)))
-            targets.append(np.array([x1, y1, x2, y2], dtype=np.float32))
+            orig_w, orig_h = float(lb["origW"]), float(lb["origH"])
+            sc, px, py = float(lb["scale"]), float(lb["padX"]), float(lb["padY"])
+            x1_px = max(0.0, cx - bw * 0.5) * orig_w * sc + px
+            y1_px = max(0.0, cy - bh * 0.5) * orig_h * sc + py
+            x2_px = min(1.0, cx + bw * 0.5) * orig_w * sc + px
+            y2_px = min(1.0, cy + bh * 0.5) * orig_h * sc + py
+            xs.append(tensor[0])
+            targets.append(
+                np.array(
+                    [
+                        max(0.0, min(1.0, x1_px / side)),
+                        max(0.0, min(1.0, y1_px / side)),
+                        max(0.0, min(1.0, x2_px / side)),
+                        max(0.0, min(1.0, y2_px / side)),
+                    ],
+                    dtype=np.float32,
+                )
+            )
             cls_targets.append(min(len(classes) - 1, max(0, cid)))
 
     if not xs:
@@ -294,9 +308,11 @@ def train_custom_detector(
     if not classes:
         raise ValueError("Study boxes.json annotations contain zero object classes")
 
+    eff_engine = str(engine or "yolo26n").strip().lower()
+    export_fmt = "coco" if eff_engine.startswith("rf-detr") else "yolo"
     zip_bytes, export_info = export_study_boxes_zip(
         study_dir,
-        fmt="yolo",
+        fmt=export_fmt,
         train_clip_ids=split.train_clip_ids,
         eval_clip_ids=split.eval_clip_ids,
     )
@@ -309,7 +325,6 @@ def train_custom_detector(
     onnx_path = out_dir / f"{slug}.onnx"
     meta_path = out_dir / "model.meta.json"
 
-    eff_engine = str(engine or "yolo26n").strip().lower()
     eff_imgsz = max(128, min(640, int(imgsz)))
     output_format = "yolo-e2e"
     has_masks = eff_engine.endswith("-seg")
@@ -350,11 +365,31 @@ def train_custom_detector(
                 raise RuntimeError("Optional 'rfdetr' package is not installed; select YOLO26n or install rfdetr.")
             import rfdetr  # type: ignore
 
+            # Roboflow COCO layout expects `valid/` alongside `train/`
+            valid_dir = ds_dir / "valid"
+            eval_dir = ds_dir / "eval"
+            if not valid_dir.exists() and eval_dir.is_dir():
+                shutil.copytree(eval_dir, valid_dir)
+            elif not valid_dir.exists() and (ds_dir / "train").is_dir():
+                shutil.copytree(ds_dir / "train", valid_dir)
+            test_dir = ds_dir / "test"
+            if not test_dir.exists() and valid_dir.is_dir():
+                shutil.copytree(valid_dir, test_dir)
+
             _report("training", 0.25, engine=eff_engine)
             cls_cls = getattr(rfdetr, "RFDETRNano", None) or getattr(rfdetr, "RFDETRBase")
             det = cls_cls()
             det.train(dataset_dir=str(ds_dir), epochs=max(1, int(epochs)), output_dir=str(work_root / "rfdetr_run"))
-            exported = Path(det.export(output_dir=str(work_root / "rfdetr_export")))
+            export_dir = work_root / "rfdetr_export"
+            export_dir.mkdir(parents=True, exist_ok=True)
+            ret = det.export(output_dir=str(export_dir))
+            if isinstance(ret, (str, Path)) and Path(ret).is_file():
+                exported = Path(ret)
+            else:
+                onnx_candidates = sorted(export_dir.rglob("*.onnx"))
+                if not onnx_candidates:
+                    raise RuntimeError("RF-DETR export completed without writing an .onnx file")
+                exported = onnx_candidates[0]
             shutil.copy2(exported, onnx_path)
             output_format = "rf-detr"
         else:
@@ -416,11 +451,28 @@ def train_custom_detector(
             _report("exporting-onnx", 0.84)
             best_pt = work_root / "runs" / "train" / "weights" / "best.pt"
             export_model = ultralytics.YOLO(str(best_pt)) if best_pt.is_file() else model
-            exported_file = Path(
-                str(export_model.export(format="onnx", imgsz=eff_imgsz, opset=17, simplify=False, dynamic=False))
-            )
+            export_kwargs: dict[str, Any] = {
+                "format": "onnx",
+                "imgsz": eff_imgsz,
+                "opset": 17,
+                "simplify": False,
+                "dynamic": False,
+            }
+            # CRITICAL for Ultralytics >=8.4 YOLO26: `nms=False` is REQUIRED to preserve end2end [1, 300, 6/38] layout!
+            if "26" in eff_engine:
+                export_kwargs["nms"] = False
+            exported_file = Path(str(export_model.export(**export_kwargs)))
             shutil.copy2(exported_file, onnx_path)
-            output_format = "yolo-e2e" if "26" in eff_engine else "yolo-v8"
+            # Inspect actual exported tensor shapes rather than guessing layout from engine name!
+            from trainer.dataset_interop import inspect_onnx_contract_isolated
+
+            try:
+                contract = inspect_onnx_contract_isolated(onnx_path)
+                output_format = str(contract.get("inferredOutputFormat") or ("yolo-e2e" if "26" in eff_engine else "yolo-v8"))
+                if contract.get("hasMasks"):
+                    has_masks = True
+            except Exception:
+                output_format = "yolo-e2e" if "26" in eff_engine else "yolo-v8"
 
     # Held-out evaluation strictly on `eval_clip_ids` via CustomDetectorOnnxRunner!
     _report("evaluating", 0.90)

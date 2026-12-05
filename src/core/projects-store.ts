@@ -31,6 +31,7 @@ import {
   type StackInteractionConfig,
 } from "./defaults-store";
 import { getAllCategoryIds, getCategory, getGesturePrimitive } from "./registry";
+import { hasCustomBrowserBundle, isBackendEngineId } from "./engine-id";
 import type { SpatialProjectRecipe } from "./spatial-recipe";
 import type { SpatialCoordinateGraph } from "./spatial-transforms";
 import {
@@ -414,8 +415,11 @@ export function resolveProjectRuntime(
             enabledCats.delete(catId);
           }
         }
-      } else if (primaryId.startsWith("backend:")) {
-        if (fallbackId && fallbackId.startsWith("browser:")) {
+      } else if (isBackendEngineId(primaryId)) {
+        if (hasCustomBrowserBundle(primaryId, project.modelParamOverrides)) {
+          // Promoted custom ONNX model ships its own standalone WebGPU/WASM bundleUrl!
+          modelSource = "project-override";
+        } else if (fallbackId && fallbackId.startsWith("browser:")) {
           primaryId = fallbackId;
         } else {
           const readyBrowser = catalog.find(
@@ -432,7 +436,9 @@ export function resolveProjectRuntime(
       }
     } else if (opts?.allowOfflineFallback && catalog.length > 0) {
       const desc = catalog.find((e) => e.id === primaryId);
-      const isUnavailable = desc ? !desc.available : primaryId.startsWith("backend:");
+      const isUnavailable =
+        !hasCustomBrowserBundle(primaryId, project.modelParamOverrides) &&
+        (desc ? !desc.available : isBackendEngineId(primaryId));
       if (isUnavailable) {
         const readyBrowser = catalog.find(
           (e) => e.modality === catId && e.available && e.location === "browser",

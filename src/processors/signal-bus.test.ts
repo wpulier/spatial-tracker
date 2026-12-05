@@ -188,4 +188,29 @@ describe("Phase 4: SignalBus (CHOP DSP) & Canonical Signal Parity", () => {
       updatedAtMs: 5678,
     });
   });
+
+  it("extracts custom.<slug>.* signals from frame.customOutputs in 1:1 parity with Python osc_publisher", () => {
+    const frame = {
+      customOutputs: {
+        "custom-temporal:snap-v1": {
+          engineId: "custom-temporal:snap-v1",
+          label: "snap",
+          scalar: 0.91,
+          labels: ["snap"],
+          raw: {
+            probs: { idle: 0.09, snap: 0.91 },
+            confidence: 0.91,
+            activeEvent: "snap",
+            eventSeq: 4,
+          },
+        },
+      },
+    } as unknown as SpatialFrame;
+    const raw = extractRawCanonicalSignals(frame);
+    expect(raw["custom.snap-v1.idle"]).toBeCloseTo(0.09);
+    expect(raw["custom.snap-v1.snap"]).toBeCloseTo(0.91);
+    expect(raw["custom.snap-v1.confidence"]).toBeCloseTo(0.91);
+    expect(raw["custom.snap-v1.active"]).toBe(1);
+    expect(raw["custom.snap-v1.eventSeq"]).toBe(4);
+  });
 });

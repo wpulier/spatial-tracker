@@ -20,6 +20,7 @@ import {
   type SpatialProjectConfigRecord,
 } from "./projects-store";
 import { getCategory, getModelsForCategory, mergeModelCatalog } from "./registry";
+import { hasCustomBrowserBundle } from "./engine-id";
 
 export type PortabilityStatusKind =
   | "web-ready"
@@ -72,6 +73,7 @@ export function resolveWebProductionModel(
   localModelId: string,
   productionModels?: Partial<Record<CategoryId, string | null>> | null,
   catalog?: readonly RouterEngineDescriptor[],
+  modelParamOverrides?: Record<string, Record<string, unknown>> | null,
 ): { webModelId: string | null; status: PortabilityStatusKind; warning?: string } {
   const browserModels = getBrowserModelsForCategory(categoryId, catalog);
   const browserIds = new Set(browserModels.map((m) => m.id));
@@ -102,7 +104,11 @@ export function resolveWebProductionModel(
     };
   }
 
-  if (localModelId.startsWith("browser:") || browserIds.has(localModelId)) {
+  if (
+    localModelId.startsWith("browser:") ||
+    browserIds.has(localModelId) ||
+    hasCustomBrowserBundle(localModelId, modelParamOverrides)
+  ) {
     return {
       webModelId: localModelId,
       status: "web-ready",
@@ -169,7 +175,8 @@ export function analyzeProjectPortability(
           DEFAULT_ROUTER_CONFIG[catId as keyof typeof DEFAULT_ROUTER_CONFIG]?.primaryEngineId ??
           "browser:mediapipe-hands");
 
-    const res = resolveWebProductionModel(catId, localModelId, prodModels, effectiveCatalog);
+    const mpOverrides = (target as { modelParamOverrides?: Record<string, Record<string, unknown>> }).modelParamOverrides ?? null;
+    const res = resolveWebProductionModel(catId, localModelId, prodModels, effectiveCatalog, mpOverrides);
     const browserOptions = getBrowserModelsForCategory(catId, effectiveCatalog).map((m) => ({
       id: m.id,
       label: m.shortLabel || m.label,

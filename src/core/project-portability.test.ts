@@ -169,4 +169,42 @@ describe("Project Portability Analyzer & Standalone Web Production Models", () =
     const cleared = setProjectProductionModelPure(record, "objects", "__auto__", 2002);
     expect(cleared.productionModels).toEqual({ hands: "browser:mediapipe-hands" });
   });
+
+  it("grades promoted custom ONNX detectors with bundleUrl as web-ready and keeps them enabled in standalone mode", () => {
+    const defaults = createFactoryDefaultsState();
+    const defaultsFile: ProjectDefaultsFile = {
+      schemaVersion: "1.0",
+      id: "custom-det-app",
+      projectId: "custom-det-app",
+      categories: ["hands", "objects"],
+      modelOverrides: {
+        hands: "browser:mediapipe-hands",
+        objects: "custom-detector:desk-props",
+      },
+      modelParamOverrides: {
+        "custom-detector:desk-props": {
+          bundleUrl: "/tracker-models/desk-props.onnx",
+          metaUrl: "/tracker-models/desk-props.meta.json",
+          kind: "custom-detector",
+          classes: ["mug", "wand"],
+          inputSize: 416,
+        },
+      },
+    };
+    const report = analyzeProjectPortability(defaultsFile, defaults);
+    expect(report.readyForWebDeploy).toBe(true);
+    const objRow = report.categories.find((c) => c.category === "objects")!;
+    expect(objRow.status).toBe("web-ready");
+    expect(objRow.webModelId).toBe("custom-detector:desk-props");
+
+    const manifest = manifestFromDefaults(defaultsFile, { name: "Custom Det", description: "Test" });
+    const record = manifestToProjectRecord(manifest, null, 1000);
+    const webRt = resolveProjectRuntime(defaults, record, [], {
+      consumerClean: true,
+      allowOfflineFallback: true,
+      standalone: true,
+    });
+    expect(webRt.router.objects.enabled).toBe(true);
+    expect(webRt.router.objects.primaryEngineId).toBe("custom-detector:desk-props");
+  });
 });

@@ -350,14 +350,24 @@ export class TemporalFeatureRing {
 
   /**
    * Returns channel-first `[1, D, T]` Float32Array standardized by `(x - mean) / max(std, 1e-4)`.
+   * During warmup (`count < T`), causally left-pads with the oldest frame `[A, A, A, B]`
+   * matching Python `CustomTemporalOnnxRunner` 1:1.
    */
   toChannelFirstTensor(mean?: readonly number[], std?: readonly number[]): Float32Array {
     const T = this.windowSize;
     const D = this.dim;
     const out = new Float32Array(D * T);
     const start = Math.max(0, this.count - T);
+    const padCount = Math.max(0, T - this.count);
     for (let t = 0; t < T; t++) {
-      const idx = this.count < T ? Math.min(t, Math.max(0, this.count - 1)) : (start + t) % T;
+      const idx =
+        this.count === 0
+          ? 0
+          : this.count < T
+            ? t < padCount
+              ? 0
+              : t - padCount
+            : (start + t) % T;
       const row = this.rows[idx];
       for (let d = 0; d < D; d++) {
         const m = mean ? (mean[d] ?? 0) : 0;

@@ -106,6 +106,55 @@ def nms_numpy(
     return keep
 
 
+def _decode_proto_mask_polygon(
+    coeffs: np.ndarray,
+    protos: np.ndarray,
+    x1_lb: float,
+    y1_lb: float,
+    x2_lb: float,
+    y2_lb: float,
+    letterbox_meta: dict[str, Any],
+) -> list[dict[str, float]] | None:
+    """Decodes YOLO-seg mask coefficients (32,) x prototypes (32, mh, mw) into normalized polygon points."""
+    try:
+        if protos.ndim != 3 or coeffs.shape[0] != protos.shape[0]:
+            return None
+        mh, mw = protos.shape[1], protos.shape[2]
+        side = float(letterbox_meta.get("targetSize") or letterbox_meta.get("inputSize") or 640.0)
+        raw = np.tensordot(coeffs.astype(np.float32), protos.astype(np.float32), axes=([0], [0]))
+        prob = 1.0 / (1.0 + np.exp(-np.clip(raw, -20.0, 20.0)))
+        # Crop mask to detection bbox in proto coordinates
+        mx1 = max(0, min(mw - 1, int(np.floor(x1_lb * mw / max(1.0, side)))))
+        my1 = max(0, min(mh - 1, int(np.floor(y1_lb * mh / max(1.0, side)))))
+        mx2 = max(mx1 + 1, min(mw, int(np.ceil(x2_lb * mw / max(1.0, side)))))
+        my2 = max(my1 + 1, min(mh, int(np.ceil(y2_lb * mh / max(1.0, side)))))
+        bin_mask = np.zeros((mh, mw), dtype=np.uint8)
+        bin_mask[my1:my2, mx1:mx2] = (prob[my1:my2, mx1:mx2] >= 0.5).astype(np.uint8) * 255
+        contours, _ = cv2.findContours(bin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return None
+        largest = max(contours, key=cv2.contourArea)
+        if cv2.contourArea(largest) < 2.0:
+            return None
+        eps = 0.015 * cv2.arcLength(largest, True)
+        approx = cv2.approxPolyDP(largest, eps, True)
+        scale = float(letterbox_meta["scale"])
+        pad_x = float(letterbox_meta["padX"])
+        pad_y = float(letterbox_meta["padY"])
+        orig_w = float(letterbox_meta["origW"])
+        orig_h = float(letterbox_meta["origH"])
+        pts: list[dict[str, float]] = []
+        for pt in approx[:, 0, :]:
+            lb_x = (float(pt[0]) + 0.5) * side / float(mw)
+            lb_y = (float(pt[1]) + 0.5) * side / float(mh)
+            nx = max(0.0, min(1.0, ((lb_x - pad_x) / scale) / max(1.0, orig_w)))
+            ny = max(0.0, min(1.0, ((lb_y - pad_y) / scale) / max(1.0, orig_h)))
+            pts.append({"x": round(nx, 4), "y": round(ny, 4)})
+        return pts if len(pts) >= 3 else None
+    except Exception:
+        return None
+
+
 def decode_detector_outputs(
     raw_outputs: list[np.ndarray],
     *,
@@ -175,8 +224,18 @@ def decode_detector_outputs(
     if arr.ndim != 2 or arr.size == 0:
         return []
 
-    # Auto-detect `yolo-e2e` ([N, 6]) vs `yolo-v8` ([4+C, N] or [N, 4+C])
-    if fmt == "yolo-e2e" or (fmt == "auto" and arr.shape[-1] == 6):
+    protos: np.ndarray | None = None
+    if len(raw_outputs) >= 2:
+        p_arr = np.asarray(raw_outputs[1], dtype=np.float32)
+        if p_arr.ndim == 4 and p_arr.shape[0] == 1:
+            protos = p_arr[0]
+        elif p_arr.ndim == 3:
+            protos = p_arr
+    num_mask_coeffs = int(protos.shape[0]) if protos is not None else 0
+
+    # Auto-detect `yolo-e2e` ([N, 6] or [N, 6+32]) vs `yolo-v8` ([4+C(+32), N] or [N, 4+C(+32)])
+    is_e2e_shape = arr.shape[-1] == 6 or (num_mask_coeffs > 0 and arr.shape[-1] == 6 + num_mask_coeffs)
+    if (fmt == "yolo-e2e" and is_e2e_shape) or (fmt == "auto" and is_e2e_shape):
         if arr.shape[-1] < 6:
             return []
         # Detect whether coords are normalized [0..1] or letterbox pixel coords [0..side]
@@ -194,21 +253,29 @@ def decode_detector_outputs(
                 continue
             cid = int(round(float(row[5])))
             lbl = classes[cid] if 0 <= cid < len(classes) else f"class-{cid}"
-            objs.append(
-                {
-                    "trackId": f"cdet-{cid}-{bi}",
-                    "label": lbl,
-                    "score": round(sc, 4),
-                    "bbox": bb,
-                    "promptSource": "closed-set",
-                    "engineId": engine_id,
-                }
-            )
+            entry_obj: dict[str, Any] = {
+                "trackId": f"cdet-{cid}-{bi}",
+                "label": lbl,
+                "score": round(sc, 4),
+                "bbox": bb,
+                "promptSource": "closed-set",
+                "engineId": engine_id,
+            }
+            if protos is not None and arr.shape[-1] >= 6 + num_mask_coeffs:
+                poly = _decode_proto_mask_polygon(row[6 : 6 + num_mask_coeffs], protos, x1, y1, x2, y2, letterbox_meta)
+                if poly:
+                    entry_obj["polygon"] = poly
+            objs.append(entry_obj)
         return objs
 
-    # `yolo-v8` / `yolo11` format: usually `[4 + C, N]`; transpose to `[N, 4 + C]`
+    # `yolo-v8` / `yolo11` / non-e2e `yolo26` format: `[4 + C (+32), N]`; transpose to `[N, 4 + C (+32)]`
     num_cls = max(1, len(classes))
-    if arr.shape[0] == 4 + num_cls and arr.shape[1] != 4 + num_cls:
+    expected_ch = 4 + num_cls + num_mask_coeffs
+    if arr.shape[0] == expected_ch and arr.shape[1] != expected_ch:
+        preds = arr.T
+    elif arr.shape[1] == expected_ch:
+        preds = arr
+    elif arr.shape[0] == 4 + num_cls and arr.shape[1] != 4 + num_cls:
         preds = arr.T
     elif arr.shape[1] == 4 + num_cls:
         preds = arr
@@ -219,7 +286,11 @@ def decode_detector_outputs(
 
     if preds.shape[1] < 5:
         return []
-    cls_scores = preds[:, 4:]
+    # Slice strictly `4 : 4 + num_cls` so trailing mask coefficients never pollute class scores!
+    cls_end = min(preds.shape[1], 4 + num_cls) if classes else (preds.shape[1] - num_mask_coeffs if num_mask_coeffs > 0 else preds.shape[1])
+    if cls_end <= 4:
+        cls_end = preds.shape[1]
+    cls_scores = preds[:, 4:cls_end]
     cls_ids = np.argmax(cls_scores, axis=1)
     scores = cls_scores[np.arange(len(preds)), cls_ids]
     mask = scores >= conf_thresh
@@ -245,27 +316,33 @@ def decode_detector_outputs(
     )
     keep = nms_numpy(xyxy, scores, cls_ids, iou_thresh=iou_thresh, max_det=max_det)
     for bi, idx in enumerate(keep):
-        bb = _unmap_xyxy_to_norm(
-            float(xyxy[idx, 0]),
-            float(xyxy[idx, 1]),
-            float(xyxy[idx, 2]),
-            float(xyxy[idx, 3]),
-            letterbox_meta,
-        )
+        x1, y1, x2, y2 = float(xyxy[idx, 0]), float(xyxy[idx, 1]), float(xyxy[idx, 2]), float(xyxy[idx, 3])
+        bb = _unmap_xyxy_to_norm(x1, y1, x2, y2, letterbox_meta)
         if bb is None:
             continue
         cid = int(cls_ids[idx])
         lbl = classes[cid] if 0 <= cid < len(classes) else f"class-{cid}"
-        objs.append(
-            {
-                "trackId": f"cdet-{cid}-{bi}",
-                "label": lbl,
-                "score": round(float(scores[idx]), 4),
-                "bbox": bb,
-                "promptSource": "closed-set",
-                "engineId": engine_id,
-            }
-        )
+        entry_obj = {
+            "trackId": f"cdet-{cid}-{bi}",
+            "label": lbl,
+            "score": round(float(scores[idx]), 4),
+            "bbox": bb,
+            "promptSource": "closed-set",
+            "engineId": engine_id,
+        }
+        if protos is not None and preds.shape[1] >= cls_end + num_mask_coeffs:
+            poly = _decode_proto_mask_polygon(
+                preds[idx, cls_end : cls_end + num_mask_coeffs],
+                protos,
+                x1,
+                y1,
+                x2,
+                y2,
+                letterbox_meta,
+            )
+            if poly:
+                entry_obj["polygon"] = poly
+        objs.append(entry_obj)
     return objs
 
 
@@ -280,6 +357,7 @@ class CustomDetectorOnnxRunner:
         self.input_size = int(entry.get("inputSize") or 640)
         self.output_format = str(entry.get("outputFormat") or "yolo-e2e")
         self.default_conf = float(entry.get("confThreshold") or 0.25)
+        self.default_iou = float(entry.get("iouThreshold") or 0.45)
         self._lock = threading.Lock()
         self._sess: Any = None
         self._input_name: str = "images"
@@ -326,7 +404,14 @@ class CustomDetectorOnnxRunner:
                 self._load_error = f"{type(exc).__name__}: {exc}"
                 return None
 
-    def infer_bgr(self, img_bgr: np.ndarray, *, conf: float | None = None) -> dict[str, Any]:
+    def infer_bgr(
+        self,
+        img_bgr: np.ndarray,
+        *,
+        conf: float | None = None,
+        iou: float | None = None,
+        max_det: int | None = None,
+    ) -> dict[str, Any]:
         sess = self._ensure_session()
         if sess is None:
             return {"ok": False, "error": self._load_error or "Detector session unavailable", "objects": []}
@@ -339,6 +424,8 @@ class CustomDetectorOnnxRunner:
             classes=self.classes,
             letterbox_meta=lb_meta,
             conf_thresh=self.default_conf if conf is None else float(conf),
+            iou_thresh=self.default_iou if iou is None else float(iou),
+            max_det=32 if max_det is None else int(max_det),
             engine_id=self.model_id,
         )
         dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)

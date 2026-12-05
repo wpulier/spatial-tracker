@@ -30,6 +30,7 @@ import type {
   SpatialLineSegment,
   SpatialMaskField,
   SpatialNormalField,
+  SpatialObject,
   SpatialOpticsState,
   SpatialPointTrackState,
   SpatialPose,
@@ -88,6 +89,7 @@ export interface BrowserFramePatch {
   edges?: SpatialEdgeField | null;
   lines?: SpatialLineSegment[];
   segmentation?: SpatialMaskField | null;
+  objects?: SpatialObject[];
   preprocess?: SpatialPreprocessMeta | null;
   acoustic?: SpatialAcousticState | null;
   affect?: SpatialAffectState | null;

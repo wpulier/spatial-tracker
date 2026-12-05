@@ -355,6 +355,22 @@ class BackendPluginRegistry:
                 self._plugin_order.append(plugin.id)
             self._plugins[plugin.id] = plugin
 
+    def unregister_runner(self, plugin_id: str) -> bool:
+        """Removes a dynamically registered plugin (e.g. deleted custom ONNX model) from the live catalog."""
+        pid = str(plugin_id or "").strip()
+        with self._lock:
+            removed = self._plugins.pop(pid, None)
+            if pid in self._plugin_order:
+                self._plugin_order.remove(pid)
+            self._last_used.pop(pid, None)
+            self._audit.pop(pid, None)
+        if removed is not None and removed.unload is not None:
+            try:
+                removed.unload()
+            except Exception:
+                pass
+        return removed is not None
+
     def register_external(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Handles `POST /api/registry/register` for dynamic custom models & categories."""
         cat = payload.get("category")

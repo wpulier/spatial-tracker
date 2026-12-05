@@ -25,7 +25,7 @@ export interface TrainStudioPanelProps {
   projectId: string;
   surface: string;
   studyId: string;
-  onTestInSandbox?: () => void;
+  onTestInSandbox?: (modelId?: string, kind?: string) => void;
 }
 
 type TrainGearTab = "gear1-temporal" | "gear2-fewshot" | "gear3-detector";
@@ -155,6 +155,7 @@ export function TrainStudioPanel({
   const [importClasses, setImportClasses] = useState("");
   const [importFormat, setImportFormat] = useState<"auto" | "yolo-e2e" | "yolo-v8" | "rf-detr">("auto");
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [allowExploratoryPromote, setAllowExploratoryPromote] = useState(false);
 
   const studyPath = `${encodeURIComponent(projectId)}/${encodeURIComponent(surface)}/${encodeURIComponent(studyId)}`;
 
@@ -177,14 +178,33 @@ export function TrainStudioPanel({
           setSplit(null);
           setSplitError(sp.error ?? null);
         }
+      } else {
+        let msg = `Split preview unavailable (HTTP ${spRes.status})`;
+        try {
+          const errDoc = (await spRes.json()) as { error?: string };
+          if (errDoc.error) msg = errDoc.error;
+        } catch {
+          // keep status message
+        }
+        setSplit(null);
+        setSplitError(msg);
       }
       if (boxRes.ok) {
         const bx = (await boxRes.json()) as BoxesSummaryResponse;
-        if (bx.ok) setBoxesSummary(bx);
+        setBoxesSummary(bx.ok ? bx : null);
+      } else {
+        setBoxesSummary(null);
       }
       if (engRes.ok) {
         const eg = (await engRes.json()) as { ok?: boolean; engines?: DetectorEngineOption[] };
-        if (eg.ok && eg.engines) setEngines(eg.engines);
+        if (eg.ok && eg.engines) {
+          setEngines(eg.engines);
+          setDetectorEngine((cur) => {
+            if (eg.engines!.some((e) => e.id === cur && e.available)) return cur;
+            const firstAvail = eg.engines!.find((e) => e.available);
+            return firstAvail ? firstAvail.id : cur;
+          });
+        }
       }
       if (modRes.ok) {
         const md = (await modRes.json()) as { ok?: boolean; models?: CustomModelRecord[] };
@@ -202,15 +222,52 @@ export function TrainStudioPanel({
 
   useEffect(() => {
     setModelName(`${projectId}-${studyId}`);
+    setSplit(null);
+    setSplitError(null);
+    setBoxesSummary(null);
     void refreshData();
   }, [projectId, studyId, refreshData]);
 
-  // Poll active job progress smoothly until terminal state
+  // Apply instant Hub WS/SSE `trainer.*` push events immediately (zero lag!)
   useEffect(() => {
-    if (!activeJob || activeJob.status !== "running") return;
+    const ev = tracker.latestTrainerEvent;
+    if (!ev || !ev.jobId) return;
+    setActiveJob((prev) => {
+      if (prev && prev.jobId !== ev.jobId && prev.status === "running") return prev;
+      const status: TrainerJobSummary["status"] =
+        ev.type === "trainer.completed"
+          ? "completed"
+          : ev.type === "trainer.failed"
+            ? "failed"
+            : ev.type === "trainer.cancelled"
+              ? "cancelled"
+              : "running";
+      return {
+        jobId: ev.jobId!,
+        kind: ev.kind ?? prev?.kind ?? "temporal",
+        status,
+        progress: typeof ev.progress === "number" ? ev.progress : status === "completed" ? 1 : (prev?.progress ?? 0),
+        epoch: typeof ev.epoch === "number" ? ev.epoch : (prev?.epoch ?? 0),
+        totalEpochs: typeof ev.totalEpochs === "number" ? ev.totalEpochs : (prev?.totalEpochs ?? 0),
+        loss: ev.loss !== undefined ? ev.loss : (prev?.loss ?? null),
+        valF1: ev.valF1 !== undefined ? ev.valF1 : (prev?.valF1 ?? null),
+        valAcc: ev.valAcc !== undefined ? ev.valAcc : (prev?.valAcc ?? null),
+        error: ev.error ?? (status === "running" ? null : prev?.error ?? null),
+        result: (ev.result as TrainerJobSummary["result"]) ?? prev?.result ?? null,
+      };
+    });
+    if (ev.type === "trainer.completed" || ev.type === "trainer.failed" || ev.type === "trainer.cancelled") {
+      void refreshData();
+    }
+  }, [tracker.latestTrainerEvent, refreshData]);
+
+  // Calm safety-net fallback poll ONLY while a job is running (keyed on jobId + status, never torn down on ticks)
+  const runningJobId = activeJob?.status === "running" ? activeJob.jobId : null;
+  useEffect(() => {
+    if (!runningJobId) return;
     const timer = window.setInterval(async () => {
       try {
-        const res = await fetch(`${base}/api/trainer/jobs/${encodeURIComponent(activeJob.jobId)}`, {
+        const res = await fetch(`${base}/api/trainer/jobs/${encodeURIComponent(runningJobId)}`, {
           cache: "no-store",
         });
         if (!res.ok) return;
@@ -224,9 +281,9 @@ export function TrainStudioPanel({
       } catch {
         // ignore transient poll errors
       }
-    }, 650);
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [activeJob, base, refreshData]);
+  }, [runningJobId, base, refreshData]);
 
   const handleStartTemporalTrain = async () => {
     setError(null);
@@ -343,6 +400,42 @@ export function TrainStudioPanel({
     }
   };
 
+  const handleDownloadExportZip = async (fmt: "coco" | "yolo") => {
+    setError(null);
+    setNotice(null);
+    setBusyAction(`export:${fmt}`);
+    try {
+      const res = await fetch(`${base}/api/trainer/studies/${studyPath}/export?format=${fmt}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let msg = `Export failed (HTTP ${res.status})`;
+        try {
+          const errBody = (await res.json()) as { error?: string };
+          if (errBody.error) msg = errBody.error;
+        } catch {
+          // keep status message
+        }
+        setError(msg);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${projectId}-${studyId}-${fmt}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Downloaded ${fmt.toUpperCase()} dataset zip.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Dataset export failed");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleImportOnnx = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!importFile) {
@@ -353,29 +446,23 @@ export function TrainStudioPanel({
       .split(/[,;\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (cleanClasses.length === 0) {
-      setError("Enter comma-separated class names matching the ONNX model.");
-      return;
-    }
     setError(null);
     setNotice(null);
     setBusyAction("import");
     try {
-      const buf = await importFile.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      const onnxBase64 = btoa(bin);
-      const res = await fetch(`${base}/api/trainer/models/import`, {
+      const qs = new URLSearchParams({
+        projectId,
+        modelName: importName.trim() || importFile.name.replace(/\.onnx$/i, ""),
+        outputFormat: importFormat,
+        ...(cleanClasses.length > 0 ? { classes: cleanClasses.join(",") } : {}),
+      });
+      const res = await fetch(`${base}/api/trainer/models/import?${qs.toString()}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-SpatialTracker": "control" },
-        body: JSON.stringify({
-          projectId,
-          modelName: importName.trim() || importFile.name.replace(/\.onnx$/i, ""),
-          classes: cleanClasses,
-          outputFormat: importFormat,
-          onnxBase64,
-        }),
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-SpatialTracker": "control",
+        },
+        body: importFile,
       });
       const body = (await res.json()) as { ok?: boolean; modelId?: string; error?: string };
       if (!res.ok || !body.ok) {
@@ -410,15 +497,26 @@ export function TrainStudioPanel({
     }
   };
 
-  const handlePromote = async (modelId: string, allowExploratory = false) => {
+  const handlePromote = async (model: CustomModelRecord) => {
     setError(null);
     setNotice(null);
-    setBusyAction(`promote:${modelId}`);
+    if (!model.promotable && !allowExploratoryPromote) {
+      setError(
+        "This model is exploratory (missing locked VALID held-out gold). Check 'Allow exploratory promote' below to override.",
+      );
+      return;
+    }
+    setBusyAction(`promote:${model.id}`);
     try {
-      const res = await fetch(`${base}/api/trainer/models/${encodeURIComponent(modelId)}/promote`, {
+      const targetProj = tracker.projects.find((p) => p.id === projectId);
+      const res = await fetch(`${base}/api/trainer/models/${encodeURIComponent(model.id)}/promote`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-SpatialTracker": "control" },
-        body: JSON.stringify({ projectId, allowExploratory }),
+        body: JSON.stringify({
+          projectId,
+          allowExploratory: !model.promotable && allowExploratoryPromote,
+          ...(targetProj?.bundledHash ? { expectedBundledHash: targetProj.bundledHash } : {}),
+        }),
       });
       const body = (await res.json()) as { ok?: boolean; publicUrl?: string; error?: string };
       if (!res.ok || !body.ok) {
@@ -741,18 +839,22 @@ export function TrainStudioPanel({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <a
-                    href={`${base}/api/trainer/studies/${studyPath}/export?format=coco`}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10"
+                  <button
+                    type="button"
+                    disabled={busyAction === "export:coco"}
+                    onClick={() => void handleDownloadExportZip("coco")}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-50"
                   >
                     <Download size={10} /> COCO Zip
-                  </a>
-                  <a
-                    href={`${base}/api/trainer/studies/${studyPath}/export?format=yolo`}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10"
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction === "export:yolo"}
+                    onClick={() => void handleDownloadExportZip("yolo")}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-50"
                   >
                     <Download size={10} /> YOLO Zip
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setImportOpen((v) => !v)}
@@ -849,8 +951,21 @@ export function TrainStudioPanel({
       {/* Step 4 & 5: Trained Models Scoreboard & Promote */}
       {models.length > 0 && (
         <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">
-            4 &amp; 5. Trained &amp; Imported Models ({models.length})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">
+              4 &amp; 5. Trained &amp; Imported Models ({models.length})
+            </div>
+            {models.some((m) => !m.promotable) && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-amber-200/80">
+                <input
+                  type="checkbox"
+                  checked={allowExploratoryPromote}
+                  onChange={(e) => setAllowExploratoryPromote(e.target.checked)}
+                  className="rounded border-amber-400/50 bg-black/50 accent-amber-400"
+                />
+                Allow exploratory promote (unverified gold)
+              </label>
+            )}
           </div>
           {models.map((m) => {
             const kb =
@@ -889,7 +1004,7 @@ export function TrainStudioPanel({
                   {onTestInSandbox && (
                     <button
                       type="button"
-                      onClick={onTestInSandbox}
+                      onClick={() => onTestInSandbox(m.id, m.kind)}
                       className="rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[10.5px] text-white/80 hover:bg-white/10"
                     >
                       Test in Sandbox
@@ -897,12 +1012,21 @@ export function TrainStudioPanel({
                   )}
                   <button
                     type="button"
-                    disabled={busyAction === `promote:${m.id}`}
-                    onClick={() => void handlePromote(m.id, !m.promotable)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-[#05080D] hover:bg-emerald-300 disabled:opacity-45"
+                    disabled={busyAction === `promote:${m.id}` || (!m.promotable && !allowExploratoryPromote)}
+                    onClick={() => void handlePromote(m)}
+                    title={
+                      !m.promotable && !allowExploratoryPromote
+                        ? "Lock VALID held-out gold or enable 'Allow exploratory promote'"
+                        : "Copy ONNX + meta into project repo and update defaults"
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                      m.promotable
+                        ? "bg-emerald-400 text-[#05080D] hover:bg-emerald-300"
+                        : "bg-amber-400 text-[#05080D] hover:bg-amber-300"
+                    }`}
                   >
                     <Rocket size={11} />
-                    Promote to Project
+                    {m.promotable ? "Promote to Project" : "Promote (Exploratory)"}
                   </button>
                   <button
                     type="button"

@@ -394,9 +394,68 @@ console.log(JSON.stringify(out));
                 st, mlist = req("GET", "/api/trainer/models?projectId=demo-app")
                 self.assertEqual(st, 200)
                 self.assertTrue(any(m["id"] == "custom-temporal:subproc-snap" for m in mlist["models"]))
+
+                # Verify post-landmark temporal sidecar runs after Stage-1 landmarks and feeds OSC signals!
+                from router.osc_publisher import extract_raw_signals_from_frame
+
+                fake_patch = {
+                    "hands": [
+                        {
+                            "handedness": "Right",
+                            "landmarks": [{"x": 0.5, "y": 0.5, "z": 0.0} for _ in range(21)],
+                            "pinchRatio": 0.12,
+                            "palmFacing": 0.9,
+                        }
+                    ],
+                    "activeEngines": {"hands": "backend:apple-vision-hands"},
+                    "timingsMs": {},
+                }
+                _router._run_post_landmark_temporals(
+                    fake_patch,
+                    model_params={"custom-temporal:subproc-snap": {"enabled": True}},
+                )
+                co = (fake_patch.get("customOutputs") or {}).get("custom-temporal:subproc-snap")
+                self.assertIsNotNone(co)
+                self.assertEqual(co["engineId"], "custom-temporal:subproc-snap")
+                self.assertIsInstance(co.get("scalar"), float)
+                self.assertIn("raw", co)
+
+                osc_sigs = extract_raw_signals_from_frame(fake_patch)
+                self.assertIn("custom.subproc-snap.confidence", osc_sigs)
+                self.assertIn("custom.subproc-snap.active", osc_sigs)
+                self.assertIn("custom.subproc-snap.eventSeq", osc_sigs)
             finally:
                 shutdown()
                 server.server_close()
+
+    def test_temporal_trainer_timeline_json_fallback_labeling(self) -> None:
+        from trainer.temporal_trainer import _collect_classes, _label_frames_for_clip
+
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td) / "clip-tl"
+            cdir.mkdir()
+            (cdir / "timeline.json").write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {"kind": "snap", "startSec": 0.5, "endSec": 1.2},
+                            {"label": "wave", "start": 2.0, "end": 2.6},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            classes = _collect_classes([cdir])
+            self.assertEqual(classes, ["idle", "snap", "wave"])
+            c2i = {c: i for i, c in enumerate(classes)}
+            frames = [
+                {"videoTimeSec": 0.1},
+                {"videoTimeSec": 0.8},
+                {"videoTimeSec": 2.2},
+            ]
+            labels, usable = _label_frames_for_clip(cdir, frames, c2i)
+            self.assertEqual(labels, [0, 1, 2])
+            self.assertEqual(usable, [True, True, True])
 
 
 if __name__ == "__main__":

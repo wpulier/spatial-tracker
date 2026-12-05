@@ -91,16 +91,18 @@ export type HubControlEvent =
       updatedAtMs?: number;
     }
   | {
-      type: "trainer.started" | "trainer.progress" | "trainer.completed" | "trainer.failed";
+      type: "trainer.started" | "trainer.progress" | "trainer.completed" | "trainer.failed" | "trainer.cancelled";
       jobId?: string;
       kind?: string;
       projectId?: string;
+      phase?: string;
       progress?: number;
       epoch?: number;
       totalEpochs?: number;
       loss?: number | null;
       valF1?: number | null;
       valAcc?: number | null;
+      modelId?: string;
       result?: Record<string, unknown>;
       error?: string;
       updatedAtMs?: number;

@@ -241,6 +241,7 @@ class TrainerHttpApi:
                     "stride": int(body.get("stride") or 2),
                     "epochs": int(body.get("epochs") or 25),
                     "batchSize": int(body.get("batchSize") or 32),
+                    **({"learningRate": float(body["learningRate"])} if isinstance(body.get("learningRate"), (int, float)) else {}),
                 },
             )
             handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
@@ -325,11 +326,19 @@ class TrainerHttpApi:
                 classes = [str(c).strip() for c in classes_raw if str(c).strip()]
             else:
                 classes = []
-            raw_b64 = str(body.get("onnxBase64") or "").strip()
-            if "," in raw_b64 and raw_b64.startswith("data:"):
-                raw_b64 = raw_b64.split(",", 1)[1]
+            raw_bytes = body.get("_rawOnnxBytes")
+            if isinstance(raw_bytes, (bytes, bytearray)):
+                onnx_bytes = bytes(raw_bytes)
+            else:
+                raw_b64 = str(body.get("onnxBase64") or "").strip()
+                if "," in raw_b64 and raw_b64.startswith("data:"):
+                    raw_b64 = raw_b64.split(",", 1)[1]
+                try:
+                    onnx_bytes = base64.b64decode(raw_b64, validate=True)
+                except Exception as exc:
+                    handler._send_json({"ok": False, "error": f"Invalid onnxBase64: {exc}"}, HTTPStatus.BAD_REQUEST)
+                    return True
             try:
-                onnx_bytes = base64.b64decode(raw_b64, validate=True)
                 res = import_external_onnx_detector(
                     onnx_bytes=onnx_bytes,
                     model_name=model_name,
@@ -407,21 +416,25 @@ class TrainerHttpApi:
         if not onnx_src.is_file():
             return {"ok": False, "status": 404, "error": f"ONNX file missing: {onnx_src}"}
 
-        slug = str(entry.get("slug") or model_id.split(":")[-1])
+        from trainer.exemplar_packs import sanitize_slug
+
+        slug = sanitize_slug(str(entry.get("slug") or model_id.split(":")[-1]), "custom-model")
         dest_dir = (repo_root / "public" / "tracker-models").resolve()
         try:
             dest_dir.relative_to(repo_root)
         except ValueError:
             return {"ok": False, "status": 400, "error": "Invalid public/tracker-models destination"}
-        dest_dir.mkdir(parents=True, exist_ok=True)
 
-        onnx_dest = dest_dir / f"{slug}.onnx"
-        shutil.copy2(onnx_src, onnx_dest)
-        meta_dest = dest_dir / f"{slug}.meta.json"
-        if meta_src.is_file():
-            shutil.copy2(meta_src, meta_dest)
+        onnx_dest = (dest_dir / f"{slug}.onnx").resolve()
+        meta_dest = (dest_dir / f"{slug}.meta.json").resolve()
+        try:
+            onnx_dest.relative_to(dest_dir)
+            meta_dest.relative_to(dest_dir)
+        except ValueError:
+            return {"ok": False, "status": 400, "error": "Invalid model artifact filename"}
 
-        # Also wire project defaults if defaultsPath is configured (409-safe!)
+        # Write project defaults FIRST (409-safe!) so a 409 Conflict never leaves untracked
+        # `.onnx` files copied into `<repo>/public/tracker-models/`!
         write_res = None
         if project.get("defaultsPath"):
             rel_bundle = f"/tracker-models/{slug}.onnx"
@@ -431,14 +444,21 @@ class TrainerHttpApi:
                 "bundleUrl": rel_bundle,
                 "metaUrl": f"/tracker-models/{slug}.meta.json",
                 "kind": entry.get("kind"),
+                "classes": list(entry.get("classes") or []),
+                **({"enabled": True} if entry.get("kind") == "custom-temporal" else {}),
                 **({"featureProfile": entry.get("featureProfile")} if entry.get("featureProfile") else {}),
-                **({"outputFormat": entry.get("outputFormat"), "inputSize": entry.get("inputSize")} if entry.get("outputFormat") else {}),
+                **({"inputSize": entry.get("inputSize")} if entry.get("inputSize") else {}),
+                **({"outputFormat": entry.get("outputFormat")} if entry.get("outputFormat") else {}),
             }
             patch: dict[str, Any] = {
                 "modelParamOverrides": mp_over,
                 "calibrationOverrides": cal_over,
             }
-            if entry.get("kind") == "custom-detector":
+            if entry.get("kind") in ("custom-detector", "custom-fewshot"):
+                cats = list(project.get("categories") or ["hands"])
+                if "objects" not in cats:
+                    cats.append("objects")
+                    patch["categories"] = cats
                 mod_over = dict(project.get("modelOverrides") or {})
                 mod_over["objects"] = model_id
                 patch["modelOverrides"] = mod_over
@@ -452,6 +472,11 @@ class TrainerHttpApi:
             )
             if write_res.get("conflict"):
                 return write_res
+
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(onnx_src, onnx_dest)
+        if meta_src.is_file():
+            shutil.copy2(meta_src, meta_dest)
 
         return {
             "ok": True,

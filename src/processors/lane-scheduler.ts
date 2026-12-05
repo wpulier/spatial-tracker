@@ -10,6 +10,7 @@ import {
   type SpatialTrackerConfig,
 } from "../protocol";
 import { getModelById } from "../core/registry";
+import { isBackendEngineId } from "../core/engine-id";
 import {
   getModelUpstreamRequirements,
   getPreferredInputWidthForModel,
@@ -124,7 +125,7 @@ function classifySingleCategory(
   engineId: string,
   extraCatalog?: readonly RouterEngineDescriptor[],
 ): { lane: BackendLaneId; task: string } | null {
-  if (!engineId.startsWith("backend:")) return null;
+  if (!isBackendEngineId(engineId)) return null;
   if (NON_VIDEO_POLL_BACKEND_IDS.has(engineId)) return null;
 
   // Dynamic plugin metadata check first (handles custom categories & self-describing models!)
@@ -252,7 +253,7 @@ export function classifyBackendLane(
   engineId: string,
   extraCatalog?: readonly RouterEngineDescriptor[],
 ): BackendLaneId | null {
-  if (cat === "subjects" && engineId.startsWith("backend:")) return "fast";
+  if (cat === "subjects" && isBackendEngineId(engineId)) return "fast";
   return classifySingleCategory(cat, engineId, extraCatalog)?.lane ?? null;
 }
 
@@ -318,7 +319,7 @@ export function classifyBackendTasksByLane(
         ? "backend:opencv-clahe-gamma"
         : slot?.primaryEngineId ?? "";
 
-    if (!engId.startsWith("backend:")) continue;
+    if (!isBackendEngineId(engId)) continue;
     if (opts?.excludeNativeAneEngines && NATIVE_ANE_ENGINE_TO_TASK[engId]) {
       continue;
     }
@@ -344,7 +345,7 @@ export function classifyBackendTasksByLane(
 
   if (
     opts?.ghostHandsBackendEngineId &&
-    opts.ghostHandsBackendEngineId.startsWith("backend:") &&
+    isBackendEngineId(opts.ghostHandsBackendEngineId) &&
     !plans.fast.modalities.includes("hands") &&
     !plans.medium.modalities.includes("hands")
   ) {
@@ -362,7 +363,7 @@ export function classifyBackendTasksByLane(
 
   if (
     (cfg.router.subjects?.enabled || opts?.gatedWakeCategories?.has("subjects")) &&
-    cfg.router.subjects?.primaryEngineId?.startsWith("backend:") &&
+    isBackendEngineId(cfg.router.subjects?.primaryEngineId) &&
     !opts?.excludeCategories?.has("subjects") &&
     !opts?.gatedSleepCategories?.has("subjects")
   ) {
@@ -371,7 +372,7 @@ export function classifyBackendTasksByLane(
     const anyUpstreamActive = Boolean(
       req?.satisfiedByCategories.some((upCat) => {
         const s = cfg.router[upCat];
-        return Boolean(s?.enabled && s.primaryEngineId.startsWith("backend:"));
+        return Boolean(s?.enabled && isBackendEngineId(s.primaryEngineId));
       }),
     );
 
@@ -379,7 +380,7 @@ export function classifyBackendTasksByLane(
       for (const helper of req.backendHelpers) {
         // Never overwrite an explicitly user-enabled category or already-scheduled engine
         const userSlot = cfg.router[helper.category];
-        if (userSlot?.enabled && userSlot.primaryEngineId.startsWith("backend:")) continue;
+        if (userSlot?.enabled && isBackendEngineId(userSlot.primaryEngineId)) continue;
 
         let chosenEng = helper.engineId;
         let chosenTask = helper.task;
@@ -528,6 +529,10 @@ export interface MergedBackendSnapshot {
 export class BackendModalityCache {
   private epochs: Record<string, number> = {};
   private slots: Record<string, ModalityCacheSlot> = {};
+  private customOutputSlots: Record<
+    string,
+    { output: CustomCategoryOutput; atMs: number; ttlMs: number; latencyMs?: number }
+  > = {};
 
   constructor() {
     for (const m of ALL_MODALITIES) {
@@ -556,6 +561,7 @@ export class BackendModalityCache {
       this.epochs[k] = (this.epochs[k] ?? 0) + 1;
     }
     this.slots = {};
+    this.customOutputSlots = {};
   }
 
   snapshotEpochs(categories: readonly CategoryId[]): Record<string, number> {
@@ -758,6 +764,20 @@ export class BackendModalityCache {
         primarySubjectId: res.primarySubjectId,
       };
     }
+
+    // Preserve ALL sidecar `res.customOutputs` entries (e.g. `custom-temporal:*`, `custom-fewshot:*`)
+    // even when they ride alongside built-in categories like `hands`, `pose`, `face`, or `objects`!
+    if (res.customOutputs && typeof res.customOutputs === "object") {
+      for (const [cid, co] of Object.entries(res.customOutputs)) {
+        if (!cid || !co) continue;
+        this.customOutputSlots[cid] = {
+          output: co,
+          atMs: nowMs,
+          ttlMs: Math.max(ttlMs, 1500),
+          latencyMs: typeof allTimings[cid] === "number" ? allTimings[cid] : undefined,
+        };
+      }
+    }
   }
 
   buildMergedSnapshot(
@@ -887,6 +907,18 @@ export class BackendModalityCache {
             out.customOutputs = { ...(out.customOutputs ?? {}), [cat]: s.customOutput };
           }
           break;
+      }
+    }
+
+    for (const [cid, slot] of Object.entries(this.customOutputSlots)) {
+      if (nowMs - slot.atMs > slot.ttlMs) {
+        delete this.customOutputSlots[cid];
+        continue;
+      }
+      hasAny = true;
+      out.customOutputs = { ...(out.customOutputs ?? {}), [cid]: slot.output };
+      if (typeof slot.latencyMs === "number") {
+        out.timingsMs[cid] = slot.latencyMs;
       }
     }
 
