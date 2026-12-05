@@ -1947,6 +1947,26 @@ export interface SpatialCalibrationConfig {
    * the grab drops mid-pinch. Gesture engine only (tape-replayable). See docs/REPLAY_FIDELITY.md.
    */
   pointingNeedsStraightFinger?: boolean;
+  /**
+   * Shared pinch select + drag: anchor the pinch-to-drag clutch deadzone on palm translation
+   * instead of fingertip pointer movement, and don't start a new drag while fingers are already
+   * snapping open to release. Off (default): fingertip curl during a quick pinch moves past the
+   * 1.5% clutch and turns clicks into pans. Gesture engine only (tape-replayable).
+   */
+  palmAnchoredDragClutch?: boolean;
+  /**
+   * Post-release aim cursor: keep the passive aim reticle live through release cooldown (without
+   * unlocking action re-triggers), transition non-tap releases straight to aim, and close the
+   * pinch-exit-to-index-point gap so relaxed open fingers return immediately to the cursor.
+   * Gesture engine only (tape-replayable).
+   */
+  immediateAimAfterRelease?: boolean;
+  /**
+   * Two-hand-visible 1-hand routing: never switch single-hand focus to a secondary hand just
+   * because it is curled like a fist when fist isn't bound to any enabled channel, and prefer an
+   * actively aiming hand over an idle resting hand. Gesture engine only (tape-replayable).
+   */
+  ignoreUnboundFistHandSwitch?: boolean;
 }
 
 export interface SpatialTrackerConfig {
