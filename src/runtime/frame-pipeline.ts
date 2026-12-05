@@ -331,6 +331,7 @@ export class SpatialRuntimePipeline {
   private lastAcousticPostMs = 0;
   private latestGrounding: SpatialFrame["grounding"] = null;
   private latestScene3d: SpatialFrame["scene3d"] = null;
+  private latestSemantics: SpatialFrame["semantics"] = null;
   private latestBackendAcoustic: { acoustic: NonNullable<SpatialFrame["acoustic"]>; atMs: number; latencyMs: number } | null = null;
   private fpsCounter = { frames: 0, sinceMs: 0, fps: 0 };
 
@@ -362,6 +363,10 @@ export class SpatialRuntimePipeline {
 
   public clearLaneErrors(): void {
     this.laneErrors.clear();
+  }
+
+  public setSemanticsResult(result: SpatialFrame["semantics"]): void {
+    this.latestSemantics = result;
   }
 
   /**
@@ -948,6 +953,7 @@ export class SpatialRuntimePipeline {
     this.latestBackendAcoustic = null;
     this.latestGrounding = null;
     this.latestScene3d = null;
+    this.latestSemantics = null;
     this.lastRoutingStateSig = "";
     this.gestureEngine.reset();
     this.ghostGestureEngine.reset();
@@ -1106,6 +1112,7 @@ export class SpatialRuntimePipeline {
       excludeNativeAneEngines: opts?.excludeNativeAneEngines,
       excludeCategories: opts?.excludeCategories,
       gatedSleepCategories: this.getGatedSleepCategories(nowMs),
+      gatedWakeCategories: this.getGatedWakeCategories(nowMs),
       extraCatalog: this.callbacks.getAllEngines(),
       availableBackendIds,
     });
@@ -1603,6 +1610,20 @@ export class SpatialRuntimePipeline {
       }
     }
     return sleeping;
+  }
+
+  /**
+   * Returns the set of modalities currently woken by a Spatial Recipe `enableModalities` gate
+   * within their active keep-alive window.
+   */
+  public getGatedWakeCategories(nowMs: number): Set<CategoryId> {
+    const woken = new Set<CategoryId>();
+    for (const [cat, wakeUntil] of this.gatedWakeUntilMs.entries()) {
+      if (nowMs < wakeUntil) {
+        woken.add(cat);
+      }
+    }
+    return woken;
   }
 
   /**
@@ -2491,6 +2512,8 @@ export class SpatialRuntimePipeline {
       }
     }
 
+    const gatedSleepCats = this.getGatedSleepCategories(nowMs);
+    const gatedWakeCats = this.getGatedWakeCategories(nowMs);
     const browserRes = this.browserRouter?.processFrame({
       source: sourceEl,
       timestampMs: nowMs,
@@ -2501,6 +2524,8 @@ export class SpatialRuntimePipeline {
       requestedSignals: this.requestedSignals,
       externalHands: backendSource?.hands,
       externalFace: backendSource?.face,
+      gatedSleepCategories: gatedSleepCats,
+      gatedWakeCategories: gatedWakeCats,
     });
     if (browserRes?.binaryFields && browserRes.binaryFields.length > 0) {
       this.channel.getFieldBank().putMany(
@@ -2513,45 +2538,52 @@ export class SpatialRuntimePipeline {
       );
     }
 
+    const isCatActive = (cat: CategoryId): boolean =>
+      Boolean(cfg.router[cat]?.enabled || gatedWakeCats.has(cat));
     const backendEnginesMap = (backendSource?.activeEngines ?? {}) as Record<string, string | undefined>;
     const pickBackend = (cat: CategoryId): boolean => {
       const slot = cfg.router[cat];
-      if (!slot?.enabled || !backendSource) return false;
-      if (slot.primaryEngineId.startsWith("browser:")) return false;
+      if ((!slot?.enabled && !gatedWakeCats.has(cat)) || !backendSource) return false;
+      if (slot?.primaryEngineId.startsWith("browser:")) return false;
       const bEng = backendEnginesMap[cat];
       if (!bEng) return false;
       return (
-        slot.primaryEngineId === "external:ingest" ||
-        bEng === slot.primaryEngineId ||
-        (slot.primaryEngineId === "backend:video-depth-anything" &&
+        slot?.primaryEngineId === "external:ingest" ||
+        bEng === slot?.primaryEngineId ||
+        (slot?.primaryEngineId === "backend:video-depth-anything" &&
           bEng === "backend:depth-anything-v2-onnx")
       );
     };
 
-    const rawHands = cfg.router.hands.enabled ? (pickBackend("hands") ? (backendSource!.hands ?? []) : (browserRes?.hands ?? [])) : [];
-    const rawFace = cfg.router.face.enabled ? (pickBackend("face") ? (backendSource!.face ?? null) : (browserRes?.face ?? null)) : null;
-    const rawFaces = cfg.router.face.enabled ? (pickBackend("face") ? (backendSource!.faces ?? (rawFace ? [rawFace] : [])) : (browserRes?.faces ?? (rawFace ? [rawFace] : []))) : [];
-    const rawPose = cfg.router.pose.enabled ? (pickBackend("pose") ? (backendSource!.pose ?? null) : (browserRes?.pose ?? null)) : null;
-    const rawPoses = cfg.router.pose.enabled ? (pickBackend("pose") ? (backendSource!.poses ?? (rawPose ? [rawPose] : [])) : (browserRes?.poses ?? (rawPose ? [rawPose] : []))) : [];
-    const depth = cfg.router.depth.enabled ? (pickBackend("depth") ? (backendSource?.depth ?? null) : (browserRes?.depth ?? null)) : null;
-    const edges = cfg.router.geometry.enabled ? (pickBackend("geometry") ? (backendSource!.edges ?? null) : (browserRes?.edges ?? null)) : null;
-    const lines = cfg.router.geometry.enabled ? (pickBackend("geometry") ? (backendSource!.lines ?? []) : (browserRes?.lines ?? [])) : [];
-    const segmentation = cfg.router.segmentation.enabled ? (pickBackend("segmentation") ? (backendSource!.segmentation ?? null) : (browserRes?.segmentation ?? null)) : null;
-    const instanceMasks = cfg.router.segmentation.enabled || cfg.router.objects.enabled ? (backendSource?.instanceMasks ?? null) : null;
-    const normals = cfg.router.depth.enabled || cfg.router.geometry.enabled ? (backendSource?.normals ?? browserRes?.normals ?? null) : null;
-    const bodyParts = cfg.router.segmentation.enabled ? (backendSource?.bodyParts ?? null) : null;
-    const objects = cfg.router.objects.enabled ? (backendSource?.objects ?? []) : [];
-    const semantics = cfg.router.semantics.enabled || cfg.router.objects.enabled ? (backendSource?.semantics ?? null) : null;
+    const rawHands = isCatActive("hands") ? (pickBackend("hands") ? (backendSource!.hands ?? []) : (browserRes?.hands ?? [])) : [];
+    const rawFace = isCatActive("face") ? (pickBackend("face") ? (backendSource!.face ?? null) : (browserRes?.face ?? null)) : null;
+    const rawFaces = isCatActive("face") ? (pickBackend("face") ? (backendSource!.faces ?? (rawFace ? [rawFace] : [])) : (browserRes?.faces ?? (rawFace ? [rawFace] : []))) : [];
+    const rawPose = isCatActive("pose") ? (pickBackend("pose") ? (backendSource!.pose ?? null) : (browserRes?.pose ?? null)) : null;
+    const rawPoses = isCatActive("pose") ? (pickBackend("pose") ? (backendSource!.poses ?? (rawPose ? [rawPose] : [])) : (browserRes?.poses ?? (rawPose ? [rawPose] : []))) : [];
+    const depth = isCatActive("depth") ? (pickBackend("depth") ? (backendSource?.depth ?? null) : (browserRes?.depth ?? null)) : null;
+    const edges = isCatActive("geometry") ? (pickBackend("geometry") ? (backendSource!.edges ?? null) : (browserRes?.edges ?? null)) : null;
+    const lines = isCatActive("geometry") ? (pickBackend("geometry") ? (backendSource!.lines ?? []) : (browserRes?.lines ?? [])) : [];
+    const segmentation = isCatActive("segmentation") ? (pickBackend("segmentation") ? (backendSource!.segmentation ?? null) : (browserRes?.segmentation ?? null)) : null;
+    const instanceMasks = isCatActive("segmentation") || isCatActive("objects") ? (backendSource?.instanceMasks ?? null) : null;
+    const normals = isCatActive("depth") || isCatActive("geometry") ? (backendSource?.normals ?? browserRes?.normals ?? null) : null;
+    const bodyParts = isCatActive("segmentation") ? (backendSource?.bodyParts ?? null) : null;
+    const objects = isCatActive("objects") ? (backendSource?.objects ?? []) : [];
+    const semantics =
+      isCatActive("semantics") || isCatActive("objects")
+        ? (backendSource?.semantics ?? this.latestSemantics ?? null)
+        : this.latestSemantics;
     const liveMic = this.sampleLiveMicAudio(rawFaces, nowMs, cfg);
-    const audio = liveMic ?? (cfg.router.audio.enabled ? (backendSource?.audio ?? null) : null);
+    const audio = liveMic ?? (isCatActive("audio") ? (backendSource?.audio ?? null) : null);
     const liveAcoustic = this.sampleLiveAcoustic(nowMs, cfg);
-    const acoustic = cfg.router.acoustic?.enabled ? (liveAcoustic ?? backendSource?.acoustic ?? browserRes?.acoustic ?? null) : null;
-    const affect = cfg.router.affect?.enabled ? (pickBackend("affect") ? (backendSource?.affect ?? null) : (browserRes?.affect ?? null)) : null;
-    const biometrics = cfg.router.biometrics?.enabled ? (pickBackend("biometrics") ? (backendSource?.biometrics ?? null) : (browserRes?.biometrics ?? null)) : null;
-    const optics = cfg.router.optics?.enabled ? (pickBackend("optics") ? (backendSource?.optics ?? null) : (browserRes?.optics ?? null)) : null;
-    const pointTrack = cfg.router.pointTrack?.enabled ? (pickBackend("pointTrack") ? (backendSource?.pointTrack ?? null) : (browserRes?.pointTrack ?? null)) : null;
-    const grounding = cfg.router.grounding?.enabled ? (this.latestGrounding ?? (pickBackend("grounding") ? (backendSource?.grounding ?? null) : (browserRes?.grounding ?? null))) : null;
-    const scene3d = cfg.router.scene3d?.enabled ? (this.latestScene3d ?? backendSource?.scene3d ?? null) : null;
+    const acoustic = isCatActive("acoustic") ? (liveAcoustic ?? backendSource?.acoustic ?? browserRes?.acoustic ?? null) : null;
+    const affect = isCatActive("affect") ? (pickBackend("affect") ? (backendSource?.affect ?? null) : (browserRes?.affect ?? null)) : null;
+    const biometrics = isCatActive("biometrics") ? (pickBackend("biometrics") ? (backendSource?.biometrics ?? null) : (browserRes?.biometrics ?? null)) : null;
+    const optics = isCatActive("optics") ? (pickBackend("optics") ? (backendSource?.optics ?? null) : (browserRes?.optics ?? null)) : null;
+    const pointTrack = isCatActive("pointTrack") ? (pickBackend("pointTrack") ? (backendSource?.pointTrack ?? null) : (browserRes?.pointTrack ?? null)) : null;
+    const grounding = isCatActive("grounding")
+      ? (this.latestGrounding ?? (pickBackend("grounding") ? (backendSource?.grounding ?? null) : (browserRes?.grounding ?? null)))
+      : this.latestGrounding;
+    const scene3d = isCatActive("scene3d") ? (this.latestScene3d ?? backendSource?.scene3d ?? null) : this.latestScene3d;
     const wildlifeDocs = cfg.router.wildlifeDocs?.enabled ? (backendSource?.wildlifeDocs ?? null) : null;
     const calibration3d = cfg.router.geometry.enabled ? (backendSource?.calibration3d ?? null) : null;
     const preprocess = cfg.router.preprocess.enabled || cfg.calibration.darkRoomBoost ? (backendSource?.preprocess ?? browserRes?.preprocess ?? null) : null;
@@ -2647,6 +2679,7 @@ export class SpatialRuntimePipeline {
       catalog: allEngines,
       backendOnline: serviceOnline,
       backendAvailableIds: availIds,
+      gatedSleepCategories: gatedSleepCats,
     });
 
     const motionFlow = cfg.router.motion.enabled ? (backendInfer?.motionFlow ?? (sseFresh ? sseFrame!.motionFlow : null)) : null;

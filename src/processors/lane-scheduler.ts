@@ -270,6 +270,8 @@ export function classifyBackendTasksByLane(
     excludeCategories?: ReadonlySet<CategoryId>;
     /** Modalities currently sleeping at 0% GPU because a Spatial Recipe gate hasn't woken them */
     gatedSleepCategories?: ReadonlySet<CategoryId>;
+    /** Modalities temporarily woken by a Spatial Recipe `enableModalities` gate (even if slot starts OFF) */
+    gatedWakeCategories?: ReadonlySet<CategoryId>;
     extraCatalog?: readonly RouterEngineDescriptor[];
     availableBackendIds?: ReadonlySet<string>;
   },
@@ -308,7 +310,8 @@ export function classifyBackendTasksByLane(
     if (opts?.gatedSleepCategories?.has(cat)) continue;
     const slot = cfg.router[cat];
     const forcePreprocess = cat === "preprocess" && cfg.calibration.darkRoomBoost;
-    if (!slot?.enabled && !forcePreprocess) continue;
+    const gateWoken = Boolean(opts?.gatedWakeCategories?.has(cat));
+    if (!slot?.enabled && !forcePreprocess && !gateWoken) continue;
 
     const engId =
       forcePreprocess && !slot?.enabled
@@ -358,9 +361,10 @@ export function classifyBackendTasksByLane(
   const isBackendReady = (id: string) => !hasAvailFilter || opts!.availableBackendIds!.has(id);
 
   if (
-    cfg.router.subjects?.enabled &&
-    cfg.router.subjects.primaryEngineId.startsWith("backend:") &&
-    !opts?.excludeCategories?.has("subjects")
+    (cfg.router.subjects?.enabled || opts?.gatedWakeCategories?.has("subjects")) &&
+    cfg.router.subjects?.primaryEngineId?.startsWith("backend:") &&
+    !opts?.excludeCategories?.has("subjects") &&
+    !opts?.gatedSleepCategories?.has("subjects")
   ) {
     const subjEng = cfg.router.subjects.primaryEngineId;
     const req = getModelUpstreamRequirements("subjects", subjEng);

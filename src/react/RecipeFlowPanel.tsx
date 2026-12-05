@@ -1,16 +1,40 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, Pentagon, Plus, Trash2, Zap } from "lucide-react";
+import { Activity, Pentagon, Plus, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import {
   createEmptySpatialRecipe,
   type OnDemandGateTarget,
   type RouterGateRule,
   type SpatialProjectRecipe,
+  type SpatialRecipeSignalChain,
 } from "../core/spatial-recipe";
-import type { SpatialZoneState } from "../core/spatial-zones";
+import type {
+  SpatialZoneDefinition,
+  SpatialZoneState,
+  SpatialZoneTarget,
+} from "../core/spatial-zones";
 import type { CategoryId } from "../protocol";
 import { useSpatialTracker } from "./provider";
+
+const EDITABLE_ZONE_TARGETS: readonly SpatialZoneTarget[] = [
+  "hand-index",
+  "hand-palm",
+  "pose-wrist",
+  "face",
+  "object",
+];
+
+const WAKEABLE_MODALITIES: readonly CategoryId[] = [
+  "objects",
+  "depth",
+  "segmentation",
+  "pose",
+  "face",
+  "semantics",
+  "grounding",
+  "scene3d",
+];
 
 export interface RecipeFlowPanelProps {
   activeProjectId?: string | null;
@@ -33,9 +57,15 @@ export function RecipeFlowPanel({
   onToggleDrawZones,
 }: RecipeFlowPanelProps) {
   const tracker = useSpatialTracker();
-  const recipe: SpatialProjectRecipe = tracker.activeRecipe ?? createEmptySpatialRecipe();
+  const focusedProject = activeProjectId
+    ? (tracker.projects.find((p) => p.id === activeProjectId) ?? null)
+    : null;
+  const recipe: SpatialProjectRecipe =
+    (activeProjectId ? (focusedProject?.recipe ?? tracker.activeRecipe) : tracker.activeRecipe) ??
+    createEmptySpatialRecipe();
   const [liveZones, setLiveZones] = useState<Record<string, SpatialZoneState>>({});
   const [liveSignals, setLiveSignals] = useState<Record<string, number>>({});
+  const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
 
   // Throttled (~8Hz) subscription to live frame zones & recipe signals without 60Hz React churn
   useEffect(() => {
@@ -142,6 +172,30 @@ export function RecipeFlowPanel({
     });
   };
 
+  const updateZone = (zoneId: string, updater: (prev: SpatialZoneDefinition) => SpatialZoneDefinition) => {
+    commitRecipe({
+      ...recipe,
+      zones: recipe.zones.map((z) => (z.id === zoneId ? updater(z) : z)),
+    });
+  };
+
+  const updateGate = (ruleId: string, updater: (prev: RouterGateRule) => RouterGateRule) => {
+    commitRecipe({
+      ...recipe,
+      routerGates: recipe.routerGates.map((g) => (g.id === ruleId ? updater(g) : g)),
+    });
+  };
+
+  const updateChain = (
+    idx: number,
+    updater: (prev: SpatialRecipeSignalChain) => SpatialRecipeSignalChain,
+  ) => {
+    commitRecipe({
+      ...recipe,
+      signalChains: recipe.signalChains.map((c, i) => (i === idx ? updater(c) : c)),
+    });
+  };
+
   const totalItems =
     recipe.zones.length + recipe.signalChains.length + recipe.routerGates.length;
 
@@ -230,32 +284,156 @@ export function RecipeFlowPanel({
                   : `wake ${(g.then.enableModalities ?? []).join(", ")}`;
                 const zoneActive =
                   g.when.kind === "zone" && Boolean(liveZones[g.when.zoneId]?.inside);
+                const isEditing = editingItemKey === `gate:${g.id}`;
                 return (
                   <div
                     key={g.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
+                    className="rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-medium text-white">
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            zoneActive ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/25"
-                          }`}
-                        />
-                        <span className="truncate">{g.label}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-medium text-white">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              zoneActive ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/25"
+                            }`}
+                          />
+                          <span className="truncate">{g.label}</span>
+                        </div>
+                        <div className="truncate font-mono text-[9.5px] text-white/50">
+                          {whenText} → {thenText}
+                        </div>
                       </div>
-                      <div className="truncate font-mono text-[9.5px] text-white/50">
-                        {whenText} → {thenText}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit gate ${g.label}`}
+                          onClick={() => setEditingItemKey(isEditing ? null : `gate:${g.id}`)}
+                          className={`transition ${isEditing ? "text-emerald-300" : "text-white/35 hover:text-white"}`}
+                        >
+                          <SlidersHorizontal size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove gate ${g.label}`}
+                          onClick={() => removeGate(g.id)}
+                          className="text-white/35 hover:text-rose-300"
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Remove gate ${g.label}`}
-                      onClick={() => removeGate(g.id)}
-                      className="text-white/35 hover:text-rose-300"
-                    >
-                      <Trash2 size={11} />
-                    </button>
+                    {isEditing && (
+                      <div className="mt-2 space-y-1.5 border-t border-white/[0.07] pt-1.5 text-[10px]">
+                        <div className="grid grid-cols-2 gap-1">
+                          {g.when.kind === "zone" && (
+                            <select
+                              aria-label="Gate zone trigger"
+                              value={g.when.trigger}
+                              onChange={(e) =>
+                                updateGate(g.id, (prev) =>
+                                  prev.when.kind === "zone"
+                                    ? {
+                                        ...prev,
+                                        when: {
+                                          ...prev.when,
+                                          trigger: e.target.value as "inside" | "entered" | "dwell" | "crossed",
+                                        },
+                                      }
+                                    : prev,
+                                )
+                              }
+                              className="rounded border border-white/12 bg-black/60 px-1.5 py-0.5 text-white outline-none"
+                            >
+                              <option value="inside" className="bg-[#0B101B]">inside</option>
+                              <option value="entered" className="bg-[#0B101B]">entered</option>
+                              <option value="dwell" className="bg-[#0B101B]">dwell</option>
+                              <option value="crossed" className="bg-[#0B101B]">crossed</option>
+                            </select>
+                          )}
+                          <select
+                            aria-label="Gate action target"
+                            value={
+                              g.then.triggerOnDemand
+                                ? `ondemand:${g.then.triggerOnDemand}`
+                                : `wake:${g.then.enableModalities?.[0] ?? "objects"}`
+                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              updateGate(g.id, (prev) =>
+                                raw.startsWith("ondemand:")
+                                  ? {
+                                      ...prev,
+                                      then: {
+                                        ...prev.then,
+                                        enableModalities: undefined,
+                                        triggerOnDemand: raw.slice("ondemand:".length) as OnDemandGateTarget,
+                                      },
+                                    }
+                                  : {
+                                      ...prev,
+                                      then: {
+                                        ...prev.then,
+                                        triggerOnDemand: undefined,
+                                        enableModalities: [raw.slice("wake:".length) as CategoryId],
+                                      },
+                                    },
+                              );
+                            }}
+                            className="rounded border border-white/12 bg-black/60 px-1.5 py-0.5 text-white outline-none"
+                          >
+                            {WAKEABLE_MODALITIES.map((m) => (
+                              <option key={`wake:${m}`} value={`wake:${m}`} className="bg-[#0B101B]">
+                                wake {m}
+                              </option>
+                            ))}
+                            <option value="ondemand:vlm" className="bg-[#0B101B]">trigger VLM</option>
+                            <option value="ondemand:grounding" className="bg-[#0B101B]">trigger Grounding</option>
+                            <option value="ondemand:scene3d" className="bg-[#0B101B]">trigger Scene3D</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <label className="flex items-center justify-between gap-1 text-white/55">
+                            <span>keep(ms)</span>
+                            <input
+                              type="number"
+                              min={250}
+                              step={250}
+                              value={g.then.keepAliveMs ?? 3000}
+                              onChange={(e) =>
+                                updateGate(g.id, (prev) => ({
+                                  ...prev,
+                                  then: {
+                                    ...prev.then,
+                                    keepAliveMs: Math.max(250, Number(e.target.value) || 3000),
+                                  },
+                                }))
+                              }
+                              className="w-16 rounded border border-white/12 bg-black/60 px-1 py-0.5 font-mono text-white outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-1 text-white/55">
+                            <span>cool(ms)</span>
+                            <input
+                              type="number"
+                              min={500}
+                              step={250}
+                              value={g.then.cooldownMs ?? 2000}
+                              onChange={(e) =>
+                                updateGate(g.id, (prev) => ({
+                                  ...prev,
+                                  then: {
+                                    ...prev.then,
+                                    cooldownMs: Math.max(500, Number(e.target.value) || 2000),
+                                  },
+                                }))
+                              }
+                              className="w-16 rounded border border-white/12 bg-black/60 px-1 py-0.5 font-mono text-white outline-none"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -278,64 +456,195 @@ export function RecipeFlowPanel({
               {recipe.zones.map((z) => {
                 const st = liveZones[z.id];
                 const inside = Boolean(st?.inside);
+                const isEditing = editingItemKey === `zone:${z.id}`;
                 return (
                   <div
                     key={z.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
+                    className="rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-medium text-white">
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            inside ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/25"
-                          }`}
-                        />
-                        <span className="truncate">{z.label}</span>
-                        <span className="font-mono text-[9px] text-white/40">{z.kind}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-medium text-white">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              inside ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-white/25"
+                            }`}
+                          />
+                          <span className="truncate">{z.label}</span>
+                          <span className="font-mono text-[9px] text-white/40">{z.kind}</span>
+                        </div>
+                        <div className="font-mono text-[9.5px] text-white/50">
+                          {z.kind === "line-2d"
+                            ? `crosses: ${st?.crossCount ?? 0} (${z.direction ?? "both"})`
+                            : inside
+                              ? `INSIDE · ${((st?.dwellMs ?? 0) / 1000).toFixed(1)}s`
+                              : `targets: ${z.targets.join(", ")}`}
+                        </div>
                       </div>
-                      <div className="font-mono text-[9.5px] text-white/50">
-                        {z.kind === "line-2d"
-                          ? `crosses: ${st?.crossCount ?? 0}`
-                          : inside
-                            ? `INSIDE · ${((st?.dwellMs ?? 0) / 1000).toFixed(1)}s`
-                            : `targets: ${z.targets.join(", ")}`}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit zone ${z.label}`}
+                          onClick={() => setEditingItemKey(isEditing ? null : `zone:${z.id}`)}
+                          className={`transition ${isEditing ? "text-emerald-300" : "text-white/35 hover:text-white"}`}
+                        >
+                          <SlidersHorizontal size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove zone ${z.label}`}
+                          onClick={() => removeZone(z.id)}
+                          className="text-white/35 hover:text-rose-300"
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Remove zone ${z.label}`}
-                      onClick={() => removeZone(z.id)}
-                      className="text-white/35 hover:text-rose-300"
-                    >
-                      <Trash2 size={11} />
-                    </button>
+                    {isEditing && (
+                      <div className="mt-2 space-y-1.5 border-t border-white/[0.07] pt-1.5 text-[10px]">
+                        <div className="flex flex-wrap gap-1">
+                          {EDITABLE_ZONE_TARGETS.map((t) => {
+                            const selected = z.targets.includes(t);
+                            return (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() =>
+                                  updateZone(z.id, (prev) => {
+                                    const has = prev.targets.includes(t);
+                                    const nextTargets = has
+                                      ? prev.targets.filter((x) => x !== t)
+                                      : [...prev.targets, t];
+                                    return {
+                                      ...prev,
+                                      targets: nextTargets.length > 0 ? nextTargets : [t],
+                                    };
+                                  })
+                                }
+                                className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                  selected
+                                    ? "bg-emerald-500/25 text-emerald-100"
+                                    : "bg-white/[0.05] text-white/45 hover:text-white"
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {z.kind === "line-2d" && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-white/50">Direction</span>
+                            <select
+                              aria-label="Edit tripwire direction"
+                              value={z.direction ?? "both"}
+                              onChange={(e) =>
+                                updateZone(z.id, (prev) =>
+                                  prev.kind === "line-2d"
+                                    ? {
+                                        ...prev,
+                                        direction: e.target.value as "both" | "positive" | "negative",
+                                      }
+                                    : prev,
+                                )
+                              }
+                              className="rounded border border-white/12 bg-black/60 px-1.5 py-0.5 text-white outline-none"
+                            >
+                              <option value="both" className="bg-[#0B101B]">both</option>
+                              <option value="positive" className="bg-[#0B101B]">positive</option>
+                              <option value="negative" className="bg-[#0B101B]">negative</option>
+                            </select>
+                          </div>
+                        )}
+                        {z.targets.includes("object") && (
+                          <input
+                            type="text"
+                            aria-label="Edit object label filters"
+                            value={(z.objectLabels ?? []).join(", ")}
+                            onChange={(e) => {
+                              const labels = e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              updateZone(z.id, (prev) => ({
+                                ...prev,
+                                objectLabels: labels.length > 0 ? labels : undefined,
+                              }));
+                            }}
+                            placeholder="Filter object labels (comma-separated)…"
+                            className="w-full rounded border border-white/12 bg-black/60 px-1.5 py-0.5 font-mono text-white outline-none"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
-              {recipe.signalChains.map((c) => {
+              {recipe.signalChains.map((c, cIdx) => {
                 const val = liveSignals[c.outputChannel];
+                const isEditing = editingItemKey === `chain:${c.outputChannel}`;
                 return (
                   <div
                     key={c.outputChannel}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
+                    className="rounded-lg border border-white/[0.07] bg-black/35 px-2 py-1.5 text-[10.5px]"
                   >
-                    <div className="min-w-0">
-                      <div className="truncate font-mono text-[10px] text-sky-200">
-                        {c.outputChannel}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-[10px] text-sky-200">
+                          {c.outputChannel}
+                        </div>
+                        <div className="truncate font-mono text-[9.5px] text-white/45">
+                          {c.sourceChannel} ({c.operators.map((o) => o.type).join(" → ")})
+                          {typeof val === "number" ? ` = ${val.toFixed(2)}` : ""}
+                        </div>
                       </div>
-                      <div className="truncate font-mono text-[9.5px] text-white/45">
-                        {c.sourceChannel} ({c.operators.map((o) => o.type).join(" → ")})
-                        {typeof val === "number" ? ` = ${val.toFixed(2)}` : ""}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit chain ${c.outputChannel}`}
+                          onClick={() => setEditingItemKey(isEditing ? null : `chain:${c.outputChannel}`)}
+                          className={`transition ${isEditing ? "text-sky-300" : "text-white/35 hover:text-white"}`}
+                        >
+                          <SlidersHorizontal size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove chain ${c.outputChannel}`}
+                          onClick={() => removeChain(c.outputChannel)}
+                          className="text-white/35 hover:text-rose-300"
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Remove chain ${c.outputChannel}`}
-                      onClick={() => removeChain(c.outputChannel)}
-                      className="text-white/35 hover:text-rose-300"
-                    >
-                      <Trash2 size={11} />
-                    </button>
+                    {isEditing && (
+                      <div className="mt-2 grid grid-cols-2 gap-1 border-t border-white/[0.07] pt-1.5 text-[10px]">
+                        <input
+                          type="text"
+                          aria-label="Chain source channel"
+                          value={c.sourceChannel}
+                          onChange={(e) =>
+                            updateChain(cIdx, (prev) => ({
+                              ...prev,
+                              sourceChannel: e.target.value,
+                            }))
+                          }
+                          className="rounded border border-white/12 bg-black/60 px-1.5 py-0.5 font-mono text-white outline-none"
+                        />
+                        <input
+                          type="text"
+                          aria-label="Chain output channel"
+                          value={c.outputChannel}
+                          onChange={(e) =>
+                            updateChain(cIdx, (prev) => ({
+                              ...prev,
+                              outputChannel: e.target.value,
+                            }))
+                          }
+                          className="rounded border border-white/12 bg-black/60 px-1.5 py-0.5 font-mono text-white outline-none"
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}

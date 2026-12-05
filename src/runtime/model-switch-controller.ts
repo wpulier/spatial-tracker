@@ -226,6 +226,8 @@ export class ModelSwitchController {
     catalog?: readonly RouterEngineDescriptor[];
     backendOnline: boolean;
     backendAvailableIds?: ReadonlySet<string>;
+    /** Modalities sleeping at 0% GPU because an active Spatial Recipe gate has not woken them yet */
+    gatedSleepCategories?: ReadonlySet<CategoryId>;
   }): Record<string, CategoryRoutingStatus> {
     const {
       router,
@@ -239,6 +241,7 @@ export class ModelSwitchController {
       catalog,
       backendOnline,
       backendAvailableIds,
+      gatedSleepCategories,
     } = params;
 
     const out: Record<string, CategoryRoutingStatus> = {};
@@ -278,6 +281,21 @@ export class ModelSwitchController {
           latencyMs: latency,
           signature: "Procedural Demo Clip",
           reason: "Demo clip (switch to Webcam or Real Clip to verify live models)",
+        };
+        continue;
+      }
+
+      // 1b. Gated asleep by Spatial Recipe (0% GPU until its zone/signal/gesture wakes it)
+      if (gatedSleepCategories?.has(cat) && !actual) {
+        out[cat] = {
+          requestedModelId: requested,
+          actualModelId: null,
+          runtimeTag,
+          state: "on-demand",
+          epoch: track.epoch,
+          framesFromModel: 0,
+          latencyMs: null,
+          reason: "Sleeping (0% GPU) — waiting for Spatial Recipe gate",
         };
         continue;
       }

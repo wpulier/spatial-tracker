@@ -42,7 +42,11 @@ from datasets.vault import DatasetVault
 from trainer.http_api import TrainerHttpApi
 from proposals import ProposalsInbox
 from qr import svg as render_qr_svg
-from router.engine_router import PerceptionRouter, resolve_tracker_data_dir
+from router.engine_router import (
+    PerceptionRouter,
+    compute_project_defaults_hash,
+    resolve_tracker_data_dir,
+)
 from router.hub_logs import HubLogRing, get_hub_logs, set_hub_logs
 from router.field_codec import STFD_MIME, pack_stfd_packet, strip_dense_base64
 from router.vmc_bridge import VmcOscBridge
@@ -1118,9 +1122,15 @@ def make_handler(
                 return
 
             if path == "/api/projects/register":
-                res = router.register_project(body)
+                reg_body = dict(body) if isinstance(body, dict) else body
+                origin = (self.headers.get("Origin") or "").strip()
+                if origin and not control_origin_allowed(origin) and isinstance(reg_body, dict):
+                    # Non-loopback origins may never set or retarget local filesystem paths on this machine
+                    reg_body.pop("repoPath", None)
+                    reg_body.pop("defaultsPath", None)
+                res = router.register_project(reg_body)
                 if res.get("ok"):
-                    proj_id = str(body.get("id") or body.get("name") or "project")
+                    proj_id = str((reg_body if isinstance(reg_body, dict) else {}).get("id") or (reg_body if isinstance(reg_body, dict) else {}).get("name") or "project")
                     active_logs.record("info", "server", "project_registered", f"Registered project '{proj_id}'")
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
@@ -1151,24 +1161,25 @@ def make_handler(
                     )
                     return
 
+                # Use strict `--flag=value` syntax so user strings starting with `--` can never inject CLI flags
                 script_path = tracker_repo / "scripts" / "create-project.mjs"
-                cmd = ["node", str(script_path), slug, "--dir", str(target_dir)]
+                cmd = ["node", str(script_path), slug]
                 if isinstance(body.get("name"), str) and body["name"].strip():
-                    cmd.extend(["--name", body["name"].strip()[:80]])
+                    cmd.append(f"--name={body['name'].strip()[:80]}")
                 if isinstance(body.get("description"), str) and body["description"].strip():
-                    cmd.extend(["--description", body["description"].strip()[:240]])
+                    cmd.append(f"--description={body['description'].strip()[:240]}")
                 if isinstance(body.get("blueprint"), str) and body["blueprint"].strip():
-                    cmd.extend(["--blueprint", body["blueprint"].strip()[:64]])
+                    cmd.append(f"--blueprint={body['blueprint'].strip()[:64]}")
                 if isinstance(body.get("template"), str) and body["template"].strip():
-                    cmd.extend(["--template", body["template"].strip()[:32]])
+                    cmd.append(f"--template={body['template'].strip()[:32]}")
                 if isinstance(body.get("runtimeMode"), str) and body["runtimeMode"].strip():
-                    cmd.extend(["--runtime-mode", body["runtimeMode"].strip()[:24]])
+                    cmd.append(f"--runtime-mode={body['runtimeMode'].strip()[:24]}")
                 if isinstance(body.get("port"), int) and 1024 <= int(body["port"]) <= 65535:
-                    cmd.extend(["--port", str(int(body["port"]))])
+                    cmd.append(f"--port={int(body['port'])}")
                 if isinstance(body.get("categories"), list) and body["categories"]:
                     cats_csv = ",".join(str(c).strip() for c in body["categories"] if isinstance(c, str) and c.strip())
                     if cats_csv:
-                        cmd.extend(["--categories", cats_csv])
+                        cmd.append(f"--categories={cats_csv}")
                 if isinstance(body.get("models"), dict) and body["models"]:
                     models_csv = ",".join(
                         f"{str(k).strip()}={str(v).strip()}"
@@ -1176,7 +1187,7 @@ def make_handler(
                         if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
                     )
                     if models_csv:
-                        cmd.extend(["--models", models_csv])
+                        cmd.append(f"--models={models_csv}")
                 if isinstance(body.get("productionModels"), dict) and body["productionModels"]:
                     pm_csv = ",".join(
                         f"{str(k).strip()}={'null' if v is None else str(v).strip()}"
@@ -1184,17 +1195,19 @@ def make_handler(
                         if isinstance(k, str) and k.strip() and (v is None or (isinstance(v, str) and v.strip()))
                     )
                     if pm_csv:
-                        cmd.extend(["--production-models", pm_csv])
+                        cmd.append(f"--production-models={pm_csv}")
                 if isinstance(body.get("actions"), list) and body["actions"]:
                     acts_csv = ",".join(str(a).strip() for a in body["actions"] if isinstance(a, str) and a.strip())
                     if acts_csv:
-                        cmd.extend(["--actions", acts_csv])
+                        cmd.append(f"--actions={acts_csv}")
                 if isinstance(body.get("recipe"), dict):
-                    cmd.extend(["--recipe-json", json.dumps(body["recipe"])])
+                    cmd.append(f"--recipe-json={json.dumps(body['recipe'])}")
                 if body.get("noGit") is True:
                     cmd.append("--no-git")
                 if body.get("noSymlink") is True:
                     cmd.append("--no-symlink")
+                # Always pin authoritative target_dir LAST so no earlier flag could override it
+                cmd.append(f"--dir={target_dir}")
 
                 try:
                     proc = subprocess.run(
@@ -1221,7 +1234,19 @@ def make_handler(
                     return
 
                 cfg_out = spawned.get("project") if isinstance(spawned, dict) else {}
-                reg_payload = {
+                defaults_rel = str(cfg_out.get("defaultsPath") or "src/tracker-project.defaults.json")
+                defaults_doc: dict[str, Any] = {}
+                try:
+                    dpath = (target_dir / defaults_rel).resolve()
+                    dpath.relative_to(target_dir)
+                    if dpath.is_file():
+                        parsed_doc = json.loads(dpath.read_text(encoding="utf-8"))
+                        if isinstance(parsed_doc, dict):
+                            defaults_doc = parsed_doc
+                except Exception:
+                    defaults_doc = {}
+
+                reg_payload: dict[str, Any] = {
                     "id": cfg_out.get("id") or slug,
                     "name": cfg_out.get("name") or slug,
                     "description": cfg_out.get("description") or "",
@@ -1231,12 +1256,38 @@ def make_handler(
                     "productionModels": cfg_out.get("productionModels") or {},
                     "actions": cfg_out.get("actions") or [],
                     "repoPath": str(target_dir),
-                    "defaultsPath": cfg_out.get("defaultsPath") or "src/tracker-project.defaults.json",
+                    "defaultsPath": defaults_rel,
                     "qaDir": "qa",
                     "surfaces": ["main"],
                 }
                 if isinstance(cfg_out.get("recipe"), dict):
                     reg_payload["defaultRecipe"] = cfg_out["recipe"]
+                if isinstance(defaults_doc.get("calibrationOverrides"), dict):
+                    reg_payload["defaultCalibration"] = defaults_doc["calibrationOverrides"]
+                if isinstance(defaults_doc.get("interactionConfig"), dict):
+                    reg_payload["defaultInteractionConfig"] = defaults_doc["interactionConfig"]
+                if isinstance(defaults_doc.get("coordinateGraph"), dict):
+                    reg_payload["defaultCoordinateGraph"] = defaults_doc["coordinateGraph"]
+                if defaults_doc:
+                    reg_payload["bundledHash"] = compute_project_defaults_hash(defaults_doc)
+
+                tpl_name = str(cfg_out.get("template") or "vite-react")
+                if tpl_name == "headless-python":
+                    spawn_cmds = {
+                        "install": f"cd {target_dir} && python3 -m pip install -r requirements.txt",
+                        "dev": f"cd {target_dir} && python3 main.py",
+                    }
+                elif tpl_name == "nextjs-app":
+                    spawn_cmds = {
+                        "install": f"cd {target_dir} && cat README.md",
+                        "dev": f"cd {target_dir} && npm run dev",
+                    }
+                else:
+                    spawn_cmds = {
+                        "install": f"cd {target_dir} && npm install",
+                        "dev": f"cd {target_dir} && npm run dev",
+                    }
+
                 reg_res = router.register_project(reg_payload)
                 active_logs.record("info", "server", "project_spawned", f"Spawned standalone project '{slug}' at {target_dir}")
                 self._send_json(
@@ -1247,10 +1298,7 @@ def make_handler(
                         "port": cfg_out.get("port", 5175),
                         "blueprintId": cfg_out.get("blueprintId"),
                         "filesWritten": spawned.get("filesWritten", []),
-                        "commands": {
-                            "install": f"cd {target_dir} && npm install",
-                            "dev": f"cd {target_dir} && npm run dev",
-                        },
+                        "commands": spawn_cmds,
                         "project": reg_res.get("project"),
                         "projects": reg_res.get("projects"),
                     },

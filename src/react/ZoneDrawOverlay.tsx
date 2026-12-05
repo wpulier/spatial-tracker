@@ -19,7 +19,13 @@ export interface ZoneDrawOverlayProps {
   onClose: () => void;
 }
 
-const DEFAULT_TARGETS: SpatialZoneTarget[] = ["hand-index", "hand-palm", "object"];
+const ALL_ZONE_TARGETS: SpatialZoneTarget[] = [
+  "hand-index",
+  "hand-palm",
+  "pose-wrist",
+  "face",
+  "object",
+];
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -44,6 +50,8 @@ export function ZoneDrawOverlay({
   const [draftPoints, setDraftPoints] = useState<Vec2[]>([]);
   const [label, setLabel] = useState("");
   const [target, setTarget] = useState<SpatialZoneTarget>("hand-index");
+  const [lineDirection, setLineDirection] = useState<"both" | "positive" | "negative">("both");
+  const [objectLabelsRaw, setObjectLabelsRaw] = useState("");
   const [boxSize, setBoxSize] = useState({ w: 640, h: 360 });
 
   useEffect(() => {
@@ -98,7 +106,14 @@ export function ZoneDrawOverlay({
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "") || `zone-${idx}`;
     const uniqueId = zones.some((z) => z.id === id) ? `${id}-${Date.now().toString(36).slice(-3)}` : id;
-    const targets: SpatialZoneTarget[] = DEFAULT_TARGETS.includes(target) ? [target] : ["hand-index"];
+    const targets: SpatialZoneTarget[] = ALL_ZONE_TARGETS.includes(target) ? [target] : ["hand-index"];
+    const objectLabels =
+      target === "object"
+        ? objectLabelsRaw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
 
     if (mode === "polygon-2d" && pts.length >= 3) {
       onAddZone({
@@ -107,6 +122,7 @@ export function ZoneDrawOverlay({
         kind: "polygon-2d",
         points: pts,
         targets,
+        ...(objectLabels.length > 0 ? { objectLabels } : {}),
         color: "#34d399",
       });
       setDraftPoints([]);
@@ -118,8 +134,9 @@ export function ZoneDrawOverlay({
         kind: "line-2d",
         a: pts[0],
         b: pts[1],
-        direction: "both",
+        direction: lineDirection,
         targets,
+        ...(objectLabels.length > 0 ? { objectLabels } : {}),
         cooldownMs: 350,
         color: "#38bdf8",
       });
@@ -239,6 +256,30 @@ export function ZoneDrawOverlay({
           <option value="face" className="bg-[#0B101B]">Face</option>
           <option value="object" className="bg-[#0B101B]">Object</option>
         </select>
+
+        {mode === "line-2d" && (
+          <select
+            aria-label="Tripwire direction"
+            value={lineDirection}
+            onChange={(e) => setLineDirection(e.target.value as "both" | "positive" | "negative")}
+            className="rounded-lg border border-white/12 bg-black/50 px-1.5 py-1 text-[10.5px] text-white outline-none"
+          >
+            <option value="both" className="bg-[#0B101B]">Both ↕</option>
+            <option value="positive" className="bg-[#0B101B]">Positive +</option>
+            <option value="negative" className="bg-[#0B101B]">Negative −</option>
+          </select>
+        )}
+
+        {target === "object" && (
+          <input
+            type="text"
+            aria-label="Object label filter"
+            value={objectLabelsRaw}
+            onChange={(e) => setObjectLabelsRaw(e.target.value)}
+            placeholder="labels (e.g. cup, phone)"
+            className="w-32 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+          />
+        )}
 
         {mode === "polygon-2d" && draftPoints.length >= 3 && (
           <button

@@ -172,4 +172,109 @@ describe("SpatialZoneEvaluator (2D Polygons, Oriented Tripwires & 3D Surface Sla
     expect(near["wall-touch"].inside).toBe(true);
     expect(near["wall-touch"].entered).toBe(true);
   });
+
+  it("handles face.center fallback, rig-aware pose wrists, local-centered worldLandmarks, and duplicate untracked objects", () => {
+    const evaluator = new SpatialZoneEvaluator();
+    const box = [
+      { x: 0.3, y: 0.3 },
+      { x: 0.7, y: 0.3 },
+      { x: 0.7, y: 0.7 },
+      { x: 0.3, y: 0.7 },
+    ];
+
+    // 1. Face without bbox (browser:mediapipe-face emits center only)
+    const faceZones: SpatialZoneDefinition[] = [
+      { id: "face-box", label: "Face Box", kind: "polygon-2d", points: box, targets: ["face"] },
+    ];
+    const fRes = evaluator.evaluate(
+      faceZones,
+      makeFrame({
+        timestampMs: 200,
+        face: {
+          center: { x: 0.5, y: 0.5 },
+          scaleNorm: 0.25,
+          yawDeg: 0,
+          pitchDeg: 0,
+          rollDeg: 0,
+        },
+      }),
+      0.03,
+    );
+    expect(fRes["face-box"].inside).toBe(true);
+
+    // 2. apple-vision-17 pose wrists live at indices 6 and 7 (NOT 9 and 10, which are hips/root)
+    const av17Lms = Array.from({ length: 17 }, () => ({ x: 0.05, y: 0.05, z: 0 }));
+    av17Lms[6] = { x: 0.5, y: 0.5, z: 0 }; // leftWrist
+    const poseZones: SpatialZoneDefinition[] = [
+      { id: "wrist-box", label: "Wrist Box", kind: "polygon-2d", points: box, targets: ["pose-wrist"] },
+    ];
+    const pRes = evaluator.evaluate(
+      poseZones,
+      makeFrame({
+        timestampMs: 250,
+        pose: { rigFormat: "apple-vision-17", score: 0.9, landmarks: av17Lms },
+      }),
+      0.03,
+    );
+    expect(pRes["wrist-box"].inside).toBe(true);
+
+    // 3. Duplicate untracked objects with the same label never trigger phantom same-frame tripwire crossings
+    const lineZones: SpatialZoneDefinition[] = [
+      {
+        id: "dup-line",
+        label: "Dup Line",
+        kind: "line-2d",
+        a: { x: 0.5, y: 0.1 },
+        b: { x: 0.5, y: 0.9 },
+        direction: "both",
+        targets: ["object"],
+        cooldownMs: 200,
+      },
+    ];
+    const twoCupsFrame = makeFrame({
+      timestampMs: 300,
+      objects: [
+        { trackId: "", label: "cup", score: 0.9, bbox: { x: 0.2, y: 0.45, w: 0.1, h: 0.1 } },
+        { trackId: "", label: "cup", score: 0.88, bbox: { x: 0.7, y: 0.45, w: 0.1, h: 0.1 } },
+      ],
+    });
+    const d1 = evaluator.evaluate(lineZones, twoCupsFrame, 0.03);
+    const d2 = evaluator.evaluate(lineZones, { ...twoCupsFrame, timestampMs: 350 }, 0.03);
+    expect(d1["dup-line"].crossCount).toBe(0);
+    expect(d2["dup-line"].crossCount).toBe(0);
+
+    // 4. Local-centered MediaPipe hand worldLandmarks fall back to approxWorldFromNorm2D on calibrated walls
+    const graph = createDefaultCoordinateGraph("rig-1");
+    const wallZone: SpatialZoneDefinition[] = [
+      {
+        id: "wall-slab",
+        label: "Wall Slab",
+        kind: "surface-3d",
+        surfaceId: "wall-main",
+        minDistM: 0,
+        maxDistM: 0.3,
+        targets: ["hand-index"],
+      },
+    ];
+    const localWorldHand = makeHandAt(0.5, 0.5, { x: 0.01, y: -0.02, z: 0.01 });
+    const sRes = evaluator.evaluate(
+      wallZone,
+      makeFrame({
+        timestampMs: 400,
+        hands: [localWorldHand],
+        depth: {
+          width: 4,
+          height: 4,
+          gridBase64: "",
+          mode: "metric",
+          subjectDepthNorm: 0.6,
+          subjectDepthM: 2.05,
+        },
+      }),
+      0.03,
+      graph,
+    );
+    // Camera is at z=2.2m, subjectDepthM=2.05m -> hand world z = 2.2 - 2.05 = 0.15m in front of wall (inside [0, 0.3])
+    expect(sRes["wall-slab"].inside).toBe(true);
+  });
 });

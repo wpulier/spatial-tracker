@@ -302,6 +302,9 @@ export class TrackerStore {
   }
 
   getEngines(): RouterEngineDescriptor[] {
+    if (!this.connection || !this.cameraSource || !this.projectsDefaults) {
+      return mergeModelCatalog([], {});
+    }
     const be = this.connection.backendEngines;
     const bs = this.cameraSource.browserRuntimeStatuses;
     const rv = this.projectsDefaults.registryVersion;
@@ -335,12 +338,19 @@ export class TrackerStore {
           getBackendEngines: () => this.connection.backendEngines,
           getAllEngines: () => this.getEngines(),
           getActiveRecipe: () => this.projectsDefaults.activeRecipe,
+          getCoordinateGraph: () => this.projectsDefaults.activeCoordinateGraph,
           onTriggerOnDemandGate: async (target) => {
+            if (target === "grounding") {
+              const gEng = this.projectsDefaults.config.router.grounding?.primaryEngineId;
+              const isBrowserGrounding = gEng === "browser:florence2-webgpu";
+              if (this.isStandalone && !isBrowserGrounding) return;
+              if (!isBrowserGrounding && !this.connection.isServiceOnline()) return;
+              await this.actions.queryGrounding();
+              return;
+            }
             if (this.isStandalone || !this.connection.isServiceOnline()) return;
             if (target === "vlm") {
-              await this.actions.queryVlm();
-            } else if (target === "grounding") {
-              await this.actions.queryGrounding();
+              await this.actions.queryVlm(undefined, undefined, { onDemandOnly: true });
             } else if (target === "scene3d") {
               await this.actions.captureScene3d();
             }
@@ -863,10 +873,10 @@ export class TrackerStore {
       installBackendModel: (key) => conn.installBackendModel(key),
 
       // Lazy Frontier & Hardware Benchmark Actions
-      queryVlm: async (prompt, explicitEngineId) => {
+      queryVlm: async (prompt, explicitEngineId, opts) => {
         const ctrl = await this.ensureLabController();
         if (!ctrl) return;
-        return ctrl.queryVlm(prompt, explicitEngineId);
+        return ctrl.queryVlm(prompt, explicitEngineId, opts);
       },
       queryGrounding: async (prompt, explicitEngineId) => {
         const ctrl = await this.ensureLabController();

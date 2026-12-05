@@ -348,6 +348,10 @@ export class BrowserPerceptionRouter {
     /** Optional backend hands/face already available this tick (feeds browser:depth-proxy in hybrid stacks!) */
     externalHands?: SpatialHand[];
     externalFace?: SpatialFace | null;
+    /** Modalities currently sleeping at 0% GPU because a Spatial Recipe gate hasn't woken them */
+    gatedSleepCategories?: ReadonlySet<CategoryId>;
+    /** Modalities temporarily woken by a Spatial Recipe `enableModalities` gate */
+    gatedWakeCategories?: ReadonlySet<CategoryId>;
   }): BrowserFrameResult {
     const {
       source,
@@ -361,6 +365,8 @@ export class BrowserPerceptionRouter {
       requestedSignals,
       externalHands,
       externalFace,
+      gatedSleepCategories,
+      gatedWakeCategories,
     } = params;
 
     const out: BrowserFrameResult = {
@@ -392,8 +398,10 @@ export class BrowserPerceptionRouter {
     for (const [rawCat, slot] of Object.entries(router)) {
       if (!slot) continue;
       const cat = rawCat as CategoryId;
+      if (gatedSleepCategories?.has(cat)) continue;
       const forcePreprocess = cat === "preprocess" && Boolean(calibration.darkRoomBoost);
-      if (!slot.enabled && !forcePreprocess) continue;
+      const gateWoken = Boolean(gatedWakeCategories?.has(cat));
+      if (!slot.enabled && !forcePreprocess && !gateWoken) continue;
 
       const primaryId =
         forcePreprocess && !slot.primaryEngineId.startsWith("browser:") && !backendAvailableIds.has(slot.primaryEngineId)

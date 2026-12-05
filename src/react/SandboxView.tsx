@@ -298,12 +298,17 @@ export function SandboxView({
                       const eng = tracker.config.router[c.id]?.primaryEngineId;
                       if (eng) models[c.id] = eng;
                     }
+                    const activeProj = activeProjectId
+                      ? tracker.projects.find((p) => p.id === activeProjectId)
+                      : null;
                     onForkToProject({
                       suggestedName: activeProjectName ? `${activeProjectName} Fork` : "Custom Spatial App",
                       blueprintId: "custom-recipe",
                       categories: enabledCategories.map((c) => c.id),
                       models,
-                      recipe: tracker.activeRecipe,
+                      productionModels: activeProj?.productionModels,
+                      actions: activeProj?.actions,
+                      recipe: activeProj?.recipe ?? tracker.activeRecipe,
                     });
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-500/22"
@@ -320,7 +325,10 @@ export function SandboxView({
                   </div>
                   <div className="grid grid-cols-2 gap-1">
                     {LAYER_TOGGLES.map((l) => {
-                      const on = Boolean(tracker.config.layers[l.key]);
+                      const on =
+                        l.key === "zones"
+                          ? tracker.config.layers.zones !== false
+                          : Boolean(tracker.config.layers[l.key]);
                       return (
                         <button
                           key={l.key}
@@ -406,7 +414,12 @@ export function SandboxView({
               sourceHeight={tracker.channel.getLatestFrame()?.source.height || 720}
               zones={tracker.activeRecipe?.zones ?? []}
               onAddZone={(zone) => {
-                const cur = tracker.activeRecipe ?? createEmptySpatialRecipe();
+                const activeProj = activeProjectId
+                  ? tracker.projects.find((p) => p.id === activeProjectId)
+                  : null;
+                const cur =
+                  (activeProjectId ? (activeProj?.recipe ?? tracker.activeRecipe) : tracker.activeRecipe) ??
+                  createEmptySpatialRecipe();
                 const next = { ...cur, zones: [...cur.zones, zone] };
                 if (activeProjectId) {
                   tracker.setProjectRecipe(activeProjectId, next);
@@ -415,10 +428,18 @@ export function SandboxView({
                 }
               }}
               onRemoveZone={(zoneId) => {
-                const cur = tracker.activeRecipe ?? createEmptySpatialRecipe();
+                const activeProj = activeProjectId
+                  ? tracker.projects.find((p) => p.id === activeProjectId)
+                  : null;
+                const cur =
+                  (activeProjectId ? (activeProj?.recipe ?? tracker.activeRecipe) : tracker.activeRecipe) ??
+                  createEmptySpatialRecipe();
                 const next = {
                   ...cur,
                   zones: cur.zones.filter((z) => z.id !== zoneId),
+                  routerGates: cur.routerGates.filter(
+                    (g) => !(g.when.kind === "zone" && g.when.zoneId === zoneId),
+                  ),
                 };
                 if (activeProjectId) {
                   tracker.setProjectRecipe(activeProjectId, next);
@@ -465,7 +486,13 @@ export function SandboxView({
           activeProjectId={activeProjectId}
           activeProjectName={activeProjectName}
           drawingZones={drawingZones}
-          onToggleDrawZones={() => setDrawingZones((v) => !v)}
+          onToggleDrawZones={() =>
+            setDrawingZones((v) => {
+              const next = !v;
+              if (next) setTeachingExemplar(false);
+              return next;
+            })
+          }
         />
 
         {/* CONTEXTUAL CONTROLS (Rendered ONLY when that category is actually ON!) */}

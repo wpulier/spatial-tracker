@@ -68,18 +68,26 @@ export function TrackerServiceBadge({
   const project =
     (pid ? tracker.projects.find((p) => p.id === pid) : null) ??
     tracker.activeProject;
-  const effectiveCats: CategoryId[] = project
-    ? getProjectEffectiveCategories(project)
-    : ["hands"];
+  const isStandalone = tracker.isStandalone;
+  const effectiveCats: CategoryId[] = (() => {
+    if (isStandalone) {
+      const enabled = Object.entries(tracker.config.router)
+        .filter(([, slot]) => Boolean(slot?.enabled))
+        .map(([cat]) => cat as CategoryId);
+      if (enabled.length > 0) return enabled;
+    }
+    return project ? getProjectEffectiveCategories(project) : ["hands"];
+  })();
   const primaryCat = effectiveCats[0] ?? "hands";
-  const primaryModelId = project
-    ? resolveModelForProject(tracker.defaults, project, primaryCat).modelId
-    : tracker.config.router[primaryCat]?.primaryEngineId ??
-      tracker.defaults.categoryDefaults[primaryCat] ??
-      "browser:mediapipe-hands";
+  const primaryModelId = isStandalone
+    ? (tracker.config.router[primaryCat]?.primaryEngineId ?? "browser:mediapipe-hands")
+    : project
+      ? resolveModelForProject(tracker.defaults, project, primaryCat).modelId
+      : (tracker.config.router[primaryCat]?.primaryEngineId ??
+        tracker.defaults.categoryDefaults[primaryCat] ??
+        "browser:mediapipe-hands");
   const primaryModelName = getModelDisplayName(primaryModelId, tracker.engines);
 
-  const isStandalone = tracker.isStandalone;
   const isChecking = !isStandalone && (tracker.serviceState === "checking" || tracker.serviceState === "reconnecting");
   const isOnline = !isStandalone && tracker.serviceConnected;
   const isLight = theme === "light";
@@ -227,8 +235,15 @@ export function TrackerServiceBadge({
                 Tracking Model
               </div>
               {effectiveCats.map((catId) => {
-                const resolved = resolveModelForProject(tracker.defaults, project, catId);
-                const isPinned = resolved.source === "project-override";
+                const resolved = isStandalone
+                  ? {
+                      modelId:
+                        tracker.config.router[catId]?.primaryEngineId ??
+                        resolveModelForProject(tracker.defaults, project, catId).modelId,
+                      source: "production-override" as const,
+                    }
+                  : resolveModelForProject(tracker.defaults, project, catId);
+                const isPinned = isStandalone ? true : resolved.source === "project-override";
                 const catName = getCategory(catId)?.shortName ?? catId;
                 const trackerDefId =
                   tracker.defaults.categoryDefaults[catId] ??

@@ -81,10 +81,22 @@ export function ForkToProjectModal({
   );
 
   const effectiveCategories = useMemo<CategoryId[]>(() => {
-    if (blueprintId === "custom-recipe" && seed?.categories && seed.categories.length > 0) {
-      return seed.categories;
+    const matchesSeedBlueprint = !seed?.blueprintId || blueprintId === seed.blueprintId;
+    if ((blueprintId === "custom-recipe" || matchesSeedBlueprint) && seed?.categories && seed.categories.length > 0) {
+      return Array.from(new Set([...blueprint.categories, ...seed.categories]));
     }
     return blueprint.categories;
+  }, [blueprint, blueprintId, seed]);
+
+  const effectiveModels = useMemo<Partial<Record<CategoryId, string>>>(() => {
+    const matchesSeedBlueprint = !seed?.blueprintId || blueprintId === seed.blueprintId;
+    if (blueprintId === "custom-recipe") {
+      return seed?.models ?? blueprint.modelOverrides;
+    }
+    if (matchesSeedBlueprint && seed?.models) {
+      return { ...blueprint.modelOverrides, ...seed.models };
+    }
+    return blueprint.modelOverrides;
   }, [blueprint, blueprintId, seed]);
 
   const effectiveRecipe = useMemo<SpatialProjectRecipe | null>(() => {
@@ -109,7 +121,7 @@ export function ForkToProjectModal({
         blueprint: blueprintId,
         runtimeMode,
         categories: effectiveCategories,
-        models: blueprintId === "custom-recipe" ? seed?.models : blueprint.modelOverrides,
+        models: effectiveModels,
         productionModels:
           blueprintId === "custom-recipe" ? seed?.productionModels : blueprint.productionModels,
         actions: blueprintId === "custom-recipe" ? seed?.actions : blueprint.actions,

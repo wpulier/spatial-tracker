@@ -163,14 +163,29 @@ export function PoweringView({ initialProjectId, onOpenDefaults, onForkToProject
             Apps powered by Spatial Tracker appear here automatically so you can tailor each
             project&rsquo;s tracking models and gestures in one place.
           </p>
-          <button
-            type="button"
-            onClick={() => setConnectModalOpen(true)}
-            className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
-          >
-            <Plus size={14} />
-            Connect a Project
-          </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            {onForkToProject && (
+              <button
+                type="button"
+                data-testid="powering-empty-new-project-btn"
+                onClick={() =>
+                  onForkToProject({ suggestedName: "New Spatial App", blueprintId: "tabletop-zones" })
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-[12.5px] font-semibold text-[#05080D] transition hover:bg-emerald-300"
+              >
+                <FolderPlus size={14} />
+                New Project
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConnectModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12.5px] font-semibold text-[#07090F] transition hover:bg-white/90"
+            >
+              <Plus size={14} />
+              Connect a Project
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[248px_minmax(0,1fr)]">

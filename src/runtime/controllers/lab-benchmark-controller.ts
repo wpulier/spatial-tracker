@@ -441,7 +441,11 @@ export class LabBenchmarkController {
     }
   }
 
-  async queryVlm(prompt?: string, explicitEngineId?: string): Promise<void> {
+  async queryVlm(
+    prompt?: string,
+    explicitEngineId?: string,
+    opts?: { onDemandOnly?: boolean },
+  ): Promise<void> {
     if (!this.host.connection.serviceHealth?.ok) {
       this.vlmAnswer = "Local Router (:8770) is offline — start :8770 to run on-device MLX VLM.";
       this.host.notify();
@@ -454,7 +458,10 @@ export class LabBenchmarkController {
       semEngine.startsWith("backend:mlx-") || semEngine === "backend:moondream2"
         ? semEngine
         : "backend:mlx-smolvlm2";
-    this.host.cameraSource.updateSlot("semantics", { enabled: true, primaryEngineId: engineId });
+    // When invoked from an on-demand Spatial Recipe gate, do NOT permanently turn on continuous heavy-lane VLM polling.
+    if (!opts?.onDemandOnly) {
+      this.host.cameraSource.updateSlot("semantics", { enabled: true, primaryEngineId: engineId });
+    }
     this.vlmEngineId = engineId;
     this.vlmLoading = true;
     this.host.notify();
@@ -481,6 +488,17 @@ export class LabBenchmarkController {
       this.vlmEngineId = res.engineId ?? engineId;
       this.vlmLatencyMs = dtMs;
       this.vlmAnswer = res.vlmAnswer ?? res.caption ?? res.error ?? "No response";
+      if (!res.error) {
+        this.host.getPipeline().setSemanticsResult({
+          updatedAtMs: Date.now(),
+          caption: res.caption ?? null,
+          vlmPrompt: q,
+          vlmAnswer: res.vlmAnswer ?? res.caption ?? null,
+          vlmStats: {
+            ttftMs: dtMs,
+          },
+        });
+      }
     } catch (err) {
       this.vlmAnswer = err instanceof Error ? err.message : "VLM query failed";
     } finally {

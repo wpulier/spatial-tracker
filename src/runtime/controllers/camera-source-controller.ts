@@ -1012,12 +1012,12 @@ export class CameraSourceController {
     playbackRate?: 0.5 | 1 | 1.5;
     autoPlay?: boolean;
   }): Promise<void> {
-    this.activeVaultClipId = opts.clipId;
-    this.activeVaultTraceUrl = opts.traceUrl ?? null;
-    await this.loadVideoUrl(opts.videoUrl, opts.title ?? opts.clipId, {
+    await this.loadVideoUrlInternal(opts.videoUrl, opts.title ?? opts.clipId, {
       loop: opts.loop ?? true,
       playbackRate: opts.playbackRate ?? 1,
       autoPlay: opts.autoPlay ?? true,
+      vaultClipId: opts.clipId,
+      vaultTraceUrl: opts.traceUrl ?? null,
     });
   }
 
@@ -1026,6 +1026,26 @@ export class CameraSourceController {
     name?: string,
     opts?: { loop?: boolean; playbackRate?: 0.5 | 1 | 1.5; autoPlay?: boolean },
   ): Promise<void> {
+    await this.loadVideoUrlInternal(url, name, {
+      ...opts,
+      vaultClipId: null,
+      vaultTraceUrl: null,
+    });
+  }
+
+  private async loadVideoUrlInternal(
+    url: string,
+    name?: string,
+    opts?: {
+      loop?: boolean;
+      playbackRate?: 0.5 | 1 | 1.5;
+      autoPlay?: boolean;
+      vaultClipId?: string | null;
+      vaultTraceUrl?: string | null;
+    },
+  ): Promise<void> {
+    this.activeVaultClipId = opts?.vaultClipId ?? null;
+    this.activeVaultTraceUrl = opts?.vaultTraceUrl ?? null;
     if (this.uploadedVideoUrl && this.uploadedVideoUrlOwned) {
       URL.revokeObjectURL(this.uploadedVideoUrl);
     }

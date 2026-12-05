@@ -704,13 +704,17 @@ export function GymView({
                       <button
                         type="button"
                         data-testid="gym-fork-project-btn"
-                        onClick={() =>
+                        onClick={() => {
+                          const curModel =
+                            tracker.config.router[selectedCategoryId]?.primaryEngineId ??
+                            tracker.defaults.categoryDefaults[selectedCategoryId];
                           onForkToProject({
                             suggestedName: `${getCategory(selectedCategoryId)?.shortName ?? selectedCategoryId} App`,
-                            blueprintId: suggestBlueprintForStack(selectedStackId, [selectedCategoryId]),
+                            blueprintId: suggestBlueprintForStack(null, [selectedCategoryId]),
                             categories: [selectedCategoryId],
-                          })
-                        }
+                            ...(curModel ? { models: { [selectedCategoryId]: curModel } } : {}),
+                          });
+                        }}
                         className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
                       >
                         <FolderPlus size={12} />
@@ -951,6 +955,30 @@ export function GymView({
                       <GitCompareArrows size={12} />
                       Compare Stack
                     </button>
+                    {onForkToProject && (
+                      <button
+                        type="button"
+                        data-testid="gym-stack-fork-project-btn"
+                        onClick={() => {
+                          const models: Partial<Record<CategoryId, string>> = {};
+                          for (const cId of stackCategories) {
+                            const eng = tracker.config.router[cId]?.primaryEngineId;
+                            if (eng) models[cId] = eng;
+                          }
+                          onForkToProject({
+                            suggestedName: activeStack?.name ? `${activeStack.name} App` : "Stacked Spatial App",
+                            blueprintId: suggestBlueprintForStack(activeStack?.id ?? selectedStackId, stackCategories),
+                            categories: [...stackCategories],
+                            models,
+                            recipe: tracker.activeRecipe,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
+                      >
+                        <FolderPlus size={12} />
+                        Fork to Project
+                      </button>
+                    )}
                   </div>
                 </div>
 
