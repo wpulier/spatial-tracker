@@ -2056,6 +2056,9 @@ export class SpatialGestureEngine {
     if (!this.pinchLatched && pinchStrength < 0.42) {
       this.heisenbergFreezeConsumed = false;
     }
+    if (cal.palmAnchoredDragClutch === true && !this.pinchLatched && !this.fistLatched && pinchStrength < 0.68) {
+      this.prevDragPos = null;
+    }
 
     const freezeExpired =
       this.heisenbergFrozenPtr !== null &&
@@ -2364,16 +2367,19 @@ export class SpatialGestureEngine {
     const pinchTipPt = getHandPinchPoint(hand);
     const usePalmDragClutch =
       cal.palmAnchoredDragClutch === true && pinchWantedForSelect && pinchWantedForPan;
-    const palmClutchPt: Vec2 = usePalmDragClutch
-      ? profile.pointerMapping === "relative-trackpad"
-        ? hand.palmCenter
-        : remapPointerCoordinates(hand.palmCenter, profile.pointerMapping, profile.comfortBox)
-      : mappedHandPtr;
-    const pinchMidMapped: Vec2 = usePalmDragClutch
-      ? profile.pointerMapping === "relative-trackpad"
-        ? pinchTipPt
-        : remapPointerCoordinates(pinchTipPt, profile.pointerMapping, profile.comfortBox)
-      : mappedHandPtr;
+    const mapDragClutchPt = (pt: Vec2): Vec2 => {
+      if (profile.pointerMapping === "relative-trackpad") return pt;
+      if (profile.pointerMapping === "comfort-box") {
+        const box = profile.comfortBox;
+        return {
+          x: (pt.x - box.left) / Math.max(0.05, box.right - box.left),
+          y: (pt.y - box.top) / Math.max(0.05, box.bottom - box.top),
+        };
+      }
+      return remapPointerCoordinates(pt, profile.pointerMapping, profile.comfortBox);
+    };
+    const palmClutchPt: Vec2 = usePalmDragClutch ? mapDragClutchPt(hand.palmCenter) : mappedHandPtr;
+    const pinchMidMapped: Vec2 = usePalmDragClutch ? mapDragClutchPt(pinchTipPt) : mappedHandPtr;
     const canAimNow =
       enabled.aim &&
       (useNonHandAim ||
@@ -2462,8 +2468,9 @@ export class SpatialGestureEngine {
             this.grabAnchor = { ...pinchMidMapped };
           }
           this.panAnchorViewport = { x: livePtr.x, y: livePtr.y };
+          const resumingUnopenedDrag = usePalmDragClutch && this.prevDragPos !== null;
           this.prevDragPos = { ...mappedHandPtr };
-          this.pinchConvertedToDrag = false;
+          this.pinchConvertedToDrag = resumingUnopenedDrag;
           this.pinchGrabbingObject = pinchWantedForGrab;
           this.lastActivationLatencyMs = Math.round(elapsed);
           if (this.heisenbergFrozenPtr) {
@@ -2559,9 +2566,10 @@ export class SpatialGestureEngine {
 
         // Always require a small clutch displacement deadzone (~0.012 even when select != pinch)
         // so brief finger-closings or micro-pinches never jitter or nudge the sky!
-        const dragClutchDeadzone = usePalmDragClutch ? 0.016 : pinchWantedForSelect ? 0.015 : 0.012;
+        const dragClutchDeadzone = usePalmDragClutch ? 0.0175 : pinchWantedForSelect ? 0.015 : 0.012;
         const palmTravel = this.pinchStartPtr ? dist2(palmClutchPt, this.pinchStartPtr) : 0;
         const midTravel = usePalmDragClutch && this.grabAnchor ? dist2(pinchMidMapped, this.grabAnchor) : 0;
+        const pinchHoldMsNow = now - (this.pinchStartedMs ?? now);
         const openingToRelease =
           usePalmDragClutch &&
           palmTravel < 0.024 &&
@@ -2571,9 +2579,12 @@ export class SpatialGestureEngine {
           usePalmDragClutch &&
           anatomy.pinchClosingVel <= 0.65 &&
           anatomy.pinchRatio <= primaryPinchTh.enter;
+        const slowDeliberateDrag =
+          usePalmDragClutch && pinchHoldMsNow >= 220 && palmTravel > 0.011;
+        const wristPivotDrag = firmlyPinched && midTravel > 0.028 && palmTravel > 0.005;
         const movedPastDragClutch = usePalmDragClutch
           ? !openingToRelease &&
-            (palmTravel > dragClutchDeadzone || (firmlyPinched && midTravel > 0.022 && palmTravel > 0.004))
+            (palmTravel > dragClutchDeadzone || slowDeliberateDrag || wristPivotDrag)
           : palmTravel > dragClutchDeadzone;
         if (
           pinchWantedForPan &&
@@ -2782,7 +2793,9 @@ export class SpatialGestureEngine {
         this.panAnchorViewport = null;
         this.pinchConvertedToDrag = false;
         this.pinchGrabbingObject = false;
-        this.prevDragPos = null;
+        if (!(usePalmDragClutch && wasDrag)) {
+          this.prevDragPos = null;
+        }
         this.smoothPanX = 0;
         this.smoothPanY = 0;
         if (this.heisenbergFrozenPtr && !wasDrag && !wasGrab) {
