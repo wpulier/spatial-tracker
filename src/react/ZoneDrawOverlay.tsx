@@ -1,0 +1,311 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Check, Minus, Pentagon, Trash2, X } from "lucide-react";
+import type { SpatialZoneDefinition, SpatialZoneTarget } from "../core/spatial-zones";
+import type { Vec2 } from "../protocol";
+import { computeCoverRect } from "./overlays/heatmap-helpers";
+
+export type ZoneDrawToolMode = "polygon-2d" | "line-2d";
+
+export interface ZoneDrawOverlayProps {
+  active: boolean;
+  /** Source media dimensions used to map stage pointer clicks 1:1 through CSS `object-cover` */
+  sourceWidth: number;
+  sourceHeight: number;
+  zones: readonly SpatialZoneDefinition[];
+  onAddZone: (zone: SpatialZoneDefinition) => void;
+  onRemoveZone?: (zoneId: string) => void;
+  onClose: () => void;
+}
+
+const DEFAULT_TARGETS: SpatialZoneTarget[] = ["hand-index", "hand-palm", "object"];
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Interactive 2D Zone & Tripwire Drawing Overlay for Studio Sandbox.
+ * Maps pointer coordinates inversely through `computeCoverRect` so polygons and tripwires
+ * drawn over portrait or landscape Vault clips align 1:1 with normalized `[0..1]` perception coordinates.
+ */
+export function ZoneDrawOverlay({
+  active,
+  sourceWidth,
+  sourceHeight,
+  zones,
+  onAddZone,
+  onRemoveZone,
+  onClose,
+}: ZoneDrawOverlayProps) {
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const [mode, setMode] = useState<ZoneDrawToolMode>("polygon-2d");
+  const [draftPoints, setDraftPoints] = useState<Vec2[]>([]);
+  const [label, setLabel] = useState("");
+  const [target, setTarget] = useState<SpatialZoneTarget>("hand-index");
+  const [boxSize, setBoxSize] = useState({ w: 640, h: 360 });
+
+  useEffect(() => {
+    if (!active) {
+      setDraftPoints([]);
+      return;
+    }
+    const el = surfaceRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setBoxSize({ w: rect.width, h: rect.height });
+      }
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const obs = new ResizeObserver(update);
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+  }, [active]);
+
+  if (!active) return null;
+
+  const cover = computeCoverRect(boxSize.w, boxSize.h, sourceWidth, sourceHeight);
+
+  const clientToNorm = (clientX: number, clientY: number): Vec2 | null => {
+    const el = surfaceRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const c = computeCoverRect(rect.width, rect.height, sourceWidth, sourceHeight);
+    const nx = clamp01((px - c.x) / Math.max(1, c.width));
+    const ny = clamp01((py - c.y) / Math.max(1, c.height));
+    return { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
+  };
+
+  const normToSvg = (pt: Vec2): { x: number; y: number } => ({
+    x: cover.x + pt.x * cover.width,
+    y: cover.y + pt.y * cover.height,
+  });
+
+  const commitZone = (pts: Vec2[]) => {
+    const idx = zones.length + 1;
+    const cleanLabel = label.trim() || (mode === "polygon-2d" ? `Zone ${idx}` : `Tripwire ${idx}`);
+    const id =
+      cleanLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || `zone-${idx}`;
+    const uniqueId = zones.some((z) => z.id === id) ? `${id}-${Date.now().toString(36).slice(-3)}` : id;
+    const targets: SpatialZoneTarget[] = DEFAULT_TARGETS.includes(target) ? [target] : ["hand-index"];
+
+    if (mode === "polygon-2d" && pts.length >= 3) {
+      onAddZone({
+        id: uniqueId,
+        label: cleanLabel,
+        kind: "polygon-2d",
+        points: pts,
+        targets,
+        color: "#34d399",
+      });
+      setDraftPoints([]);
+      setLabel("");
+    } else if (mode === "line-2d" && pts.length >= 2) {
+      onAddZone({
+        id: uniqueId,
+        label: cleanLabel,
+        kind: "line-2d",
+        a: pts[0],
+        b: pts[1],
+        direction: "both",
+        targets,
+        cooldownMs: 350,
+        color: "#38bdf8",
+      });
+      setDraftPoints([]);
+      setLabel("");
+    }
+  };
+
+  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-zone-toolbar]")) return;
+    const pt = clientToNorm(e.clientX, e.clientY);
+    if (!pt) return;
+    if (mode === "line-2d") {
+      const next = [...draftPoints, pt];
+      if (next.length >= 2) {
+        commitZone(next);
+      } else {
+        setDraftPoints(next);
+      }
+      return;
+    }
+    setDraftPoints((prev) => [...prev, pt]);
+  };
+
+  return (
+    <div
+      ref={surfaceRef}
+      data-testid="zone-draw-overlay"
+      onClick={handleStageClick}
+      className="absolute inset-0 z-30 cursor-crosshair select-none"
+    >
+      {/* Interactive SVG preview aligned through computeCoverRect */}
+      <svg className="pointer-events-none h-full w-full">
+        {draftPoints.length >= 2 && (
+          <polyline
+            points={draftPoints
+              .map((p) => {
+                const s = normToSvg(p);
+                return `${s.x},${s.y}`;
+              })
+              .join(" ")}
+            fill={mode === "polygon-2d" && draftPoints.length >= 3 ? "rgba(52,211,153,0.18)" : "none"}
+            stroke={mode === "polygon-2d" ? "#34d399" : "#38bdf8"}
+            strokeWidth={2}
+            strokeDasharray="6 4"
+          />
+        )}
+        {draftPoints.map((p, idx) => {
+          const s = normToSvg(p);
+          return (
+            <circle
+              key={`${p.x}-${p.y}-${idx}`}
+              cx={s.x}
+              cy={s.y}
+              r={4.5}
+              fill="#0b101b"
+              stroke={mode === "polygon-2d" ? "#34d399" : "#38bdf8"}
+              strokeWidth={2}
+            />
+          );
+        })}
+      </svg>
+
+      {/* Compact floating toolbar */}
+      <div
+        data-zone-toolbar
+        className="absolute top-2.5 right-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#070B14]/92 px-2.5 py-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setMode("polygon-2d");
+            setDraftPoints([]);
+          }}
+          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
+            mode === "polygon-2d"
+              ? "bg-emerald-500/25 text-emerald-100"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          <Pentagon size={11} />
+          Polygon
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode("line-2d");
+            setDraftPoints([]);
+          }}
+          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
+            mode === "line-2d"
+              ? "bg-sky-500/25 text-sky-100"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          <Minus size={11} />
+          Tripwire
+        </button>
+
+        <input
+          type="text"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="Zone name…"
+          className="w-24 rounded-lg border border-white/12 bg-black/50 px-2 py-1 text-[10.5px] text-white outline-none focus:border-emerald-400/50"
+        />
+
+        <select
+          aria-label="Zone target"
+          value={target}
+          onChange={(e) => setTarget(e.target.value as SpatialZoneTarget)}
+          className="rounded-lg border border-white/12 bg-black/50 px-1.5 py-1 text-[10.5px] text-white outline-none"
+        >
+          <option value="hand-index" className="bg-[#0B101B]">Hand Index</option>
+          <option value="hand-palm" className="bg-[#0B101B]">Hand Palm</option>
+          <option value="pose-wrist" className="bg-[#0B101B]">Pose Wrist</option>
+          <option value="face" className="bg-[#0B101B]">Face</option>
+          <option value="object" className="bg-[#0B101B]">Object</option>
+        </select>
+
+        {mode === "polygon-2d" && draftPoints.length >= 3 && (
+          <button
+            type="button"
+            onClick={() => commitZone(draftPoints)}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2 py-1 font-semibold text-[#05080D] hover:bg-emerald-300"
+          >
+            <Check size={11} />
+            Finish ({draftPoints.length})
+          </button>
+        )}
+
+        {draftPoints.length > 0 && (
+          <button
+            type="button"
+            title="Clear draft points"
+            onClick={() => setDraftPoints([])}
+            className="rounded-lg border border-white/12 px-1.5 py-1 text-white/65 hover:text-white"
+          >
+            <Trash2 size={11} />
+          </button>
+        )}
+
+        <button
+          type="button"
+          title="Done drawing"
+          onClick={onClose}
+          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 text-white/80 hover:bg-white/12 hover:text-white"
+        >
+          <X size={11} />
+          Done
+        </button>
+      </div>
+
+      {/* Bottom hint bar */}
+      <div
+        data-zone-toolbar
+        className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-white/12 bg-[#070B14]/88 px-3 py-1 text-[10.5px] text-white/75 backdrop-blur-md"
+      >
+        {mode === "polygon-2d"
+          ? `Click stage to place polygon vertices (${draftPoints.length} placed${draftPoints.length >= 3 ? " — click Finish to save" : ", need ≥3"})`
+          : `Click 2 points on stage to place a tripwire (${draftPoints.length}/2)`}
+      </div>
+
+      {onRemoveZone && zones.length > 0 && (
+        <div
+          data-zone-toolbar
+          className="absolute bottom-2.5 left-2.5 flex max-w-[45%] flex-wrap gap-1"
+        >
+          {zones.map((z) => (
+            <span
+              key={z.id}
+              className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-[#070B14]/90 px-2 py-0.5 text-[10px] text-white/80"
+            >
+              {z.label}
+              <button
+                type="button"
+                aria-label={`Delete zone ${z.label}`}
+                onClick={() => onRemoveZone(z.id)}
+                className="text-white/45 hover:text-rose-300"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

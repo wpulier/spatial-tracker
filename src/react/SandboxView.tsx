@@ -27,6 +27,7 @@ import {
   getModelRuntimeTag,
   getModelsForCategory,
 } from "../core/registry";
+import { createEmptySpatialRecipe } from "../core/spatial-recipe";
 import type { CategoryId, SpatialLayerVisibility } from "../protocol";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import { ActiveGesturePill } from "./ActiveGesturePill";
@@ -35,9 +36,11 @@ import { getHumanEngineNameById } from "./human-labels";
 import { ModelSignalsXRay } from "./ModelSignalsXRay";
 import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
 import { useSpatialTracker } from "./provider";
+import { RecipeFlowPanel } from "./RecipeFlowPanel";
 import { ServingTuneDrawer } from "./ServingTuneDrawer";
 import { SessionDirtyBar } from "./SessionDirtyBar";
 import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialOverlayCanvas";
+import { ZoneDrawOverlay } from "./ZoneDrawOverlay";
 import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
 export interface SandboxViewProps {
@@ -65,6 +68,7 @@ const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: s
   { key: "grounding", label: "Grounding Pins" },
   { key: "wildlifeDocs", label: "Pets & Docs" },
   { key: "gestureConnections", label: "Gesture Bands" },
+  { key: "zones", label: "Spatial Zones" },
 ];
 
 /**
@@ -88,6 +92,7 @@ export function SandboxView({
   const [savingStack, setSavingStack] = useState(false);
   const [stackName, setStackName] = useState("");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [drawingZones, setDrawingZones] = useState(false);
   const promptsJoined = tracker.config.calibration.openVocabPrompts.join(", ");
   const [objectPromptOverride, setObjectPromptOverride] = useState<{ base: string; value: string } | null>(null);
   const objectPrompt =
@@ -358,6 +363,34 @@ export function SandboxView({
               className="pointer-events-none absolute top-2.5 left-2.5 z-20"
             />
             <ModelTransitionOverlay onOpenHardwareModal={onOpenHardwareModal} />
+            <ZoneDrawOverlay
+              active={drawingZones}
+              sourceWidth={tracker.channel.getLatestFrame()?.source.width || 1280}
+              sourceHeight={tracker.channel.getLatestFrame()?.source.height || 720}
+              zones={tracker.activeRecipe?.zones ?? []}
+              onAddZone={(zone) => {
+                const cur = tracker.activeRecipe ?? createEmptySpatialRecipe();
+                const next = { ...cur, zones: [...cur.zones, zone] };
+                if (activeProjectId) {
+                  tracker.setProjectRecipe(activeProjectId, next);
+                } else {
+                  tracker.setActiveRecipe(next);
+                }
+              }}
+              onRemoveZone={(zoneId) => {
+                const cur = tracker.activeRecipe ?? createEmptySpatialRecipe();
+                const next = {
+                  ...cur,
+                  zones: cur.zones.filter((z) => z.id !== zoneId),
+                };
+                if (activeProjectId) {
+                  tracker.setProjectRecipe(activeProjectId, next);
+                } else {
+                  tracker.setActiveRecipe(next);
+                }
+              }}
+              onClose={() => setDrawingZones(false)}
+            />
             {tracker.running &&
               tracker.config.sourceKind === "blackmagic" &&
               !tracker.blackmagicLive && <BlackmagicConnectCard variant="stage" />}
@@ -373,6 +406,14 @@ export function SandboxView({
             )}
           </div>
         </div>
+
+        {/* Declarative Spatial Recipe Flow Strip (Models & Gates -> Zones & Signal Chains -> Live Outputs) */}
+        <RecipeFlowPanel
+          activeProjectId={activeProjectId}
+          activeProjectName={activeProjectName}
+          drawingZones={drawingZones}
+          onToggleDrawZones={() => setDrawingZones((v) => !v)}
+        />
 
         {/* CONTEXTUAL CONTROLS (Rendered ONLY when that category is actually ON!) */}
         {(hasEnabled("objects") ||

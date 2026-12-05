@@ -17,6 +17,7 @@ import type {
   ModelParamsMap,
   ServingControlSpec,
 } from "./core/serving-controls";
+import type { SpatialZoneState } from "./core/spatial-zones";
 
 export const MEDIAPIPE_TASKS_VISION_VERSION = "0.10.17" as const;
 
@@ -1846,6 +1847,9 @@ export interface SpatialFrame {
   /** Stabilized / locked collision surfaces extracted from geometry edges, depth & homography */
   surfaces?: SpatialSurface[];
   edgeLock?: SpatialEdgeLockState | null;
+  /** Declarative 2D/3D spatial zone states & recipe SignalBus outputs (omitted when no recipe is active) */
+  zones?: Record<string, SpatialZoneState>;
+  recipeSignals?: Record<string, number>;
   /** Active engines, verified routing statuses, custom category outputs & benchmarking metadata */
   activeEngines: Partial<Record<CategoryId, string>>;
   routingStatus?: Record<string, CategoryRoutingStatus>;
@@ -1888,6 +1892,8 @@ export interface SpatialLayerVisibility {
   gestureConnections?: boolean;
   /** Render stabilized / locked edge surfaces. Defaults true. */
   surfaces?: boolean;
+  /** Render declarative 2D/3D spatial zones & tripwires. Defaults true when `frame.zones` is present. */
+  zones?: boolean;
 }
 
 export interface SpatialCalibrationConfig {

@@ -268,6 +268,8 @@ export function classifyBackendTasksByLane(
     ghostHandsBackendEngineId?: string | null;
     excludeNativeAneEngines?: boolean;
     excludeCategories?: ReadonlySet<CategoryId>;
+    /** Modalities currently sleeping at 0% GPU because a Spatial Recipe gate hasn't woken them */
+    gatedSleepCategories?: ReadonlySet<CategoryId>;
     extraCatalog?: readonly RouterEngineDescriptor[];
     availableBackendIds?: ReadonlySet<string>;
   },
@@ -303,6 +305,7 @@ export function classifyBackendTasksByLane(
 
   for (const cat of allCats) {
     if (opts?.excludeCategories?.has(cat)) continue;
+    if (opts?.gatedSleepCategories?.has(cat)) continue;
     const slot = cfg.router[cat];
     const forcePreprocess = cat === "preprocess" && cfg.calibration.darkRoomBoost;
     if (!slot?.enabled && !forcePreprocess) continue;

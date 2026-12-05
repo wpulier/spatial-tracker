@@ -17,6 +17,7 @@ import type {
   SpatialProjectManifest,
 } from "./projects-store";
 import type { SpatialCoordinateGraph } from "./spatial-transforms";
+import type { SpatialProjectRecipe } from "./spatial-recipe";
 import {
   ZOOM_CURVE_PRESETS,
   type ActionShapersConfig,
@@ -43,6 +44,8 @@ export interface ProjectDefaultsFile {
   calibrationOverrides?: Partial<SpatialCalibrationConfig>;
   /** Optional bundled physical coordinate-space graph for standalone web-ported installations */
   coordinateGraph?: SpatialCoordinateGraph;
+  /** Optional declarative Spatial Recipe (2D/3D zones, SignalBus chains, conditional router gates) */
+  recipe?: SpatialProjectRecipe;
   zoomCurvePreset?: ZoomCurvePresetId | string;
   actionShapers?: Omit<Partial<ActionShapersConfig>, "zoom"> & {
     zoom?: Partial<ActionShapersConfig["zoom"]>;
@@ -192,6 +195,7 @@ export function manifestFromDefaults(
     ...(defaults.interactionConfig ? { defaultInteractionConfig: { ...defaults.interactionConfig } } : {}),
     ...(defaultCalibration ? { defaultCalibration } : {}),
     ...(defaultActionShapers ? { defaultActionShapers } : {}),
+    ...(defaults.recipe ? { defaultRecipe: defaults.recipe } : {}),
     bundledHash,
     ...(meta.repoPath ? { repoPath: meta.repoPath } : {}),
     ...(meta.defaultsPath ? { defaultsPath: meta.defaultsPath } : {}),
@@ -259,6 +263,7 @@ export function projectRecordToDefaultsFile(
       ? { calibrationOverrides: { ...project.calibrationOverrides } }
       : {}),
     ...(existing?.coordinateGraph ? { coordinateGraph: existing.coordinateGraph } : {}),
+    ...(project.recipe ? { recipe: project.recipe } : existing?.recipe ? { recipe: existing.recipe } : {}),
     ...(existing?.zoomCurvePreset ? { zoomCurvePreset: existing.zoomCurvePreset } : {}),
     ...(project.actionShapers ? { actionShapers: { ...project.actionShapers } } : {}),
   };

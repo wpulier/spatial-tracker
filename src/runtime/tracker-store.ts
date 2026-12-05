@@ -233,6 +233,7 @@ export class TrackerStore {
       replayingClip: false,
       projects: serverPd.projects,
       activeProject: serverPd.activeProject,
+      activeRecipe: serverPd.activeRecipe,
       studioUrl: this.isStandalone
         ? ""
         : this.serviceClient.studioUrl(
@@ -333,6 +334,17 @@ export class TrackerStore {
             this.isStandalone ? null : (this.connection.serviceHealth?.wsPort ?? null),
           getBackendEngines: () => this.connection.backendEngines,
           getAllEngines: () => this.getEngines(),
+          getActiveRecipe: () => this.projectsDefaults.activeRecipe,
+          onTriggerOnDemandGate: async (target) => {
+            if (this.isStandalone || !this.connection.isServiceOnline()) return;
+            if (target === "vlm") {
+              await this.actions.queryVlm();
+            } else if (target === "grounding") {
+              await this.actions.queryGrounding();
+            } else if (target === "scene3d") {
+              await this.actions.captureScene3d();
+            }
+          },
           getAbcState: () => ({
             activeMethodId: this.labController?.activeMethodId ?? INITIAL_LAB_SNAPSHOT.activeMethodId,
             methods: this.labController?.abcMethods ?? INITIAL_LAB_SNAPSHOT.abcMethods,
@@ -462,6 +474,7 @@ export class TrackerStore {
       replayingClip: cam.replayingClip,
       projects: pd.projects,
       activeProject: pd.activeProject,
+      activeRecipe: pd.activeRecipe,
       studioUrl: this.isStandalone
         ? ""
         : this.serviceClient.studioUrl(
@@ -623,6 +636,8 @@ export class TrackerStore {
         pd.setProjectModelOverride(projectId, categoryId, modelId),
       setProjectProductionModel: (projectId, categoryId, modelId) =>
         pd.setProjectProductionModel(projectId, categoryId, modelId),
+      setProjectRecipe: (projectId, recipe) => pd.setProjectRecipe(projectId, recipe),
+      setActiveRecipe: (recipe) => pd.setActiveRecipe(recipe),
       writeProjectDefaultsToRepo: (projectId, opts) =>
         pd.writeProjectDefaultsToRepo(projectId, opts),
       reloadProjectDefaultsFromRepo: (projectId) => pd.reloadProjectDefaultsFromRepo(projectId),

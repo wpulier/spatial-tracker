@@ -1,6 +1,7 @@
 import type { SpatialStreamChannel } from "../../channel";
 import type { SpatialDefaultsState, StackedSituationDefault } from "../../core/defaults-store";
 import type { SpatialProjectConfigRecord, SpatialProjectManifest } from "../../core/projects-store";
+import type { SpatialProjectRecipe } from "../../core/spatial-recipe";
 import type { ReadoutFrame } from "../../core/readout";
 import type { LabSessionState, SessionDirtyDiff } from "../../core/session-store";
 import type { ActionShapersConfig, ServingQualityPreset } from "../../core/serving-controls";
@@ -211,6 +212,8 @@ export interface TrackerStoreState {
 
   projects: SpatialProjectConfigRecord[];
   activeProject: SpatialProjectConfigRecord | null;
+  /** Active declarative Spatial Recipe (project recipe or ephemeral Studio Sandbox recipe) */
+  activeRecipe: SpatialProjectRecipe | null;
   studioUrl: string;
 
   defaults: SpatialDefaultsState;
@@ -287,6 +290,8 @@ export interface TrackerStoreActions {
     categoryId: CategoryId,
     modelId: string | null | "__auto__",
   ) => void;
+  setProjectRecipe: (projectId: string, recipe: SpatialProjectRecipe | null) => void;
+  setActiveRecipe: (recipe: SpatialProjectRecipe | null) => void;
   writeProjectDefaultsToRepo: (
     projectId: string,
     opts?: {
