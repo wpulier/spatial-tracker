@@ -111,6 +111,14 @@ export {
   type ProjectPortabilityReport,
 } from "./core/project-portability";
 export {
+  getProjectBlueprint,
+  PROJECT_BLUEPRINTS,
+  suggestBlueprintForStack,
+  type OptionalSdkSubpath,
+  type ProjectBlueprintId,
+  type SpatialProjectBlueprint,
+} from "./core/project-blueprints";
+export {
   detectSegmentCrossing2D,
   pointInPolygon2D,
   SpatialZoneEvaluator,

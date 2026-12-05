@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FolderPlus,
   GitCompareArrows,
   Layers,
   Loader2,
@@ -31,6 +32,7 @@ import { createEmptySpatialRecipe } from "../core/spatial-recipe";
 import type { CategoryId, SpatialLayerVisibility } from "../protocol";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import { ActiveGesturePill } from "./ActiveGesturePill";
+import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
 import { getHumanEngineNameById } from "./human-labels";
 import { ModelSignalsXRay } from "./ModelSignalsXRay";
@@ -50,6 +52,7 @@ export interface SandboxViewProps {
   onCompareStack: () => void;
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
+  onForkToProject?: (seed: ForkToProjectSeed) => void;
 }
 
 const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: string }> = [
@@ -83,6 +86,7 @@ export function SandboxView({
   onCompareStack,
   onOpenHardwareModal,
   onOpenDataset,
+  onForkToProject,
 }: SandboxViewProps) {
   const tracker = useSpatialTracker();
   const overlayCaptureRefs = useRef<SpatialOverlayCaptureRefs | null>(null);
@@ -275,6 +279,31 @@ export function SandboxView({
                 <Save size={11} />
                 Save Stack
               </button>
+
+              {onForkToProject && (
+                <button
+                  type="button"
+                  data-testid="sandbox-fork-project-btn"
+                  onClick={() => {
+                    const models: Partial<Record<CategoryId, string>> = {};
+                    for (const c of enabledCategories) {
+                      const eng = tracker.config.router[c.id]?.primaryEngineId;
+                      if (eng) models[c.id] = eng;
+                    }
+                    onForkToProject({
+                      suggestedName: activeProjectName ? `${activeProjectName} Fork` : "Custom Spatial App",
+                      blueprintId: "custom-recipe",
+                      categories: enabledCategories.map((c) => c.id),
+                      models,
+                      recipe: tracker.activeRecipe,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-emerald-100 hover:bg-emerald-500/22"
+                >
+                  <FolderPlus size={11} />
+                  Fork to Project
+                </button>
+              )}
 
               {layersOpen && (
                 <div className="absolute top-9 right-0 z-40 w-[230px] rounded-xl border border-white/14 bg-[#0B0F19]/98 p-2.5 shadow-2xl backdrop-blur-xl">

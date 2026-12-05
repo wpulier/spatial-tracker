@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from
 import type { CategoryId } from "../protocol";
 import { CompareView } from "./CompareView";
 import { DefaultsHubView } from "./DefaultsHubView";
+import { ForkToProjectModal, type ForkToProjectSeed } from "./ForkToProjectModal";
 import { GymView } from "./GymView";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
@@ -95,6 +96,12 @@ export function SpatialTrackerStudio({
   const [focusedDatasetId, setFocusedDatasetId] = useState<string | null>(null);
   const [untaggedDatasetsCount, setUntaggedDatasetsCount] = useState(0);
   const [hardwareModalOpen, setHardwareModalOpen] = useState(false);
+  const [forkModalSeed, setForkModalSeed] = useState<ForkToProjectSeed | null>(null);
+  const [forkModalOpen, setForkModalOpen] = useState(false);
+  const openForkModal = (seed?: ForkToProjectSeed) => {
+    setForkModalSeed(seed ?? null);
+    setForkModalOpen(true);
+  };
   // ?simDataset=<clip>: play a Gym study clip through the Gym as if live and store it as a run.
   const [simRequest] = useState(() => (typeof window !== "undefined" ? readGymSimLiveRequest(window.location.search) : null));
   const [gymMount, setGymMount] = useState<{ key: number; scenarioId: string | null }>({ key: 0, scenarioId: null });
@@ -288,6 +295,7 @@ export function SpatialTrackerStudio({
             onJumpToCompare={handleJumpToCompare}
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
+            onForkToProject={openForkModal}
           />
         )}
 
@@ -306,6 +314,7 @@ export function SpatialTrackerStudio({
             onCompareStack={() => handleJumpToCompare("stacked", "__sandbox__")}
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
+            onForkToProject={openForkModal}
           />
         )}
 
@@ -349,10 +358,21 @@ export function SpatialTrackerStudio({
           <PoweringView
             initialProjectId={focusedProjectId ?? undefined}
             onOpenDefaults={() => handleTabChange("defaults")}
+            onForkToProject={openForkModal}
           />
         )}
       </main>
       {simRequest && <GymSimLiveRunner request={simRequest} onEnterGym={handleSimEnterGym} />}
+
+      <ForkToProjectModal
+        open={forkModalOpen}
+        seed={forkModalSeed}
+        onClose={() => setForkModalOpen(false)}
+        onOpenProjectContext={(pid) => {
+          handleSelectProjectContext(pid);
+          handleTabChange("sandbox");
+        }}
+      />
 
       <ModelsHardwareModal
         open={hardwareModalOpen}

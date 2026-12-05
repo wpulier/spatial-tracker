@@ -32,6 +32,8 @@ import {
 } from "../../protocol";
 import type {
   BackendModelSlot,
+  SpawnProjectRequest,
+  SpawnProjectResult,
   TrackerBlackmagicDoctor,
   TrackerServiceHealth,
   WriteProjectDefaultsResult,
@@ -301,6 +303,7 @@ export interface TrackerStoreActions {
     },
   ) => Promise<WriteProjectDefaultsResult>;
   reloadProjectDefaultsFromRepo: (projectId: string) => Promise<WriteProjectDefaultsResult>;
+  spawnProject: (payload: SpawnProjectRequest) => Promise<SpawnProjectResult>;
   enterProjectSandbox: (projectId: string) => void;
   applySessionToProject: (projectId: string) => void;
   setProjectGestureBinding: (projectId: string, actionId: ExperienceActionId, primitiveId: GesturePrimitiveId) => void;

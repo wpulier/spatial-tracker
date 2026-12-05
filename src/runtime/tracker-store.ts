@@ -641,6 +641,7 @@ export class TrackerStore {
       writeProjectDefaultsToRepo: (projectId, opts) =>
         pd.writeProjectDefaultsToRepo(projectId, opts),
       reloadProjectDefaultsFromRepo: (projectId) => pd.reloadProjectDefaultsFromRepo(projectId),
+      spawnProject: (payload) => pd.spawnProject(payload),
       enterProjectSandbox: (projectId) => pd.enterProjectSandbox(projectId),
       applySessionToProject: (projectId) => pd.applySessionToProject(projectId),
       setProjectGestureBinding: (projectId, actionId, primitiveId) =>

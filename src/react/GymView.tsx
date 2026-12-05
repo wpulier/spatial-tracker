@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  FolderPlus,
   GitCompareArrows,
   Layers,
   Loader2,
@@ -33,11 +34,13 @@ import {
   getModelDisplayName,
   getModelsForCategory,
 } from "../core/registry";
+import { suggestBlueprintForStack } from "../core/project-blueprints";
 import { mergeScenarioBindings } from "../core/gym-study";
 import { resolveSoloScenarioBindingOps } from "../core/session-store";
 import { getOrFallbackGymScenario } from "../gym";
 import type { CategoryId, SpatialGestureKind } from "../protocol";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
+import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { GestureFlipStrip } from "./GestureFlipStrip";
 import { DISCOVER_GROUPS, GymDiscoverGallery } from "./GymDiscoverGallery";
 import { GymInspectorPanel } from "./GymInspectorPanel";
@@ -57,6 +60,7 @@ export interface GymViewProps {
   onJumpToCompare: (kind: "solo" | "stacked", targetId: string) => void;
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
+  onForkToProject?: (seed: ForkToProjectSeed) => void;
   consumerName: string;
   initialMode?: "solo" | "stacks";
   initialSoloCategoryId?: CategoryId;
@@ -75,6 +79,7 @@ export function GymView({
   onJumpToCompare,
   onOpenHardwareModal,
   onOpenDataset,
+  onForkToProject,
   consumerName,
   initialMode,
   initialSoloCategoryId,
@@ -695,6 +700,23 @@ export function GymView({
                       <GitCompareArrows size={12} />
                       Compare
                     </button>
+                    {onForkToProject && (
+                      <button
+                        type="button"
+                        data-testid="gym-fork-project-btn"
+                        onClick={() =>
+                          onForkToProject({
+                            suggestedName: `${getCategory(selectedCategoryId)?.shortName ?? selectedCategoryId} App`,
+                            blueprintId: suggestBlueprintForStack(selectedStackId, [selectedCategoryId]),
+                            categories: [selectedCategoryId],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/22"
+                      >
+                        <FolderPlus size={12} />
+                        Fork to Project
+                      </button>
+                    )}
                   </div>
                 </div>
 

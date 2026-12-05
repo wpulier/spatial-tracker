@@ -372,6 +372,7 @@ def make_handler(
     hub_logs: HubLogRing | None = None,
     datasets_dir: Path | None = None,
     proposals_dir: Path | None = None,
+    spawn_parent_dir: Path | None = None,
 ):
     resolved_studio_dir = resolve_studio_dist_dir(studio_dist_dir)
     active_logs = hub_logs or get_hub_logs()
@@ -1081,6 +1082,139 @@ def make_handler(
                 self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
+            if path == "/api/projects/spawn":
+                if not self._require_trusted_control_request():
+                    return
+                if not isinstance(body, dict):
+                    self._send_json({"ok": False, "error": "Body must be a JSON object"}, HTTPStatus.BAD_REQUEST)
+                    return
+                slug = str(body.get("slug") or "").strip().lower()
+                if not re.match(r"^[a-z0-9][a-z0-9-]{1,48}$", slug):
+                    self._send_json(
+                        {"ok": False, "error": "Invalid project slug (use lowercase kebab-case, 2-49 chars)"},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                tracker_repo = SERVICE_DIR.parent.resolve()
+                parent_dir = (spawn_parent_dir or tracker_repo.parent).resolve()
+                target_dir = (parent_dir / slug).resolve()
+                if target_dir.parent != parent_dir or target_dir == tracker_repo:
+                    self._send_json({"ok": False, "error": "Invalid target workspace path"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if target_dir.exists():
+                    self._send_json(
+                        {"ok": False, "conflict": True, "error": f"Project folder already exists: {target_dir}"},
+                        HTTPStatus.CONFLICT,
+                    )
+                    return
+
+                script_path = tracker_repo / "scripts" / "create-project.mjs"
+                cmd = ["node", str(script_path), slug, "--dir", str(target_dir)]
+                if isinstance(body.get("name"), str) and body["name"].strip():
+                    cmd.extend(["--name", body["name"].strip()[:80]])
+                if isinstance(body.get("description"), str) and body["description"].strip():
+                    cmd.extend(["--description", body["description"].strip()[:240]])
+                if isinstance(body.get("blueprint"), str) and body["blueprint"].strip():
+                    cmd.extend(["--blueprint", body["blueprint"].strip()[:64]])
+                if isinstance(body.get("template"), str) and body["template"].strip():
+                    cmd.extend(["--template", body["template"].strip()[:32]])
+                if isinstance(body.get("runtimeMode"), str) and body["runtimeMode"].strip():
+                    cmd.extend(["--runtime-mode", body["runtimeMode"].strip()[:24]])
+                if isinstance(body.get("port"), int) and 1024 <= int(body["port"]) <= 65535:
+                    cmd.extend(["--port", str(int(body["port"]))])
+                if isinstance(body.get("categories"), list) and body["categories"]:
+                    cats_csv = ",".join(str(c).strip() for c in body["categories"] if isinstance(c, str) and c.strip())
+                    if cats_csv:
+                        cmd.extend(["--categories", cats_csv])
+                if isinstance(body.get("models"), dict) and body["models"]:
+                    models_csv = ",".join(
+                        f"{str(k).strip()}={str(v).strip()}"
+                        for k, v in body["models"].items()
+                        if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
+                    )
+                    if models_csv:
+                        cmd.extend(["--models", models_csv])
+                if isinstance(body.get("productionModels"), dict) and body["productionModels"]:
+                    pm_csv = ",".join(
+                        f"{str(k).strip()}={'null' if v is None else str(v).strip()}"
+                        for k, v in body["productionModels"].items()
+                        if isinstance(k, str) and k.strip() and (v is None or (isinstance(v, str) and v.strip()))
+                    )
+                    if pm_csv:
+                        cmd.extend(["--production-models", pm_csv])
+                if isinstance(body.get("actions"), list) and body["actions"]:
+                    acts_csv = ",".join(str(a).strip() for a in body["actions"] if isinstance(a, str) and a.strip())
+                    if acts_csv:
+                        cmd.extend(["--actions", acts_csv])
+                if isinstance(body.get("recipe"), dict):
+                    cmd.extend(["--recipe-json", json.dumps(body["recipe"])])
+                if body.get("noGit") is True:
+                    cmd.append("--no-git")
+                if body.get("noSymlink") is True:
+                    cmd.append("--no-symlink")
+
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        cwd=str(tracker_repo),
+                        capture_output=True,
+                        text=True,
+                        timeout=30.0,
+                        check=False,
+                    )
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"Project spawner failed: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+
+                if proc.returncode != 0:
+                    err_msg = (proc.stderr or proc.stdout or f"create-project exited {proc.returncode}").strip()
+                    self._send_json({"ok": False, "error": err_msg[-600:]}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                try:
+                    spawned = json.loads(proc.stdout)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"Invalid spawner output: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+
+                cfg_out = spawned.get("project") if isinstance(spawned, dict) else {}
+                reg_payload = {
+                    "id": cfg_out.get("id") or slug,
+                    "name": cfg_out.get("name") or slug,
+                    "description": cfg_out.get("description") or "",
+                    "url": f"http://127.0.0.1:{cfg_out.get('port', 5175)}/",
+                    "categories": cfg_out.get("categories") or ["hands"],
+                    "recommendedModels": cfg_out.get("models") or {},
+                    "productionModels": cfg_out.get("productionModels") or {},
+                    "actions": cfg_out.get("actions") or [],
+                    "repoPath": str(target_dir),
+                    "defaultsPath": cfg_out.get("defaultsPath") or "src/tracker-project.defaults.json",
+                    "qaDir": "qa",
+                    "surfaces": ["main"],
+                }
+                if isinstance(cfg_out.get("recipe"), dict):
+                    reg_payload["defaultRecipe"] = cfg_out["recipe"]
+                reg_res = router.register_project(reg_payload)
+                active_logs.record("info", "server", "project_spawned", f"Spawned standalone project '{slug}' at {target_dir}")
+                self._send_json(
+                    {
+                        "ok": True,
+                        "projectId": slug,
+                        "repoPath": str(target_dir),
+                        "port": cfg_out.get("port", 5175),
+                        "blueprintId": cfg_out.get("blueprintId"),
+                        "filesWritten": spawned.get("filesWritten", []),
+                        "commands": {
+                            "install": f"cd {target_dir} && npm install",
+                            "dev": f"cd {target_dir} && npm run dev",
+                        },
+                        "project": reg_res.get("project"),
+                        "projects": reg_res.get("projects"),
+                    },
+                    HTTPStatus.OK,
+                )
+                return
+
             if path.startswith("/api/projects/"):
                 rest = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
                 if rest.endswith("/heartbeat"):
@@ -1614,6 +1748,7 @@ def create_server(
     studio_dist_dir: Path | None = None,
     explicit_phone_host: str | None = None,
     allow_usb: bool = False,
+    spawn_parent_dir: Path | None = None,
     excluded_hosts: set[str] | None = None,
     enable_srt: bool = True,
     enable_ws: bool = True,
@@ -1775,6 +1910,7 @@ def create_server(
             studio_dist_dir=studio_dist_dir,
             hub_logs=hub_logs,
             proposals_dir=proposals_dir,
+            spawn_parent_dir=spawn_parent_dir,
         ),
     )
     server_ref.append(server)

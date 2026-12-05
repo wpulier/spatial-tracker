@@ -92,3 +92,62 @@ test("scaffoldProject generates a standalone headless-python consumer repo", asy
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("scaffoldProject supports --blueprint, --recipe-json, productionModels, and standalone runtime-mode.ts", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "st-scaffold-bp-"));
+  try {
+    const targetDir = path.join(tmp, "zones-app");
+    const customRecipe = {
+      version: 1,
+      zones: [
+        {
+          id: "custom-box",
+          label: "Custom Box",
+          kind: "polygon-2d",
+          points: [
+            { x: 0.2, y: 0.2 },
+            { x: 0.8, y: 0.2 },
+            { x: 0.8, y: 0.8 },
+            { x: 0.2, y: 0.8 },
+          ],
+          targets: ["hand-index"],
+        },
+      ],
+      signalChains: [],
+      routerGates: [],
+    };
+    const res = await scaffoldProject({
+      slug: "zones-app",
+      blueprint: "tabletop-zones",
+      recipeJson: JSON.stringify(customRecipe),
+      runtimeMode: "hybrid",
+      dir: targetDir,
+      noGit: true,
+      noSymlink: true,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.project.blueprintId, "tabletop-zones");
+    assert.equal(fs.existsSync(path.join(targetDir, "src/lib/runtime-mode.ts")), true);
+    const runtimeModeSrc = fs.readFileSync(path.join(targetDir, "src/lib/runtime-mode.ts"), "utf8");
+    assert.match(runtimeModeSrc, /serviceUrl: null/);
+    assert.match(runtimeModeSrc, /tracker/);
+
+    const mainTsx = fs.readFileSync(path.join(targetDir, "src/main.tsx"), "utf8");
+    assert.match(mainTsx, /resolveTrackerRuntimeMode/);
+
+    const viteCfg = fs.readFileSync(path.join(targetDir, "vite.config.ts"), "utf8");
+    assert.match(viteCfg, /autoMirrorDefaults/);
+
+    const defaults = JSON.parse(
+      fs.readFileSync(path.join(targetDir, "src/tracker-project.defaults.json"), "utf8"),
+    );
+    assert.deepEqual(defaults.productionModels, {
+      hands: "browser:mediapipe-hands",
+      objects: null,
+    });
+    assert.equal(defaults.recipe.zones[0].id, "custom-box");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
