@@ -407,6 +407,121 @@ class TestDetectorRunnerAndTrainer(unittest.TestCase):
             self.assertEqual(assist_res.get("draftedBoxCount"), 0)
             self.assertTrue(verify_boxes_lock(cdir)["locked"])
 
+    def test_phase6b_native_ane_coreml_detector_dual_routing_and_dispatch(self) -> None:
+        from unittest.mock import patch
+        from trainer.custom_registry import upsert_custom_model
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "data"
+            art_dir = data_dir / "custom-models" / "ane-mug"
+            art_dir.mkdir(parents=True)
+            onnx_file = art_dir / "ane-mug.onnx"
+            onnx_file.write_bytes(b"fake-onnx")
+            mlpkg_dir = art_dir / "ane-mug.mlpackage"
+            mlpkg_dir.mkdir()
+            (mlpkg_dir / "Manifest.json").write_text('{"fileFormatVersion": "1.0.0"}', encoding="utf-8")
+
+            upsert_custom_model(
+                {
+                    "id": "custom-detector:ane-mug",
+                    "slug": "ane-mug",
+                    "kind": "custom-detector",
+                    "modality": "objects",
+                    "name": "ANE Mug",
+                    "projectId": "desk",
+                    "classes": ["mug", "wand"],
+                    "inputSize": 416,
+                    "outputFormat": "yolo-e2e",
+                    "onnxPath": str(onnx_file),
+                    "coremlPath": str(mlpkg_dir),
+                    "confThreshold": 0.35,
+                },
+                data_dir,
+            )
+
+            router = PerceptionRouter(
+                profiles_path=data_dir / "profiles.json",
+                projects_path=data_dir / "projects.json",
+                worker_mode="inproc",
+                hydrate_from_manifest=True,
+            )
+            try:
+                # Force darwin + available Apple Vision worker to verify dual-runtime routing on every OS!
+                with patch("router.engine_router.sys.platform", "darwin"), patch.object(
+                    router._apple_vision, "available", return_value=True
+                ):
+                    router._hydrate_custom_models_from_disk(data_dir)
+                    plug = router.registry.get("custom-detector:ane-mug")
+                    self.assertIsNotNone(plug)
+                    self.assertEqual(plug.runtime, "coreml-ane")
+                    self.assertEqual(plug.runtime_tag, "ANE CoreML")
+                    self.assertEqual(plug.ane_task, "coreml-objects")
+                    self.assertEqual(plug.worker_pool, "native-ane")
+
+                    captured_kwargs: dict[str, Any] = {}
+
+                    def _fake_infer(jpeg_bytes, tasks, mirror_x, **kwargs):
+                        captured_kwargs.update({"tasks": tasks, "mirror_x": mirror_x, **kwargs})
+                        return {
+                            "ok": True,
+                            "coremlObjects": [
+                                {
+                                    "trackId": "ane-cdet-0",
+                                    "label": "mug",
+                                    "score": 0.91,
+                                    "bbox": {"x": 0.2, "y": 0.3, "w": 0.25, "h": 0.3},
+                                    "promptSource": "closed-set",
+                                    "engineId": "custom-detector:ane-mug",
+                                }
+                            ],
+                            "coremlObjectsEngineId": "custom-detector:ane-mug",
+                        }
+
+                    img = np.full((120, 160, 3), 64, dtype=np.uint8)
+                    ok_jpg, jpg_buf = cv2.imencode(".jpg", img)
+                    self.assertTrue(ok_jpg)
+                    with patch.object(router._apple_vision, "infer", side_effect=_fake_infer):
+                        res = router.infer_jpeg(
+                            jpg_buf.tobytes(),
+                            tasks=["objects"],
+                            engines={"objects": "custom-detector:ane-mug"},
+                            model_params={"custom-detector:ane-mug": {"confThreshold": 0.42}},
+                        )
+                    self.assertIn("coreml-objects", captured_kwargs["tasks"])
+                    self.assertEqual(captured_kwargs["custom_detector_path"], str(mlpkg_dir))
+                    self.assertEqual(captured_kwargs["custom_detector_id"], "custom-detector:ane-mug")
+                    self.assertAlmostEqual(captured_kwargs["custom_detector_conf"], 0.42, places=3)
+                    self.assertEqual(captured_kwargs["custom_detector_labels"], ["mug", "wand"])
+                    self.assertEqual(res["activeEngines"].get("objects"), "custom-detector:ane-mug")
+                    self.assertEqual(res["routingStatus"]["objects"]["state"], "live")
+                    self.assertEqual(len(res.get("objects") or []), 1)
+                    self.assertEqual(res["objects"][0]["label"], "mug")
+
+                # When Apple Vision worker is unavailable (e.g. Linux / non-macOS), seamlessly falls back to ORT!
+                with patch.object(router._apple_vision, "available", return_value=False):
+                    router._hydrate_custom_models_from_disk(data_dir)
+                    plug_fb = router.registry.get("custom-detector:ane-mug")
+                    self.assertIsNotNone(plug_fb)
+                    self.assertEqual(plug_fb.runtime, "onnx-coreml")
+                    self.assertIsNone(plug_fb.ane_task)
+
+                # On macOS hardware with compiled apple-vision-worker, smoke-verify live binary handles coreml-objects gracefully
+                if sys.platform == "darwin" and router._apple_vision.available():
+                    live_res = router._apple_vision.infer(
+                        jpg_buf.tobytes(),
+                        ["coreml-objects"],
+                        True,
+                        custom_detector_path=str(root / "nonexistent.mlpackage"),
+                        custom_detector_id="custom-detector:ane-mug",
+                        custom_detector_conf=0.35,
+                        custom_detector_labels=["mug", "wand"],
+                    )
+                    self.assertIsInstance(live_res, dict)
+                    self.assertTrue(live_res.get("ok"))
+            finally:
+                router.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
