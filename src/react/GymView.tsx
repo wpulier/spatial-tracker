@@ -10,6 +10,7 @@ import {
   FolderPlus,
   GitCompareArrows,
   Layers,
+  Link2,
   Loader2,
   Plus,
   RotateCcw,
@@ -53,6 +54,7 @@ import { GymInspectorPanel } from "./GymInspectorPanel";
 import { GymQuickJump } from "./GymQuickJump";
 import { GymStudiesZone } from "./GymStudiesZone";
 import { GymWorkbenchDock, type GymWorkbenchTab } from "./GymWorkbenchDock";
+import { buildGymDeepLinkSearch, buildGymDeepLinkUrl } from "./gym-deep-link";
 import {
   getHumanEngineNameById,
   getHumanEngineNoteById,
@@ -75,6 +77,14 @@ export interface GymViewProps {
   initialStackId?: string | null;
   /** Open on this scenario / experiment (e.g. a sim-live run of a study recorded in it). */
   initialScenarioId?: string | null;
+  /** Open directly into the Discover gallery (`?discover=1`). */
+  initialDiscoverOpen?: boolean;
+  /** Optional stage backdrop override (`?backdrop=ar-camera|canvas-pip`). */
+  initialBackdrop?: StageBackdropMode | null;
+  /** Optional workbench dock tab to open on load (`?workbench=tune|xray|scope|grade`). */
+  initialWorkbenchTab?: GymWorkbenchTab | null;
+  /** Keep the browser URL query params synced with the active Gym item (default true). */
+  syncUrl?: boolean;
   onGymTargetChange?: (target: {
     mode: "solo" | "stacks";
     categoryId: CategoryId;
@@ -279,12 +289,16 @@ export function GymView({
   initialSoloCategoryId,
   initialStackId,
   initialScenarioId,
+  initialDiscoverOpen,
+  initialBackdrop,
+  initialWorkbenchTab,
+  syncUrl = true,
   onGymTargetChange,
 }: GymViewProps) {
   const tracker = useSpatialTracker();
   const actions = useSpatialTrackerActions();
 
-  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(Boolean(initialDiscoverOpen));
   const [railTab, setRailTab] = useState<"solo" | "stacks">(() =>
     initialMode ?? (tracker.session.mode === "gym-stack" ? "stacks" : "solo"),
   );
@@ -298,11 +312,12 @@ export function GymView({
   });
   // Allow choosing Sun Orb AR alongside Depth Brush inside the depth-creative stack
   const [scenarioOverrideId, setScenarioOverrideId] = useState<string | null>(initialScenarioId ?? null);
-  const [backdropOverride, setBackdropOverride] = useState<StageBackdropMode | null>(null);
+  const [backdropOverride, setBackdropOverride] = useState<StageBackdropMode | null>(initialBackdrop ?? null);
   const [showOfflineModels, setShowOfflineModels] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
-  const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [workbenchTab, setWorkbenchTab] = useState<GymWorkbenchTab>("xray");
+  const [workbenchOpen, setWorkbenchOpen] = useState(Boolean(initialWorkbenchTab));
+  const [workbenchTab, setWorkbenchTab] = useState<GymWorkbenchTab>(initialWorkbenchTab ?? "xray");
+  const [linkCopied, setLinkCopied] = useState(false);
   const [telemetry, setTelemetry] = useState<StageTelemetrySnapshot | null>(null);
   const [intendedGesture, setIntendedGesture] = useState<SpatialGestureKind | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
@@ -333,6 +348,26 @@ export function GymView({
     window.setTimeout(() => setStackSavedNotice(false), 1600);
   };
 
+  const handleCopyDeepLink = () => {
+    if (typeof window === "undefined") return;
+    const url = buildGymDeepLinkUrl(
+      window.location.href,
+      {
+        mode: railTab,
+        categoryId: selectedCategoryId,
+        stackId: selectedStackId,
+        scenarioId: activeScenarioId,
+        discover: discoverOpen,
+        backdrop: backdropOverride,
+        workbench: workbenchOpen ? workbenchTab : null,
+      },
+      tracker.defaults.stacks,
+    );
+    void navigator.clipboard?.writeText(url).catch(() => {});
+    setLinkCopied(true);
+    window.setTimeout(() => setLinkCopied(false), 1400);
+  };
+
   const categories = getCategories();
   const activeCategory = getCategory(selectedCategoryId) ?? categories[0];
   const activeStack =
@@ -350,6 +385,42 @@ export function GymView({
 
   const activePlugin = getOrFallbackGymScenario(activeScenarioId);
   const scenarioOverride = tracker.defaults.gymScenarioOverrides?.[activeScenarioId];
+
+  // Keep browser URL synced with the active Gym item so any item can be shared or bookmarked directly
+  useEffect(() => {
+    if (!syncUrl || typeof window === "undefined") return;
+    const nextSearch = buildGymDeepLinkSearch(
+      window.location.search,
+      {
+        mode: railTab,
+        categoryId: selectedCategoryId,
+        stackId: selectedStackId,
+        scenarioId: activeScenarioId,
+        discover: discoverOpen,
+        backdrop: backdropOverride,
+        workbench: workbenchOpen ? workbenchTab : null,
+      },
+      tracker.defaults.stacks,
+    );
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${nextSearch}${window.location.hash}`,
+      );
+    }
+  }, [
+    syncUrl,
+    railTab,
+    selectedCategoryId,
+    selectedStackId,
+    activeScenarioId,
+    discoverOpen,
+    backdropOverride,
+    workbenchOpen,
+    workbenchTab,
+    tracker.defaults.stacks,
+  ]);
   const backdropMode: StageBackdropMode = backdropOverride ?? activePlugin.defaultBackdrop;
   const soloDimensions = getCategoryDimensions(selectedCategoryId);
   const activeSoloDimension =
@@ -889,6 +960,20 @@ export function GymView({
                       <GitCompareArrows size={11} />
                       Compare
                     </button>
+                    <button
+                      type="button"
+                      data-testid="gym-copy-link-btn"
+                      title="Copy direct link to this Gym view"
+                      onClick={handleCopyDeepLink}
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium transition ${
+                        linkCopied
+                          ? "text-[#7ce2ad]"
+                          : "text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                      }`}
+                    >
+                      {linkCopied ? <Check size={11} /> : <Link2 size={11} />}
+                      {linkCopied ? "Copied" : "Link"}
+                    </button>
                     {onForkToProject && (
                       <button
                         type="button"
@@ -1067,6 +1152,20 @@ export function GymView({
                     >
                       <GitCompareArrows size={11} />
                       Compare Stack
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="gym-stack-copy-link-btn"
+                      title="Copy direct link to this Gym stack"
+                      onClick={handleCopyDeepLink}
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium transition ${
+                        linkCopied
+                          ? "text-[#7ce2ad]"
+                          : "text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                      }`}
+                    >
+                      {linkCopied ? <Check size={11} /> : <Link2 size={11} />}
+                      {linkCopied ? "Copied" : "Link"}
                     </button>
                     {onForkToProject && (
                       <button
