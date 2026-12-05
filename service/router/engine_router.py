@@ -1488,6 +1488,8 @@ class PerceptionRouter:
                 if use_native_ane_coreml and coreml_path is not None:
                     next_coreml_det_entries[mid] = {
                         "coremlPath": str(coreml_path),
+                        "onnxPath": str(onnx_path) if onnx_path.is_file() else "",
+                        "entry": dict(entry),
                         "classes": [str(c) for c in (entry.get("classes") or [])],
                         "confThreshold": float(entry.get("confThreshold") or 0.25),
                     }
@@ -1812,6 +1814,58 @@ class PerceptionRouter:
             return {"ok": False, "error": f"Unknown custom temporal model: {mid}"}
         out = self._run_custom_temporal_inproc(mid, entry, frame)
         return out if isinstance(out, dict) else {"ok": False, "error": "Temporal inference failed"}
+
+    def infer_custom_detector_onnx(
+        self,
+        model_id: str,
+        jpeg_bytes: bytes,
+        *,
+        mirror_x: bool = True,
+        conf: float | None = None,
+        iou: float | None = None,
+        max_det: int | None = None,
+    ) -> dict[str, Any]:
+        """Executes a `custom-detector:<id>` sibling ONNX model in the `realtime` worker (or inproc).
+
+        Used both directly and as a transparent ANE -> ORT CoreML fallback without ever importing
+        `onnxruntime` into the `:8770` Hub parent.
+        """
+        mid = model_id.strip().lower()
+        if self._ml_supervisor is not None and self.worker_mode == "subprocess":
+            try:
+                return self._ml_supervisor.call_rpc(
+                    "realtime",
+                    "infer_custom_detector",
+                    {
+                        "modelId": mid,
+                        "mirrorX": bool(mirror_x),
+                        "conf": conf,
+                        "iou": iou,
+                        "maxDet": max_det,
+                    },
+                    payload=jpeg_bytes,
+                )
+            except Exception as exc:
+                return {"ok": False, "error": str(exc), "objects": []}
+
+        from trainer.custom_registry import get_custom_model
+
+        entry = get_custom_model(mid, self._custom_models_data_dir)
+        if entry is None:
+            coreml_meta = self._custom_detector_coreml_entries.get(mid)
+            entry = coreml_meta.get("entry") if isinstance(coreml_meta, dict) else None
+        if not isinstance(entry, dict):
+            return {"ok": False, "error": f"Unknown custom detector model: {mid}", "objects": []}
+        bgr = self._sota.decode_bgr(jpeg_bytes, bool(mirror_x))
+        if bgr is None:
+            return {"ok": False, "error": "Failed to decode JPEG for custom detector", "objects": []}
+        runner = self._custom_detector_runners.get(mid)
+        if runner is None:
+            from router.runners.custom_detector_runner import CustomDetectorOnnxRunner
+
+            runner = CustomDetectorOnnxRunner(entry)
+            self._custom_detector_runners[mid] = runner
+        return runner.infer_bgr(bgr, conf=conf, iou=iou, max_det=max_det)
 
     def _run_post_landmark_temporals(
         self,
@@ -2712,6 +2766,11 @@ class PerceptionRouter:
             patch["activeEngines"]["objects"] = det_eng
             patch["timingsMs"][det_eng] = round(dt_ms, 2)
             self._record_latency(det_eng, dt_ms)
+        elif "coremlObjectsError" in av_res and av_res["coremlObjectsError"]:
+            patch.setdefault("_auditMeta", {})["objects"] = {
+                "aneFailed": True,
+                "lastError": str(av_res["coremlObjectsError"]),
+            }
         if "objectnessBoxes" in av_res and isinstance(av_res["objectnessBoxes"], list):
             op = dict(
                 patch.get("optics")
@@ -3934,6 +3993,38 @@ class PerceptionRouter:
                         },
                         "ignoredParams": [],
                     }
+                # Transparent ANE -> ORT CoreML fallback when a custom CoreML detector fails on ANE
+                # (e.g. corrupt .mlpackage or non-NMS raw-tensor export), keeping Hub parent ML-free!
+                obj_audit = (patch.get("_auditMeta") or {}).get("objects") or {}
+                if (
+                    wants_coreml_obj
+                    and obj_audit.get("aneFailed")
+                    and coreml_det_meta is not None
+                    and coreml_det_meta.get("onnxPath")
+                    and Path(str(coreml_det_meta["onnxPath"])).is_file()
+                ):
+                    ane_err = str(obj_audit.get("lastError") or "ANE CoreML detector failed")
+                    iou_val = float(obj_p["iouThreshold"]) if isinstance(obj_p.get("iouThreshold"), (int, float)) else None
+                    max_det_val = int(obj_p["maxDet"]) if isinstance(obj_p.get("maxDet"), (int, float)) else None
+                    fb_res = self.infer_custom_detector_onnx(
+                        obj_primary,
+                        jpeg_payload,
+                        mirror_x=ctx.mirror_x,
+                        conf=coreml_det_conf,
+                        iou=iou_val,
+                        max_det=max_det_val,
+                    )
+                    if fb_res.get("ok"):
+                        fb_ms = float(fb_res.get("latencyMs") or dt_ms)
+                        patch["objects"] = fb_res.get("objects") or []
+                        patch["activeEngines"]["objects"] = obj_primary
+                        patch["timingsMs"][obj_primary] = round(fb_ms, 2)
+                        self._record_latency(obj_primary, fb_ms)
+                        patch.setdefault("_auditMeta", {})["objects"] = {
+                            "aneFailed": False,
+                            "runtimeTagOverride": "ORT CoreML (ANE fallback)",
+                            "fallbackReason": ane_err,
+                        }
                 return dt_ms
             return None
 

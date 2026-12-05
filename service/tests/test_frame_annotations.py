@@ -237,7 +237,7 @@ class TestFrameAnnotationsAndInterop(unittest.TestCase):
                     except urllib.error.HTTPError as e:
                         return e.code, e.headers.get("Content-Type", ""), e.read()
 
-                # Untrusted Origin blocked on POST /boxes
+                # Untrusted Origin blocked on POST /boxes and POST /keyframes/assist
                 st_csrf, _, _ = req(
                     "POST",
                     "/api/datasets/clip-a/boxes",
@@ -245,6 +245,27 @@ class TestFrameAnnotationsAndInterop(unittest.TestCase):
                     headers={"Origin": "https://evil.example.com", "X-SpatialTracker": "control"},
                 )
                 self.assertEqual(st_csrf, 403)
+
+                st_assist_csrf, _, _ = req(
+                    "POST",
+                    "/api/datasets/clip-a/keyframes/assist",
+                    {"maxFrames": 4},
+                    headers={"Origin": "https://evil.example.com", "X-SpatialTracker": "control"},
+                )
+                self.assertEqual(st_assist_csrf, 403)
+
+                # Trusted POST /keyframes/assist succeeds (regression for self._defaults vs self.defaults_store)
+                st_assist, _, raw_assist = req(
+                    "POST",
+                    "/api/datasets/clip-a/keyframes/assist",
+                    {"maxFrames": 4, "prompts": ["cup"]},
+                    headers={"Origin": f"http://127.0.0.1:{port}", "X-SpatialTracker": "control"},
+                )
+                self.assertEqual(st_assist, 200, raw_assist.decode("utf-8", "replace"))
+                assist_doc = json.loads(raw_assist)
+                self.assertTrue(assist_doc["ok"])
+                # Already-locked clip preserves its human-locked status unless unlock=True
+                self.assertTrue(assist_doc["locked"])
 
                 # GET boxes + label-boxes HTML
                 st_b, _, raw_b = req("GET", "/api/datasets/clip-a/boxes")

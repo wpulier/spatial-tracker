@@ -498,6 +498,56 @@ class TestDetectorRunnerAndTrainer(unittest.TestCase):
                     self.assertEqual(len(res.get("objects") or []), 1)
                     self.assertEqual(res["objects"][0]["label"], "mug")
 
+                    # When ANE reports coremlObjectsError (e.g. non-NMS CoreML model), transparently fall back
+                    # to sibling `.onnx` ORT CoreML if available, reporting honest fallback status!
+                    def _fake_infer_ane_error(jpeg_bytes, tasks, mirror_x, **kwargs):
+                        return {
+                            "ok": True,
+                            "coremlObjectsError": "CoreML model did not emit VNRecognizedObjectObservation",
+                            "coremlObjectsEngineId": "custom-detector:ane-mug",
+                        }
+
+                    with patch.object(router._apple_vision, "infer", side_effect=_fake_infer_ane_error), patch.object(
+                        router,
+                        "infer_custom_detector_onnx",
+                        return_value={
+                            "ok": True,
+                            "objects": [
+                                {
+                                    "trackId": "cdet-0-0",
+                                    "label": "wand",
+                                    "score": 0.84,
+                                    "bbox": {"x": 0.4, "y": 0.4, "w": 0.2, "h": 0.2},
+                                    "promptSource": "closed-set",
+                                    "engineId": "custom-detector:ane-mug",
+                                }
+                            ],
+                            "latencyMs": 9.5,
+                        },
+                    ):
+                        res_fb = router.infer_jpeg(
+                            jpg_buf.tobytes(),
+                            tasks=["objects"],
+                            engines={"objects": "custom-detector:ane-mug"},
+                        )
+                    self.assertEqual(res_fb["routingStatus"]["objects"]["state"], "fallback")
+                    self.assertIn("ORT CoreML", res_fb["routingStatus"]["objects"]["runtimeTag"])
+                    self.assertEqual(res_fb["objects"][0]["label"], "wand")
+
+                    # If sibling ONNX fallback ALSO fails, MUST report honest unavailable (NEVER false live!)
+                    with patch.object(router._apple_vision, "infer", side_effect=_fake_infer_ane_error), patch.object(
+                        router,
+                        "infer_custom_detector_onnx",
+                        return_value={"ok": False, "error": "ONNX unreadable", "objects": []},
+                    ):
+                        res_unavail = router.infer_jpeg(
+                            jpg_buf.tobytes(),
+                            tasks=["objects"],
+                            engines={"objects": "custom-detector:ane-mug"},
+                        )
+                    self.assertEqual(res_unavail["routingStatus"]["objects"]["state"], "unavailable")
+                    self.assertIn("VNRecognizedObjectObservation", res_unavail["routingStatus"]["objects"]["lastError"])
+
                 # When Apple Vision worker is unavailable (e.g. Linux / non-macOS), seamlessly falls back to ORT!
                 with patch.object(router._apple_vision, "available", return_value=False):
                     router._hydrate_custom_models_from_disk(data_dir)
@@ -506,7 +556,7 @@ class TestDetectorRunnerAndTrainer(unittest.TestCase):
                     self.assertEqual(plug_fb.runtime, "onnx-coreml")
                     self.assertIsNone(plug_fb.ane_task)
 
-                # On macOS hardware with compiled apple-vision-worker, smoke-verify live binary handles coreml-objects gracefully
+                # On macOS hardware with compiled apple-vision-worker, smoke-verify live binary emits honest coremlObjectsError
                 if sys.platform == "darwin" and router._apple_vision.available():
                     live_res = router._apple_vision.infer(
                         jpg_buf.tobytes(),
@@ -519,8 +569,52 @@ class TestDetectorRunnerAndTrainer(unittest.TestCase):
                     )
                     self.assertIsInstance(live_res, dict)
                     self.assertTrue(live_res.get("ok"))
+                    self.assertIn("coremlObjectsError", live_res)
+                    self.assertNotIn("coremlObjects", live_res)
             finally:
                 router.stop()
+
+    def test_oversized_onnx_import_returns_413_with_connection_close(self) -> None:
+        import http.client
+        import threading
+        from server import create_server
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv, _ing, _rtr, shutdown = create_server(
+                host="127.0.0.1",
+                port=0,
+                projects_path=root / "projects.json",
+                profiles_path=root / "profiles.json",
+                phone_state_path=root / "phone.json",
+                datasets_dir=root / "datasets",
+                log_dir=root / "logs",
+                proposals_dir=root / "proposals",
+                enable_srt=False,
+                enable_ws=False,
+                enable_vmc=False,
+                worker_mode="inproc",
+            )
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.putrequest("POST", "/api/trainer/models/import?projectId=desk&classes=mug")
+                conn.putheader("Origin", f"http://127.0.0.1:{port}")
+                conn.putheader("X-SpatialTracker", "control")
+                conn.putheader("Content-Type", "application/octet-stream")
+                # Claim 300 MB (>256 MB cap) without needing to send 300 MB
+                conn.putheader("Content-Length", str(300 * 1024 * 1024))
+                conn.endheaders()
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 413)
+                self.assertEqual((resp.getheader("Connection") or "").lower(), "close")
+                conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                shutdown()
 
 
 if __name__ == "__main__":

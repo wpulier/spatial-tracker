@@ -1,0 +1,1845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spatial Tracker Studio — Sandbox</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #ffffff;
+      --bg-panel: #fafafa;
+      --bg-stage: #f7f7f7;
+      --bg-toolbar: #f6f6f6;
+      --bg-btn-subtle: #f8f8f8;
+      --bg-btn-active: #f4f4f4;
+      --bg-toggle: #f5f5f5;
+      --bg-badge: #f1f1f1;
+      --bg-well: #f0f0f0;
+
+      --ink-primary: #222222;
+      --ink-active: #333333;
+      --ink-secondary: #555555;
+      --ink-muted: #777777;
+      --ink-placeholder: #aaaaaa;
+
+      --rule-main: #dddddd;
+      --rule-strong: #cccccc;
+      --rule-soft: #eeeeee;
+      --border-window: #e9e9e9;
+
+      --accent-link: #2779aa;
+      --accent-ane: #277bbd;
+      --accent-pro: #a96844;
+
+      --status-dot: #57b89a;
+      --status-live: #3fb27f;
+      --status-green: #5aa876;
+      --status-green-bg: rgba(90, 168, 118, 0.1);
+      --status-green-border: rgba(90, 168, 118, 0.28);
+      --status-ochre: #cf7c39;
+      --status-stop: #c9482e;
+
+      --dot-hands: #9b87c9;
+      --dot-face: #d99a6a;
+      --dot-body: #7fb3c8;
+      --dot-depth: #c86b6b;
+      --dot-cutout: #8fbf8a;
+      --dot-objects: #b88fd6;
+      --dot-temporal: #d6c06a;
+
+      --radius-sm: 3px;
+      --radius-md: 5px;
+      --radius-lg: 6px;
+      --radius-pill: 10px;
+
+      --shadow-card: 0 2px 6px rgba(221, 221, 221, 0.33);
+      --shadow-window: 0 2px 8px rgba(221, 221, 221, 0.4);
+
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    button, select {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-page);
+    }
+
+    /* ── Top Navigation Bar ── */
+    .topbar {
+      height: 58px;
+      padding: 0 20px;
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--rule-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      text-decoration: none;
+      color: var(--ink-primary);
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: -0.4px;
+      white-space: nowrap;
+    }
+
+    .fps-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--ink-secondary);
+      padding-left: 12px;
+      border-left: 1px solid var(--rule-main);
+      white-space: nowrap;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-dot);
+      flex-shrink: 0;
+      transition: background 150ms ease;
+    }
+
+    .live-dot.paused {
+      background: var(--ink-placeholder);
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 100%;
+    }
+
+    .nav-tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 100%;
+      font-size: 13px;
+      font-weight: 400;
+      color: var(--ink-secondary);
+      text-decoration: none;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0 2px;
+      transition: color 150ms ease;
+      white-space: nowrap;
+    }
+
+    .nav-tab:hover {
+      color: var(--ink-primary);
+    }
+
+    .nav-tab::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1.5px;
+      background: var(--ink-active);
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 180ms ease;
+    }
+
+    .nav-tab:hover::after,
+    .nav-tab.active::after {
+      transform: scaleX(1);
+    }
+
+    .nav-tab.active {
+      color: var(--ink-active);
+      font-weight: 500;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    /* ── Controls & Dropdowns ── */
+    .control-group {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--ink-primary);
+      background: var(--bg-btn-subtle);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-btn-active);
+      border-color: var(--rule-strong);
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-ane {
+      background: var(--bg-panel);
+      border-color: var(--rule-main);
+    }
+
+    .btn-ane .ane-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-ane);
+    }
+
+    .btn-stop {
+      background: var(--status-stop);
+      border-color: var(--status-stop);
+      color: #ffffff;
+      font-weight: 500;
+      padding: 0 12px;
+    }
+
+    .btn-stop:hover {
+      background: #b53d25;
+      border-color: #b53d25;
+    }
+
+    .btn-start {
+      background: var(--bg-page);
+      border-color: var(--rule-strong);
+      color: var(--ink-primary);
+      font-weight: 500;
+      padding: 0 12px;
+    }
+
+    .btn-start:hover {
+      background: var(--bg-btn-active);
+    }
+
+    .repo-link {
+      font-size: 11px;
+      color: var(--accent-link);
+      text-decoration: none;
+      margin-left: 2px;
+    }
+
+    .repo-link:hover {
+      text-decoration: underline;
+    }
+
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 5px);
+      right: 0;
+      min-width: 210px;
+      background: var(--bg-page);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-window);
+      padding: 4px;
+      z-index: 40;
+      display: none;
+    }
+
+    .dropdown-menu.open {
+      display: block;
+    }
+
+    .dropdown-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      font-size: 12px;
+      color: var(--ink-primary);
+      background: transparent;
+      border: none;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .dropdown-item:hover {
+      background: var(--bg-toolbar);
+    }
+
+    .dropdown-item.selected {
+      background: var(--bg-btn-active);
+      font-weight: 500;
+    }
+
+    .dropdown-meta {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-muted);
+    }
+
+    /* ── Slim Project Context Strip ── */
+    .context-strip {
+      height: 40px;
+      padding: 0 20px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--rule-main);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+
+    .context-left,
+    .context-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .project-id {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .mono-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      text-transform: uppercase;
+      letter-spacing: 0.2px;
+      color: var(--ink-muted);
+    }
+
+    .verdict-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--status-green-bg);
+      border: 1px solid var(--status-green-border);
+      color: #2c7a4d;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .verdict-pill .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--status-live);
+    }
+
+    .readiness-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: var(--radius-md);
+      background: var(--bg-badge);
+      border: 1px solid var(--rule-main);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .readiness-chip strong {
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .vault-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 8px;
+      background: var(--bg-page);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-md);
+      font-size: 11px;
+      color: var(--ink-primary);
+      cursor: pointer;
+    }
+
+    .vault-selector:hover {
+      border-color: var(--rule-strong);
+    }
+
+    .gold-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--status-ochre);
+    }
+
+    .btn-sm {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11px;
+    }
+
+    /* ── Main Workspace Grid ── */
+    .workspace {
+      flex: 1;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .workspace-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 368px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    /* ── Left Column: Stage & Toolbar ── */
+    .stage-column {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .stage-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--bg-stage);
+      border: 1px solid var(--border-window);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-window);
+    }
+
+    .stage-feed {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      filter: contrast(0.98) saturate(0.92);
+    }
+
+    .stage-overlay-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    /* Overlay animations */
+    .zone-poly {
+      fill: rgba(127, 179, 200, 0.22);
+      stroke: #4e8da8;
+      stroke-width: 1.75;
+      transition: fill 180ms ease, stroke-width 180ms ease;
+    }
+
+    .stage-frame.zone-focus .zone-poly {
+      fill: rgba(127, 179, 200, 0.36);
+      stroke-width: 2.5;
+    }
+
+    .mug-box {
+      fill: rgba(63, 178, 127, 0.08);
+      stroke: var(--status-live);
+      stroke-width: 1.75;
+      stroke-dasharray: 5 3;
+    }
+
+    .hand-bone {
+      stroke: rgba(255, 255, 255, 0.9);
+      stroke-width: 1.6;
+      stroke-linecap: round;
+    }
+
+    .hand-joint {
+      fill: var(--dot-hands);
+      stroke: #ffffff;
+      stroke-width: 1.1;
+    }
+
+    .overlay-tag {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: -0.1px;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .tag-zone {
+      left: 16%;
+      top: 53%;
+      background: rgba(34, 34, 34, 0.78);
+      color: #ffffff;
+      border: 1px solid rgba(127, 179, 200, 0.65);
+    }
+
+    .tag-mug {
+      left: 64.5%;
+      top: 41.5%;
+      background: rgba(34, 34, 34, 0.8);
+      color: #ffffff;
+      border: 1px solid rgba(63, 178, 127, 0.75);
+      transition: transform 240ms ease;
+    }
+
+    .tag-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .stage-hud-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      background: rgba(250, 250, 250, 0.92);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-md);
+      font-size: 11px;
+      color: var(--ink-primary);
+      font-family: var(--font-mono);
+    }
+
+    .stage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--bg-toolbar);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-md);
+      flex-wrap: wrap;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .tool-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 8px;
+      font-size: 12px;
+      color: var(--ink-primary);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+    }
+
+    .tool-btn:hover {
+      background: var(--bg-page);
+      border-color: var(--rule-main);
+    }
+
+    .tool-btn.active {
+      background: var(--bg-page);
+      border-color: var(--rule-strong);
+      font-weight: 500;
+    }
+
+    .toolbar-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--rule-main);
+      margin: 0 4px;
+    }
+
+    /* ── Right Column: Category & Model Stacker ── */
+    .stacker-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .stacker-header {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--rule-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-page);
+    }
+
+    .stacker-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--status-live);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1px;
+    }
+
+    .stacker-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .stacker-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .lane-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .lane-row {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--rule-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: background 120ms ease, opacity 150ms ease;
+    }
+
+    .lane-row:last-child {
+      border-bottom: none;
+    }
+
+    .lane-row:hover {
+      background: #f5f5f5;
+    }
+
+    .lane-row.is-off {
+      opacity: 0.52;
+    }
+
+    .lane-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .lane-id {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .lane-toggle {
+      width: 26px;
+      height: 15px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-toggle);
+      border: 1px solid var(--rule-main);
+      font-size: 9px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .lane-toggle:hover {
+      background: var(--rule-main);
+      color: var(--ink-primary);
+    }
+
+    .lane-toggle.on {
+      background: var(--bg-page);
+      border-color: var(--rule-strong);
+      color: var(--ink-primary);
+    }
+
+    .lane-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .lane-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+
+    .lane-status {
+      font-size: 10px;
+      color: var(--status-green);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .lane-status.sleeping {
+      color: var(--ink-muted);
+      font-weight: 400;
+    }
+
+    .lane-status.active-pack {
+      color: var(--accent-ane);
+    }
+
+    .lane-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-left: 33px;
+    }
+
+    .model-select {
+      font-size: 11px;
+      color: var(--ink-secondary);
+      background: var(--bg-page);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-sm);
+      padding: 2px 6px;
+      max-width: 154px;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .model-select:hover {
+      border-color: var(--rule-strong);
+    }
+
+    .lane-metrics {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .runtime-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-badge);
+      color: var(--ink-secondary);
+      border: 1px solid var(--rule-soft);
+      white-space: nowrap;
+    }
+
+    .runtime-badge.ane {
+      background: rgba(39, 123, 189, 0.1);
+      color: var(--accent-ane);
+      border-color: rgba(39, 123, 189, 0.2);
+    }
+
+    .latency-val {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-muted);
+      min-width: 40px;
+      text-align: right;
+    }
+
+    .tune-btn {
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-page);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-sm);
+      color: var(--ink-secondary);
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .tune-btn:hover {
+      background: var(--bg-btn-active);
+      color: var(--ink-primary);
+      border-color: var(--rule-strong);
+    }
+
+    /* ── Bottom 3-Column Spatial Recipe Strip ── */
+    .recipe-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .recipe-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .recipe-heading {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.3px;
+      color: var(--ink-primary);
+    }
+
+    .ochre-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-ochre);
+    }
+
+    .recipe-badge {
+      font-size: 11px;
+      color: var(--status-green);
+      background: var(--status-green-bg);
+      border: 1px solid var(--status-green-border);
+      border-radius: var(--radius-md);
+      padding: 2px 8px;
+    }
+
+    .recipe-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .recipe-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--rule-main);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 150ms ease;
+    }
+
+    .recipe-card:hover {
+      border-color: var(--rule-strong);
+    }
+
+    .recipe-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--rule-soft);
+    }
+
+    .recipe-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .recipe-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-primary);
+      line-height: 1.45;
+    }
+
+    .signal-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--status-green);
+      margin-top: 5px;
+      flex-shrink: 0;
+    }
+
+    .recipe-item-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .recipe-code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      word-break: break-word;
+    }
+
+    /* Live meters in column 3 */
+    .meter-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .meter-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .meter-key {
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meter-val {
+      color: var(--ink-secondary);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .meter-track {
+      width: 100%;
+      height: 4px;
+      background: var(--bg-well);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      background: var(--status-green);
+      border-radius: 2px;
+      transition: width 180ms ease;
+    }
+
+    .osc-row {
+      margin-top: 2px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+
+    .osc-pill {
+      padding: 1px 6px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-badge);
+      color: var(--ink-primary);
+      font-size: 10px;
+    }
+
+    /* Icons */
+    .icon {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Responsive adjustments */
+    @media (max-width: 1180px) {
+      .workspace-main {
+        grid-template-columns: minmax(0, 1fr) 330px;
+      }
+      .topbar {
+        padding: 0 14px;
+      }
+      .nav-tabs {
+        gap: 12px;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .workspace-main {
+        grid-template-columns: 1fr;
+      }
+      .recipe-grid {
+        grid-template-columns: 1fr;
+      }
+      .topbar {
+        height: auto;
+        padding: 10px 14px;
+        flex-wrap: wrap;
+      }
+      .context-strip {
+        height: auto;
+        padding: 8px 14px;
+        flex-wrap: wrap;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <a href="#" class="brand" aria-label="Spatial Tracker Studio">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <rect x="7.5" y="7.5" width="9" height="9" transform="rotate(45 12 12)" />
+            <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+          </svg>
+          <span>Spatial Tracker Studio</span>
+        </a>
+        <div class="fps-badge" aria-live="polite">
+          <span class="live-dot" id="liveDot"></span>
+          <span id="fpsValue">60 FPS</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Workspace views">
+        <button class="nav-tab" type="button">Gym</button>
+        <button class="nav-tab active" type="button" aria-current="page">Sandbox</button>
+        <button class="nav-tab" type="button">Compare</button>
+        <button class="nav-tab" type="button">Studies</button>
+        <button class="nav-tab" type="button">Defaults</button>
+        <button class="nav-tab" type="button">Powering</button>
+      </nav>
+
+      <div class="topbar-right">
+        <!-- Project Context Dropdown -->
+        <div class="control-group">
+          <button class="btn" id="projectBtn" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+            <span>desk-magic</span>
+            <a href="#repo" class="repo-link" onclick="event.stopPropagation()">repo ↗</a>
+          </button>
+        </div>
+
+        <!-- Camera Source Selector -->
+        <div class="control-group">
+          <button class="btn btn-ane" id="sourceBtn" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span class="ane-dot"></span>
+            <span id="sourceLabel">Apple ANE (:8770)</span>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+          <div class="dropdown-menu" id="sourceMenu" role="listbox">
+            <button class="dropdown-item selected" type="button" data-source="Apple ANE (:8770)">
+              <span>Apple ANE (:8770)</span>
+              <span class="dropdown-meta">ANE Hub</span>
+            </button>
+            <button class="dropdown-item" type="button" data-source="Webcam">
+              <span>Webcam</span>
+              <span class="dropdown-meta">1080p · 60</span>
+            </button>
+            <button class="dropdown-item" type="button" data-source="Blackmagic iPhone">
+              <span>Blackmagic iPhone</span>
+              <span class="dropdown-meta">USB-C</span>
+            </button>
+            <button class="dropdown-item" type="button" data-source="Demo Clip">
+              <span>Demo Clip</span>
+              <span class="dropdown-meta">Vault</span>
+            </button>
+          </div>
+        </div>
+
+        <button class="btn" type="button">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+            <rect x="9" y="9" width="6" height="6" />
+            <line x1="9" y1="2" x2="9" y2="4" />
+            <line x1="15" y1="2" x2="15" y2="4" />
+            <line x1="9" y1="20" x2="9" y2="22" />
+            <line x1="15" y1="20" x2="15" y2="22" />
+          </svg>
+          <span>Models &amp; Hardware</span>
+        </button>
+
+        <button class="btn btn-stop" id="runToggleBtn" type="button">Stop</button>
+      </div>
+    </header>
+
+    <!-- Slim Project Context Strip -->
+    <section class="context-strip" aria-label="Active project context">
+      <div class="context-left">
+        <span class="project-id">desk-magic</span>
+        <span class="verdict-pill" id="verdictPill">
+          <span class="dot"></span>
+          <span id="verdictText">Ready · 60 fps</span>
+        </span>
+        <span class="readiness-chip">
+          <strong>4/4 Web-Ready</strong> · ORT WebGPU
+        </span>
+      </div>
+
+      <div class="context-right">
+        <button class="vault-selector" type="button" title="Vault test-clip looper">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="17 1 21 5 17 9" />
+            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+            <polyline points="7 23 3 19 7 15" />
+            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+          </svg>
+          <span>desk-props-01</span>
+          <span class="gold-tag">· Gold</span>
+        </button>
+
+        <button class="btn btn-sm" id="saveRepoBtn" type="button">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+            <polyline points="17 21 17 13 7 13 7 21" />
+            <polyline points="7 3 7 8 15 8" />
+          </svg>
+          <span>Save to Repo</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <div class="workspace-main">
+        <!-- Left Column: 16:9 Live Camera Perception Stage + Compact Toolbar -->
+        <section class="stage-column" aria-label="Live perception stage">
+          <div class="stage-frame" id="stageFrame">
+            <img
+              src="https://images.tryjuice.ai/assets/gen_uX_tCQtBQkZGr2JUfexfjIz6/0.jpg"
+              alt="A person seated at a pale wooden desk working on an open laptop with a ceramic mug and desk objects, cool daylight, pale greys and warm wood"
+              class="stage-feed"
+              data-img="1"
+            />
+
+            <!-- Top-left minimal stream HUD -->
+            <div class="stage-hud-top">
+              <div class="hud-pill" id="stageSourceHud">ANE :8770 · 1920×1080</div>
+              <div class="hud-pill" id="stageLatencyHud">Pipeline 16.4 ms</div>
+            </div>
+
+            <!-- Live Spatial Perception SVG Overlay -->
+            <svg class="stage-overlay-svg" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <!-- 2D Interactive Polygon Zone: Desk Drop Zone -->
+              <g id="overlayZone">
+                <polygon class="zone-poly" points="190,415 625,385 695,620 145,655" />
+                <circle cx="190" cy="415" r="4" fill="#4e8da8" />
+                <circle cx="625" cy="385" r="4" fill="#4e8da8" />
+                <circle cx="695" cy="620" r="4" fill="#4e8da8" />
+                <circle cx="145" cy="655" r="4" fill="#4e8da8" />
+              </g>
+
+              <!-- Detected Object Bounding Box: Ceramic Mug -->
+              <g id="overlayMug">
+                <rect class="mug-box" x="820" y="335" width="168" height="186" rx="4" />
+                <line x1="820" y1="350" x2="820" y2="335" stroke="#3fb27f" stroke-width="3" />
+                <line x1="820" y1="335" x2="835" y2="335" stroke="#3fb27f" stroke-width="3" />
+                <line x1="988" y1="506" x2="988" y2="521" stroke="#3fb27f" stroke-width="3" />
+                <line x1="973" y1="521" x2="988" y2="521" stroke="#3fb27f" stroke-width="3" />
+              </g>
+
+              <!-- 21-Point Hand Skeleton -->
+              <g id="overlayHand">
+                <!-- Palm & fingers connections -->
+                <polyline class="hand-bone" points="470,565 440,535 412,508 388,488 368,476" />
+                <polyline class="hand-bone" points="470,565 456,502 448,464 442,434 438,410" />
+                <polyline class="hand-bone" points="470,565 480,496 482,456 483,424 484,398" />
+                <polyline class="hand-bone" points="470,565 504,504 514,468 521,439 526,416" />
+                <polyline class="hand-bone" points="470,565 524,522 542,494 554,472 564,454" />
+                <polyline class="hand-bone" points="440,535 456,502 480,496 504,504 524,522" />
+                <!-- 21 Landmark Joints -->
+                <circle class="hand-joint" cx="470" cy="565" r="4" />
+                <!-- Thumb -->
+                <circle class="hand-joint" cx="440" cy="535" r="3.2" />
+                <circle class="hand-joint" cx="412" cy="508" r="3.2" />
+                <circle class="hand-joint" cx="388" cy="488" r="3.2" />
+                <circle class="hand-joint" cx="368" cy="476" r="3.5" />
+                <!-- Index -->
+                <circle class="hand-joint" cx="456" cy="502" r="3.2" />
+                <circle class="hand-joint" cx="448" cy="464" r="3.2" />
+                <circle class="hand-joint" cx="442" cy="434" r="3.2" />
+                <circle class="hand-joint" cx="438" cy="410" r="3.5" />
+                <!-- Middle -->
+                <circle class="hand-joint" cx="480" cy="496" r="3.2" />
+                <circle class="hand-joint" cx="482" cy="456" r="3.2" />
+                <circle class="hand-joint" cx="483" cy="424" r="3.2" />
+                <circle class="hand-joint" cx="484" cy="398" r="3.5" />
+                <!-- Ring -->
+                <circle class="hand-joint" cx="504" cy="504" r="3.2" />
+                <circle class="hand-joint" cx="514" cy="468" r="3.2" />
+                <circle class="hand-joint" cx="521" cy="439" r="3.2" />
+                <circle class="hand-joint" cx="526" cy="416" r="3.5" />
+                <!-- Pinky -->
+                <circle class="hand-joint" cx="524" cy="522" r="3.2" />
+                <circle class="hand-joint" cx="542" cy="494" r="3.2" />
+                <circle class="hand-joint" cx="554" cy="472" r="3.2" />
+                <circle class="hand-joint" cx="564" cy="454" r="3.5" />
+              </g>
+            </svg>
+
+            <!-- Crisp HTML Labels for Stage Overlays -->
+            <div class="overlay-tag tag-zone" id="tagZone">
+              <span class="tag-dot" style="background: #7fb3c8;"></span>
+              <span>Desk Drop Zone · inside <strong id="zoneDwellTag">1.4s</strong></span>
+            </div>
+
+            <div class="overlay-tag tag-mug" id="tagMug">
+              <span class="tag-dot" style="background: #3fb27f;"></span>
+              <span>ceramic mug · 0.94 · Visual Pack Active</span>
+            </div>
+          </div>
+
+          <!-- Compact Stage Toolbar -->
+          <div class="stage-toolbar" role="toolbar" aria-label="Stage tools">
+            <div class="toolbar-group">
+              <button class="tool-btn active" type="button" id="toolLayers">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                  <polyline points="2 12 12 17 22 12" />
+                  <polyline points="2 17 12 22 22 17" />
+                </svg>
+                <span>Layers</span>
+              </button>
+              <button class="tool-btn" type="button" id="toolDrawZones">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="5 4 19 6 20 19 4 17 5 4" stroke-dasharray="3 2" />
+                </svg>
+                <span>Draw Zones</span>
+              </button>
+              <button class="tool-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                  <circle cx="7" cy="7" r="1.2" fill="currentColor" stroke="none" />
+                </svg>
+                <span>Teach Object</span>
+              </button>
+              <button class="tool-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="8" />
+                  <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+                </svg>
+                <span>Rec Clip</span>
+              </button>
+            </div>
+
+            <div class="toolbar-group">
+              <button class="tool-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span>Test in Gym</span>
+              </button>
+              <button class="tool-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="9" cy="12" r="5" />
+                  <circle cx="15" cy="12" r="5" />
+                </svg>
+                <span>Compare A/B/C</span>
+              </button>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button class="tool-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="6" cy="6" r="2.5" />
+                  <circle cx="18" cy="6" r="2.5" />
+                  <circle cx="12" cy="18" r="2.5" />
+                  <path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2" />
+                  <line x1="12" y1="13.5" x2="12" y2="15.5" />
+                </svg>
+                <span>Fork to Project</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Column: Category & Model Stacker -->
+        <aside class="stacker-panel" aria-label="Category and Model Stacker">
+          <div class="stacker-header">
+            <div class="stacker-title-wrap">
+              <span class="live-pill">Live</span>
+              <span class="stacker-title">Model Stacker</span>
+            </div>
+            <span class="stacker-count" id="activeLaneCount">6 / 7 Active</span>
+          </div>
+
+          <div class="lane-list">
+            <!-- 1. Hands -->
+            <div class="lane-row" data-lane="hands">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-hands);"></span>
+                  <span class="lane-name">Hands</span>
+                </div>
+                <span class="lane-status">Live</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Hands model">
+                  <option selected>Apple Vision Hands</option>
+                  <option>MediaPipe Hands</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge ane">ANE</span>
+                  <span class="latency-val">7.7 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Hands">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Face & Gaze -->
+            <div class="lane-row" data-lane="face">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-face);"></span>
+                  <span class="lane-name">Face &amp; Gaze</span>
+                </div>
+                <span class="lane-status">Live</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Face and Gaze model">
+                  <option selected>Apple Vision Face</option>
+                  <option>MediaPipe FaceMesh</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge ane">ANE</span>
+                  <span class="latency-val">18.7 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Face & Gaze">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. 3D Body -->
+            <div class="lane-row" data-lane="body">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-body);"></span>
+                  <span class="lane-name">3D Body</span>
+                </div>
+                <span class="lane-status sleeping">Sleeping — waiting for gate</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="3D Body model">
+                  <option selected>Apple Vision Body 2D</option>
+                  <option>Apple Vision Body 3D</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge ane">ANE</span>
+                  <span class="latency-val">13.0 ms</span>
+                  <button class="tune-btn" type="button" title="Tune 3D Body">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Depth -->
+            <div class="lane-row" data-lane="depth">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-depth);"></span>
+                  <span class="lane-name">Depth</span>
+                </div>
+                <span class="lane-status">Live</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Depth model">
+                  <option selected>Depth Anything V2</option>
+                  <option>Depth Pro Small</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge">CoreML</span>
+                  <span class="latency-val">33.2 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Depth">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 5. Cutout -->
+            <div class="lane-row" data-lane="cutout">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-cutout);"></span>
+                  <span class="lane-name">Cutout</span>
+                </div>
+                <span class="lane-status">Live</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Cutout model">
+                  <option selected>RVM Matting</option>
+                  <option>MODNet WebGPU</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge">ONNX</span>
+                  <span class="latency-val">13.2 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Cutout">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6. Objects -->
+            <div class="lane-row" data-lane="objects">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-objects);"></span>
+                  <span class="lane-name">Objects</span>
+                </div>
+                <span class="lane-status active-pack">Visual Pack Active</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Objects model">
+                  <option selected>YOLOE-26 Visual Pack</option>
+                  <option>YOLO11n CoreML</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge">Ultralytics</span>
+                  <span class="latency-val">29.8 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Objects">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 7. Custom Temporal -->
+            <div class="lane-row" data-lane="temporal">
+              <div class="lane-top">
+                <div class="lane-id">
+                  <button class="lane-toggle on" type="button" aria-pressed="true">On</button>
+                  <span class="lane-dot" style="background: var(--dot-temporal);"></span>
+                  <span class="lane-name">Custom Temporal</span>
+                </div>
+                <span class="lane-status">Active</span>
+              </div>
+              <div class="lane-bottom">
+                <select class="model-select" aria-label="Custom Temporal model">
+                  <option selected>desk-snap-v1</option>
+                  <option>desk-wave-v2</option>
+                </select>
+                <div class="lane-metrics">
+                  <span class="runtime-badge">ONNX &lt;1ms</span>
+                  <span class="latency-val">0.4 ms</span>
+                  <button class="tune-btn" type="button" title="Tune Custom Temporal">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                      <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                      <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                      <line x1="2" y1="14" x2="6" y2="14" /><line x1="10" y1="8" x2="14" y2="8" /><line x1="18" y1="16" x2="22" y2="16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Below the Stage: 3-Column Spatial Recipe Horizontal Flow Strip -->
+      <section class="recipe-section" aria-label="Spatial Recipe">
+        <div class="recipe-header">
+          <h2 class="recipe-heading">
+            <span class="ochre-dot"></span>
+            <span>Spatial Recipe</span>
+          </h2>
+          <span class="recipe-badge">Live Signal Graph</span>
+        </div>
+
+        <div class="recipe-grid">
+          <!-- Column 1: Models & Gates -->
+          <article class="recipe-card">
+            <div class="recipe-card-head">
+              <span class="mono-label">Models &amp; Gates</span>
+              <span class="mono-label">2 Rules</span>
+            </div>
+            <div class="recipe-list">
+              <div class="recipe-item">
+                <span class="signal-dot"></span>
+                <div class="recipe-item-body">
+                  <span>Wake Objects in Desk Drop Zone</span>
+                  <span class="recipe-code">inside → objects · keep-alive 3s</span>
+                </div>
+              </div>
+              <div class="recipe-item">
+                <span class="signal-dot"></span>
+                <div class="recipe-item-body">
+                  <span>Snap triggers VLM</span>
+                  <span class="recipe-code">customEvent: desk-snap-v1:snap → vlm · cooldown 1.5s</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Column 2: Zones & Signal Chains -->
+          <article class="recipe-card">
+            <div class="recipe-card-head">
+              <span class="mono-label">Zones &amp; Signal Chains</span>
+              <span class="mono-label">2 Zones · 1 DSP</span>
+            </div>
+            <div class="recipe-list">
+              <div class="recipe-item">
+                <span class="signal-dot"></span>
+                <div class="recipe-item-body">
+                  <span>Desk Drop Zone · hand-index · inside</span>
+                </div>
+              </div>
+              <div class="recipe-item">
+                <span class="signal-dot"></span>
+                <div class="recipe-item-body">
+                  <span>Swipe Gate · tripwire · 4 crosses</span>
+                </div>
+              </div>
+              <div class="recipe-item">
+                <span class="signal-dot"></span>
+                <div class="recipe-item-body">
+                  <span class="recipe-code">smooth.pinch ← hand.right.pinch [oneEuro → clamp]</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Column 3: Live Events & Outputs -->
+          <article class="recipe-card">
+            <div class="recipe-card-head">
+              <span class="mono-label">Live Events &amp; Outputs</span>
+              <span class="mono-label">SignalBus</span>
+            </div>
+            <div class="recipe-list">
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-key">hand.right.pinch</span>
+                  <span class="meter-val" id="pinchVal">0.82</span>
+                </div>
+                <div class="meter-track">
+                  <div class="meter-fill" id="pinchBar" style="width: 82%;"></div>
+                </div>
+              </div>
+
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-key">custom.desk-snap-v1.snap</span>
+                  <span class="meter-val" id="snapVal">0.93</span>
+                </div>
+                <div class="meter-track">
+                  <div class="meter-fill" id="snapBar" style="width: 93%;"></div>
+                </div>
+              </div>
+
+              <div class="meter-row">
+                <div class="meter-top">
+                  <span class="meter-key">zone.desk-drop.dwellSec</span>
+                  <span class="meter-val" id="dwellVal">1.4s</span>
+                </div>
+              </div>
+
+              <div class="osc-row">
+                <span>OSC /st/raw + /st/bus :9000</span>
+                <span class="osc-pill">TX</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let isRunning = true;
+
+      // Source dropdown
+      const sourceBtn = document.getElementById('sourceBtn');
+      const sourceMenu = document.getElementById('sourceMenu');
+      const sourceLabel = document.getElementById('sourceLabel');
+      const stageSourceHud = document.getElementById('stageSourceHud');
+
+      sourceBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = sourceMenu.classList.toggle('open');
+        sourceBtn.setAttribute('aria-expanded', String(open));
+      });
+
+      sourceMenu.querySelectorAll('.dropdown-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          sourceMenu.querySelectorAll('.dropdown-item').forEach((i) => i.classList.remove('selected'));
+          item.classList.add('selected');
+          const val = item.dataset.source;
+          sourceLabel.textContent = val;
+          stageSourceHud.textContent = val + ' · 1920×1080';
+          sourceMenu.classList.remove('open');
+          sourceBtn.setAttribute('aria-expanded', 'false');
+        });
+      });
+
+      document.addEventListener('click', () => {
+        sourceMenu.classList.remove('open');
+        sourceBtn.setAttribute('aria-expanded', 'false');
+      });
+
+      // Start / Stop toggle
+      const runToggleBtn = document.getElementById('runToggleBtn');
+      const liveDot = document.getElementById('liveDot');
+      const fpsValue = document.getElementById('fpsValue');
+      const verdictText = document.getElementById('verdictText');
+
+      runToggleBtn.addEventListener('click', () => {
+        isRunning = !isRunning;
+        if (isRunning) {
+          runToggleBtn.textContent = 'Stop';
+          runToggleBtn.className = 'btn btn-stop';
+          liveDot.classList.remove('paused');
+          fpsValue.textContent = '60 FPS';
+          verdictText.textContent = 'Ready · 60 fps';
+        } else {
+          runToggleBtn.textContent = 'Start';
+          runToggleBtn.className = 'btn btn-start';
+          liveDot.classList.add('paused');
+          fpsValue.textContent = '0 FPS';
+          verdictText.textContent = 'Paused · 0 fps';
+        }
+      });
+
+      // Draw Zones highlight toggle
+      const toolDrawZones = document.getElementById('toolDrawZones');
+      const stageFrame = document.getElementById('stageFrame');
+      toolDrawZones.addEventListener('click', () => {
+        const active = toolDrawZones.classList.toggle('active');
+        stageFrame.classList.toggle('zone-focus', active);
+      });
+
+      // Save to Repo feedback
+      const saveRepoBtn = document.getElementById('saveRepoBtn');
+      saveRepoBtn.addEventListener('click', () => {
+        const span = saveRepoBtn.querySelector('span');
+        span.textContent = 'Saved';
+        setTimeout(() => { span.textContent = 'Save to Repo'; }, 1400);
+      });
+
+      // Lane On/Off toggles linked to stage overlays
+      const overlayHand = document.getElementById('overlayHand');
+      const overlayMug = document.getElementById('overlayMug');
+      const tagMug = document.getElementById('tagMug');
+      const activeLaneCount = document.getElementById('activeLaneCount');
+
+      function updateLaneCount() {
+        const rows = document.querySelectorAll('.lane-row');
+        let onCount = 0;
+        rows.forEach((row) => {
+          const btn = row.querySelector('.lane-toggle');
+          if (btn.classList.contains('on') && !row.querySelector('.lane-status.sleeping')) {
+            onCount++;
+          }
+        });
+        activeLaneCount.textContent = onCount + ' / ' + rows.length + ' Active';
+      }
+
+      document.querySelectorAll('.lane-row').forEach((row) => {
+        const toggle = row.querySelector('.lane-toggle');
+        const lane = row.dataset.lane;
+        toggle.addEventListener('click', () => {
+          const isOn = toggle.classList.toggle('on');
+          toggle.textContent = isOn ? 'On' : 'Off';
+          toggle.setAttribute('aria-pressed', String(isOn));
+          row.classList.toggle('is-off', !isOn);
+
+          if (lane === 'hands') {
+            overlayHand.style.opacity = isOn ? '1' : '0';
+          }
+          if (lane === 'objects') {
+            overlayMug.style.opacity = isOn ? '1' : '0';
+            tagMug.style.opacity = isOn ? '1' : '0';
+          }
+          updateLaneCount();
+        });
+      });
+
+      // Subtle live telemetry & overlay tracking
+      if (!reducedMotion) {
+        const pinchVal = document.getElementById('pinchVal');
+        const pinchBar = document.getElementById('pinchBar');
+        const snapVal = document.getElementById('snapVal');
+        const snapBar = document.getElementById('snapBar');
+        const dwellVal = document.getElementById('dwellVal');
+        const zoneDwellTag = document.getElementById('zoneDwellTag');
+
+        let t = 0;
+        let dwell = 1.4;
+
+        setInterval(() => {
+          if (!isRunning) return;
+          t += 0.25;
+          const pinch = Math.max(0.68, Math.min(0.95, 0.82 + Math.sin(t) * 0.06));
+          const snap = Math.max(0.84, Math.min(0.97, 0.93 + Math.cos(t * 0.7) * 0.03));
+          dwell = dwell >= 3.0 ? 1.2 : +(dwell + 0.1).toFixed(1);
+
+          pinchVal.textContent = pinch.toFixed(2);
+          pinchBar.style.width = Math.round(pinch * 100) + '%';
+          snapVal.textContent = snap.toFixed(2);
+          snapBar.style.width = Math.round(snap * 100) + '%';
+          dwellVal.textContent = dwell.toFixed(1) + 's';
+          zoneDwellTag.textContent = dwell.toFixed(1) + 's';
+
+          const dx = Math.sin(t * 0.8) * 3;
+          const dy = Math.cos(t * 0.6) * 2;
+          overlayHand.setAttribute('transform', 'translate(' + dx.toFixed(1) + ',' + dy.toFixed(1) + ')');
+          overlayMug.setAttribute('transform', 'translate(' + (dx * 0.4).toFixed(1) + ',0)');
+        }, 450);
+      }
+    })();
+  </script>
+</body>
+</html>

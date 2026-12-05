@@ -224,6 +224,18 @@ def main() -> int:
                 _send({"reqId": req_id, "ok": True, "result": res})
                 return
 
+            if op == "infer_custom_detector":
+                res = router.infer_custom_detector_onnx(
+                    str(req.get("modelId") or ""),
+                    payload,
+                    mirror_x=bool(req.get("mirrorX", True)),
+                    conf=req.get("conf"),
+                    iou=req.get("iou"),
+                    max_det=req.get("maxDet"),
+                )
+                _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
             if op == "load_exemplar_pack":
                 dd = req.get("dataDir")
                 res = router.load_exemplar_pack(

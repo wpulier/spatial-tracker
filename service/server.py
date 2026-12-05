@@ -1030,6 +1030,7 @@ def make_handler(
             # supporting both raw `application/octet-stream` binary uploads and base64 JSON!)
             if path == "/api/trainer/models/import":
                 if not self._require_trusted_control_request():
+                    self.close_connection = True
                     return
                 raw_len = self.headers.get("Content-Length")
                 try:
@@ -1038,9 +1039,11 @@ def make_handler(
                     length = 0
                 max_onnx_bytes = 256 * 1024 * 1024
                 if length <= 0 or length > max_onnx_bytes:
+                    self.close_connection = True
                     self._send_json(
                         {"ok": False, "error": f"ONNX upload size must be between 1 byte and {max_onnx_bytes // (1024 * 1024)} MB"},
                         HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > max_onnx_bytes else HTTPStatus.BAD_REQUEST,
+                        extra_headers={"Connection": "close"},
                     )
                     return
                 raw_payload = self.rfile.read(length)
