@@ -428,6 +428,7 @@ console.log(JSON.stringify(out));
                 shutdown()
                 server.server_close()
 
+    @unittest.skipUnless(_HAS_TORCH_ONNX, "torch + onnx + onnxruntime required")
     def test_temporal_trainer_timeline_json_fallback_labeling(self) -> None:
         from trainer.temporal_trainer import _collect_classes, _label_frames_for_clip
 
