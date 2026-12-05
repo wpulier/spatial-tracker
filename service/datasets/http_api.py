@@ -22,8 +22,10 @@ from .evaluator import run_and_save_eval
 from .forge import forge_dataset
 from .schemas import list_schemas
 from .spotcheck_cli import build_spotcheck_sample, render_spotcheck_html, score_spotcheck_answers
+from .box_label_page import render_box_label_page
 from .clip_status import read_json
 from .context import clip_context, study_context
+from .frame_annotations import assist_keyframe_boxes, load_boxes, save_boxes
 from .label_page import render_label_page
 from .prepare import prepare_frames
 from .runs import add_run, check_tape_parity, list_runs, score_all_runs, score_run, valid_run_id
@@ -961,6 +963,22 @@ class DatasetHttpApi:
             self._runs_get(handler, found[0], found[1])
             return True
 
+        if len(parts) == 2 and parts[1] in ("boxes", "label-boxes"):
+            try:
+                found = self.vault.find_dataset(dataset_id)
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{dataset_id}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            _, d = found
+            if parts[1] == "boxes":
+                handler._send_json(load_boxes(d))
+                return True
+            self._send_html(handler, render_box_label_page(dataset_id, d))
+            return True
+
         if len(parts) == 2 and parts[1] in ("page", "label", "record"):
             try:
                 found = self.vault.find_dataset(dataset_id)
@@ -1158,6 +1176,33 @@ class DatasetHttpApi:
                 return True
             self._runs_post(handler, found[0], found[1], parts, query)
             return True
+        if len(parts) == 3 and parts[1] == "keyframes" and parts[2] == "assist":
+            if not handler._require_trusted_control_request():
+                return True
+            body = handler._read_json_body()
+            try:
+                found = self.vault.find_dataset(parts[0])
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{parts[0]}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            _, d = found
+            prompts_raw = body.get("prompts")
+            prompts = [str(x).strip() for x in prompts_raw if str(x).strip()] if isinstance(prompts_raw, list) else None
+            try:
+                res = assist_keyframe_boxes(
+                    d,
+                    max_frames=int(body.get("maxFrames") or 30),
+                    prompts=prompts,
+                )
+            except Exception as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            self._emit_event("datasets_updated", {"datasetId": parts[0], "action": "keyframes_assisted"})
+            handler._send_json(res)
+            return True
         if len(parts) == 2 and parts[1] == "prepare":
             res = prepare_frames(self.vault, parts[0])
             handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
@@ -1192,6 +1237,33 @@ class DatasetHttpApi:
             if res.get("ok"):
                 self._emit_event("datasets_updated", {"datasetId": dataset_id, "action": "meta_updated"})
             handler._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+            return True
+
+        if action == "boxes":
+            if not handler._require_trusted_control_request():
+                return True
+            body = handler._read_json_body()
+            try:
+                found = self.vault.find_dataset(dataset_id)
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            if not found:
+                handler._send_json({"ok": False, "error": f"Dataset '{dataset_id}' not found"}, HTTPStatus.NOT_FOUND)
+                return True
+            _, d = found
+            try:
+                res = save_boxes(
+                    d,
+                    body,
+                    confirm=bool(body.get("confirm", False)),
+                    confirmed_by=str(body.get("confirmedBy") or "").strip() or None,
+                )
+            except ValueError as exc:
+                handler._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return True
+            self._emit_event("datasets_updated", {"datasetId": dataset_id, "action": "boxes_saved"})
+            handler._send_json(res)
             return True
 
         if action == "events":
