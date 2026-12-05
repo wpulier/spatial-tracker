@@ -7,6 +7,7 @@ import type { StageBackdropMode } from "../core/plugin-types";
 import { CompareView } from "./CompareView";
 import { DefaultsHubView } from "./DefaultsHubView";
 import { ForkToProjectModal, type ForkToProjectSeed } from "./ForkToProjectModal";
+import type { DiscoverWorkflowId } from "./GymDiscoverGallery";
 import { GymView } from "./GymView";
 import type { GymWorkbenchTab } from "./GymWorkbenchDock";
 import { parseGymDeepLink } from "./gym-deep-link";
@@ -352,7 +353,7 @@ export function SpatialTrackerStudio({
     setActiveTab("sandbox");
   };
 
-  const handleLaunchDiscoverWorkflow = (workflow: "teach-object" | "spatial-recipe" | "train-model") => {
+  const handleLaunchDiscoverWorkflow = (workflow: DiscoverWorkflowId) => {
     if (workflow === "train-model") {
       setFocusedDatasetId(null);
       setActiveTab("datasets");
@@ -360,6 +361,10 @@ export function SpatialTrackerStudio({
     }
     if (workflow === "teach-object") {
       handleOpenTeachInSandbox(focusedProjectId ?? undefined);
+      return;
+    }
+    if (workflow === "scope-osc") {
+      setActiveTab("gym");
       return;
     }
     if (focusedProjectId) {

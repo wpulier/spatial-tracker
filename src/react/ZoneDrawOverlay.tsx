@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Minus, Pentagon, Trash2, X } from "lucide-react";
+import { Check, Minus, Pentagon, Sparkles, Trash2, X } from "lucide-react";
 import type { SpatialZoneDefinition, SpatialZoneTarget } from "../core/spatial-zones";
 import type { Vec2 } from "../protocol";
 import { computeCoverRect } from "./overlays/heatmap-helpers";
@@ -145,6 +145,38 @@ export function ZoneDrawOverlay({
     }
   };
 
+  const dropInstantPreset = (kind: "desk-zone" | "center-tripwire") => {
+    const idx = zones.length + 1;
+    if (kind === "desk-zone") {
+      onAddZone({
+        id: `desk-zone-${idx}`,
+        label: idx === 1 ? "Desk Zone" : `Desk Zone ${idx}`,
+        kind: "polygon-2d",
+        points: [
+          { x: 0.24, y: 0.32 },
+          { x: 0.76, y: 0.32 },
+          { x: 0.76, y: 0.82 },
+          { x: 0.24, y: 0.82 },
+        ],
+        targets: ["hand-index", "hand-palm"],
+        color: "#32b877",
+      });
+    } else {
+      onAddZone({
+        id: `tripwire-${idx}`,
+        label: idx === 1 ? "Center Tripwire" : `Tripwire ${idx}`,
+        kind: "line-2d",
+        a: { x: 0.22, y: 0.5 },
+        b: { x: 0.78, y: 0.5 },
+        direction: "both",
+        targets: ["hand-index", "hand-palm"],
+        cooldownMs: 350,
+        color: "#ff7a2c",
+      });
+    }
+    setDraftPoints([]);
+  };
+
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("[data-zone-toolbar]")) return;
     const pt = clientToNorm(e.clientX, e.clientY);
@@ -234,6 +266,26 @@ export function ZoneDrawOverlay({
         >
           <Minus size={11} />
           Tripwire
+        </button>
+
+        <button
+          type="button"
+          data-testid="zone-instant-desk-btn"
+          title="Drop a ready-made Desk Zone in one click"
+          onClick={() => dropInstantPreset("desk-zone")}
+          className="inline-flex items-center gap-1 rounded-[4px] border border-[#ff7a2c]/45 bg-[#23201e] px-2 py-1 font-medium text-[#ff7a2c] transition hover:bg-[#ff7a2c] hover:text-[#1d1d1d]"
+        >
+          <Sparkles size={10} />
+          + Desk Zone
+        </button>
+        <button
+          type="button"
+          data-testid="zone-instant-tripwire-btn"
+          title="Drop a ready-made horizontal counting Tripwire in one click"
+          onClick={() => dropInstantPreset("center-tripwire")}
+          className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+        >
+          + Tripwire
         </button>
 
         <input

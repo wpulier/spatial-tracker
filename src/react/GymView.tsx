@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Waves,
   X,
 } from "lucide-react";
 import type { StageBackdropMode } from "../core/plugin-types";
@@ -49,7 +50,8 @@ import { getModelLoadingPhase } from "../runtime/model-loading-presenter";
 import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { GestureFlipStrip } from "./GestureFlipStrip";
-import { DISCOVER_GROUPS, GymDiscoverGallery } from "./GymDiscoverGallery";
+import { resolveStudioGpuStageKind } from "./GpuScenarioStage";
+import { DISCOVER_GROUPS, GymDiscoverGallery, type DiscoverWorkflowId } from "./GymDiscoverGallery";
 import { GymInspectorPanel } from "./GymInspectorPanel";
 import { GymQuickJump } from "./GymQuickJump";
 import { GymStudiesZone } from "./GymStudiesZone";
@@ -69,7 +71,7 @@ export interface GymViewProps {
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
   onForkToProject?: (seed: ForkToProjectSeed) => void;
-  onLaunchDiscoverWorkflow?: (workflow: "teach-object" | "spatial-recipe" | "train-model") => void;
+  onLaunchDiscoverWorkflow?: (workflow: DiscoverWorkflowId) => void;
   consumerName: string;
   initialMode?: "solo" | "stacks";
   initialSoloCategoryId?: CategoryId;
@@ -870,6 +872,11 @@ export function GymView({
             onLaunchStack={handleLaunchFromDiscoverStack}
             onLaunchWorkflow={(wf) => {
               setDiscoverOpen(false);
+              if (wf === "scope-osc") {
+                setWorkbenchTab("scope");
+                setWorkbenchOpen(true);
+                return;
+              }
               onLaunchDiscoverWorkflow?.(wf);
             }}
             onClose={() => setDiscoverOpen(false)}
@@ -951,6 +958,21 @@ export function GymView({
                     >
                       <Activity size={11} />
                       X-Ray
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="gym-scope-osc-btn"
+                      aria-pressed={workbenchOpen && workbenchTab === "scope"}
+                      title="Open 60 Hz CHOP Oscilloscope & TouchDesigner OSC Streamer"
+                      onClick={() => toggleWorkbench("scope")}
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                        workbenchOpen && workbenchTab === "scope"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                      }`}
+                    >
+                      <Waves size={11} />
+                      Scope / OSC
                     </button>
                     <button
                       type="button"
@@ -1145,6 +1167,21 @@ export function GymView({
                     </button>
                     <button
                       type="button"
+                      data-testid="gym-scope-osc-btn"
+                      aria-pressed={workbenchOpen && workbenchTab === "scope"}
+                      title="Open 60 Hz CHOP Oscilloscope & TouchDesigner OSC Streamer"
+                      onClick={() => toggleWorkbench("scope")}
+                      className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                        workbenchOpen && workbenchTab === "scope"
+                          ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                          : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                      }`}
+                    >
+                      <Waves size={11} />
+                      Scope / OSC
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         onJumpToCompare("stacked", selectedStackId === null ? "__sandbox__" : (activeStack?.id ?? "sky-navigation"))
                       }
@@ -1323,6 +1360,59 @@ export function GymView({
               onTelemetryUpdate={setTelemetry}
               resetSignal={resetSignal}
               onOpenDataset={onOpenDataset}
+              standbyQuickActions={
+                <>
+                  <span className="mr-1 font-mono text-[9.5px] uppercase tracking-wider text-[#777777]">
+                    Quick jump
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="stage-quick-discover"
+                    onClick={() => setDiscoverOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#ff7a2c]/45 bg-[#23201e] px-2.5 py-1 text-[11px] font-medium text-[#ff7a2c] transition hover:bg-[#ff7a2c] hover:text-[#1d1d1d]"
+                  >
+                    <Compass size={11} />
+                    Explore {discoverTotalCount} Ideas
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="stage-quick-flow-gpu"
+                    onClick={() => handleLaunchFromDiscoverSolo("motion", "solo-motion-physics")}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                  >
+                    <Sparkles size={11} className="text-[#ff7a2c]" />
+                    Flow Particles (GPU)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="stage-quick-zones"
+                    onClick={() => onLaunchDiscoverWorkflow?.("spatial-recipe")}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                  >
+                    Zones &amp; Gates
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="stage-quick-teach"
+                    onClick={() => onLaunchDiscoverWorkflow?.("teach-object")}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                  >
+                    Teach Object
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="stage-quick-scope"
+                    onClick={() => {
+                      setWorkbenchTab("scope");
+                      setWorkbenchOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px] text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                  >
+                    <Waves size={11} className="text-[#ff7a2c]" />
+                    Scope / OSC
+                  </button>
+                </>
+              }
               viewTabs={
                 railTab === "solo" && soloDimensions.length > 1 ? (
                   <div className="flex flex-wrap items-center gap-2">
@@ -1375,6 +1465,11 @@ export function GymView({
                               }`}
                             />
                             <span>{dim.shortLabel}</span>
+                            {resolveStudioGpuStageKind(dim.gymScenarioId) && (
+                              <span className="rounded-[2px] border border-[#ff7a2c]/45 bg-[#23201e] px-1 font-mono text-[8.5px] font-semibold text-[#ff7a2c]">
+                                GPU
+                              </span>
+                            )}
                             {sup === "derived" && (
                               <span className="font-mono text-[9px] text-amber-300">Est.</span>
                             )}

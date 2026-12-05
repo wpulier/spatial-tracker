@@ -251,6 +251,32 @@ export function RecipeFlowPanel({
     });
   };
 
+  const applyPresetTripwireCounter = () => {
+    commitRecipe({
+      ...recipe,
+      zones: [
+        {
+          id: "entry-tripwire",
+          label: "Entry Tripwire",
+          kind: "line-2d",
+          a: { x: 0.2, y: 0.5 },
+          b: { x: 0.8, y: 0.5 },
+          direction: "both",
+          targets: ["hand-index", "hand-palm"],
+          cooldownMs: 350,
+          color: "#ff7a2c",
+        },
+      ],
+      signalChains: [
+        {
+          outputChannel: "recipe.tripwire.crossings",
+          sourceChannel: "zone.entry-tripwire.crossCount",
+          operators: [{ type: "clamp", min: 0, max: 999 }],
+        },
+      ],
+    });
+  };
+
   const totalItems =
     recipe.zones.length + recipe.signalChains.length + recipe.routerGates.length;
 
@@ -308,6 +334,14 @@ export function RecipeFlowPanel({
                 </button>
                 <button
                   type="button"
+                  data-testid="recipe-preset-tripwire"
+                  onClick={applyPresetTripwireCounter}
+                  className="rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] text-[#dddddd] transition hover:border-[#ff7a2c]"
+                >
+                  + Tripwire Counter
+                </button>
+                <button
+                  type="button"
                   onClick={applyPresetPinchVlm}
                   className="rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10.5px] text-[#dddddd] transition hover:border-[#ff7a2c]"
                 >
@@ -355,6 +389,16 @@ export function RecipeFlowPanel({
               <Plus size={10} />
               Router Gate
             </button>
+            {totalItems > 0 && (
+              <button
+                type="button"
+                onClick={() => commitRecipe(createEmptySpatialRecipe())}
+                className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[10.5px] text-[#888888] transition hover:border-rose-400/40 hover:text-rose-300"
+              >
+                <Trash2 size={10} />
+                Clear
+              </button>
+            )}
           </div>
 
           {/* 3-Column Scannable Flow Strip */}

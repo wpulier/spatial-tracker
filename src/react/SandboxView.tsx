@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Crosshair,
   FolderPlus,
   GitCompareArrows,
   Layers,
@@ -20,6 +21,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Waves,
 } from "lucide-react";
 import {
   CATEGORY_GROUPS,
@@ -44,6 +46,7 @@ import { RecipeFlowPanel } from "./RecipeFlowPanel";
 import { SandboxCategoryRow } from "./SandboxCategoryRow";
 import { ServingTuneDrawer } from "./ServingTuneDrawer";
 import { SessionDirtyBar } from "./SessionDirtyBar";
+import { SignalOscilloscopePanel } from "./SignalOscilloscopePanel";
 import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialOverlayCanvas";
 import { ZoneDrawOverlay } from "./ZoneDrawOverlay";
 import { SessionRecordControl } from "./datasets/SessionRecordControl";
@@ -148,6 +151,8 @@ export function SandboxView({
   const [vlmPrompt, setVlmPrompt] = useState("Briefly describe the workspace and objects visible.");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [xrayOpen, setXrayOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const scopeDrawerRef = useRef<HTMLDivElement | null>(null);
   const toggleGroupCollapsed = (groupId: string) =>
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
 
@@ -380,6 +385,62 @@ export function SandboxView({
               >
                 <Pentagon size={11} />
                 Zones
+              </button>
+
+              {tracker.serviceUrl && (
+                <button
+                  type="button"
+                  data-testid="sandbox-bar-teach-btn"
+                  title="Hold any real prop up to the camera and drag a box to detect it live"
+                  onClick={() => {
+                    setDrawingZones(false);
+                    if (!hasEnabled("objects")) {
+                      tracker.toggleSessionCategory("objects", true);
+                    }
+                    if (!isOpenVocabModel && preferredYoloeId) {
+                      tracker.switchSessionModel("objects", preferredYoloeId);
+                    }
+                    setTeachingExemplar((v) => !v);
+                  }}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] transition ${
+                    teachingExemplar
+                      ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                      : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                  }`}
+                >
+                  <Crosshair size={11} />
+                  Teach Object
+                  {(exemplarPack?.items.length ?? 0) > 0 && (
+                    <span className="rounded-[3px] bg-[#ff7a2c]/20 px-1 font-mono text-[9.5px] text-[#ff7a2c]">
+                      {exemplarPack!.items.length}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="sandbox-bar-scope-btn"
+                title="Open 60 Hz CHOP Signal Oscilloscope & TouchDesigner OSC Streamer"
+                onClick={() => {
+                  setScopeOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      window.setTimeout(() => {
+                        scopeDrawerRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                      }, 40);
+                    }
+                    return next;
+                  });
+                }}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] transition ${
+                  scopeOpen
+                    ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                    : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                }`}
+              >
+                <Waves size={11} />
+                Scope / OSC
               </button>
 
               <button
@@ -832,6 +893,37 @@ export function SandboxView({
                 categories={enabledCategories.map((c) => c.id)}
                 compact
               />
+            </div>
+          )}
+        </div>
+
+        {/* 60Hz CHOP SIGNAL SCOPE & OSC COLLAPSIBLE DRAWER */}
+        <div
+          ref={scopeDrawerRef}
+          data-testid="sandbox-scope-drawer"
+          className="overflow-hidden rounded-[6px] border border-[#2c2c2c] bg-[#242424]"
+        >
+          <button
+            type="button"
+            aria-expanded={scopeOpen}
+            onClick={() => setScopeOpen((v) => !v)}
+            className="flex h-[38px] w-full items-center justify-between px-3 text-left transition hover:bg-[#282828]"
+          >
+            <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-[#e8e8e8]">
+              {scopeOpen ? (
+                <ChevronDown size={13} className="text-[#ff7a2c]" />
+              ) : (
+                <ChevronRight size={13} className="text-[#888888]" />
+              )}
+              60Hz Signal Scope &amp; OSC
+            </span>
+            <span className="font-mono text-[10px] text-[#888888]">
+              CHOP · UDP :9000
+            </span>
+          </button>
+          {scopeOpen && (
+            <div className="border-t border-[#2c2c2c]">
+              <SignalOscilloscopePanel />
             </div>
           )}
         </div>

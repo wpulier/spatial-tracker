@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Radio, Search, Waves } from "lucide-react";
+import { Check, Copy, Radio, Search, Waves } from "lucide-react";
 import {
   SignalBus,
   type SignalOperatorSpec,
@@ -27,6 +27,33 @@ const DEFAULT_PINNED_CHANNELS = [
   "hand.right.pinch",
   "depth.subjectNorm",
 ];
+
+const SIGNAL_PACKS: readonly {
+  id: string;
+  label: string;
+  channels: readonly string[];
+}[] = [
+  {
+    id: "hand",
+    label: "Hand & Pinch",
+    channels: ["controls.pointer.x", "controls.pointer.y", "controls.pinchStrength", "hand.right.pinch"],
+  },
+  {
+    id: "depth-motion",
+    label: "Depth & Motion",
+    channels: ["depth.subjectNorm", "motion.energy", "motion.loom", "controls.zoom"],
+  },
+  {
+    id: "zones-custom",
+    label: "Zones & Custom",
+    channels: [],
+  },
+];
+
+function channelToOscAddress(key: string, busStream: boolean): string {
+  const prefix = busStream ? "/st/bus" : "/st/raw";
+  return `${prefix}/${key.replace(/\./g, "/")}`;
+}
 
 function presetToOps(preset: ScopeFilterPreset): SignalOperatorSpec[] {
   switch (preset) {
@@ -67,6 +94,7 @@ export function SignalOscilloscopePanel() {
   const [oscHost, setOscHost] = useState("127.0.0.1");
   const [oscPort, setOscPort] = useState("9000");
   const [streamBusToOsc, setStreamBusToOsc] = useState(false);
+  const [copiedOscKey, setCopiedOscKey] = useState<string | null>(null);
   const streamBusRef = useRef(false);
 
   const client = useMemo(
@@ -286,6 +314,27 @@ export function SignalOscilloscopePanel() {
     });
   };
 
+  const applySignalPack = (packId: string) => {
+    if (packId === "zones-custom") {
+      const matched = availableKeys.filter(
+        (k) => k.startsWith("zone.") || k.startsWith("recipe.") || k.startsWith("custom."),
+      );
+      setPinned(matched.length > 0 ? matched.slice(0, 6) : ["controls.pinchStrength", "controls.pointer.x"]);
+      return;
+    }
+    const pack = SIGNAL_PACKS.find((p) => p.id === packId);
+    if (pack) setPinned([...pack.channels]);
+  };
+
+  const copyOscAddress = (key: string) => {
+    const addr = channelToOscAddress(key, streamBusToOsc);
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(addr);
+    }
+    setCopiedOscKey(key);
+    window.setTimeout(() => setCopiedOscKey((cur) => (cur === key ? null : cur)), 1500);
+  };
+
   const toggleOsc = async () => {
     if (!client) return;
     const nextEnabled = !(oscStatus?.enabled ?? false);
@@ -303,13 +352,36 @@ export function SignalOscilloscopePanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[11px] text-white/80">
+    <div
+      data-testid="signal-oscilloscope-panel"
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[11px] text-[#dddddd]"
+    >
+      {/* 1-Click Signal Packs */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="font-mono text-[9.5px] uppercase tracking-wider text-[#888888]">
+          Quick Packs
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          {SIGNAL_PACKS.map((pack) => (
+            <button
+              key={pack.id}
+              type="button"
+              data-testid={`scope-pack-${pack.id}`}
+              onClick={() => applySignalPack(pack.id)}
+              className="rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-0.5 text-[10px] font-medium text-[#bbbbbb] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+            >
+              {pack.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Live 60Hz Multi-Channel Oscilloscope Canvas */}
-      <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#1c1c1c]">
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-2.5 py-1.5">
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-emerald-300">
+      <div className="overflow-hidden rounded-[6px] border border-[#333333] bg-[#1a1a1a]">
+        <div className="flex items-center justify-between border-b border-[#2c2c2c] px-2.5 py-1.5">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#ff7a2c]">
             <Waves size={11} />
-            60Hz Signal Scope ({pinned.length}/6)
+            60Hz CHOP Scope ({pinned.length}/6)
           </span>
           <div className="flex items-center gap-1">
             {(["oneEuro", "ema", "slope", "raw"] as ScopeFilterPreset[]).map((p) => (
@@ -317,10 +389,10 @@ export function SignalOscilloscopePanel() {
                 key={p}
                 type="button"
                 onClick={() => setFilterPreset(p)}
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[9.5px] transition ${
+                className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[9.5px] transition ${
                   filterPreset === p
                     ? "bg-[#ff7a2c] font-semibold text-[#1d1d1d]"
-                    : "border border-white/10 bg-white/[0.03] text-white/60 hover:text-white"
+                    : "border border-[#333333] bg-[#242424] text-[#aaaaaa] hover:text-[#e8e8e8]"
                 }`}
               >
                 {p}
@@ -329,6 +401,27 @@ export function SignalOscilloscopePanel() {
           </div>
         </div>
         <canvas ref={canvasRef} className="h-[190px] w-full" />
+        {/* Click any pinned trace to copy its TouchDesigner OSC path */}
+        {pinned.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 border-t border-[#2c2c2c] bg-[#202020] px-2 py-1.5">
+            {pinned.map((key, idx) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => copyOscAddress(key)}
+                title={`Copy OSC path: ${channelToOscAddress(key, streamBusToOsc)}`}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-[#333333] bg-[#242424] px-1.5 py-0.5 font-mono text-[9px] text-[#dddddd] transition hover:border-[#ff7a2c]"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: TRACE_COLORS[idx % TRACE_COLORS.length] }}
+                />
+                <span>{copiedOscKey === key ? `Copied ${channelToOscAddress(key, streamBusToOsc)}` : key}</span>
+                {copiedOscKey === key ? <Check size={9} className="text-[#7ce2ad]" /> : <Copy size={9} className="text-[#777777]" />}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Per-Modality Latency & Frame-Skew Bars (Phase 1 Timing Provenance) */}
@@ -407,51 +500,54 @@ export function SignalOscilloscopePanel() {
 
       {/* 1-Click Split-Namespace OSC Out (/st/raw/* + /st/bus/*) */}
       {!tracker.isStandalone && client && (
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-2.5">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-white/85">
-              <Radio size={11} className={oscStatus?.enabled ? "text-emerald-400" : "text-white/40"} />
-              OSC Out (/st/raw/* &amp; /st/bus/*)
+        <div className="rounded-[6px] border border-[#333333] bg-[#202020] p-2.5">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#e8e8e8]">
+              <Radio size={11} className={oscStatus?.enabled ? "text-[#32b877]" : "text-[#777777]"} />
+              Stream OSC to TouchDesigner / Max
             </span>
             <button
               type="button"
               onClick={() => void toggleOsc()}
-              className={`rounded-md border px-2 py-0.5 font-mono text-[9.5px] font-semibold transition ${
+              className={`rounded-[4px] border px-2 py-0.5 font-mono text-[9.5px] font-semibold transition ${
                 oscStatus?.enabled
-                  ? "border-emerald-400/50 bg-emerald-500/25 text-emerald-100"
-                  : "border-white/15 bg-white/[0.05] text-white/70 hover:text-white"
+                  ? "border-[#32b877]/50 bg-[#32b877]/15 text-[#7ce2ad]"
+                  : "border-[#ff7a2c]/60 bg-[#ff7a2c] text-[#1d1d1d] hover:opacity-90"
               }`}
             >
               {oscStatus?.enabled ? "OSC Live" : "Enable OSC"}
             </button>
           </div>
+          <p className="mb-2 text-[10px] text-[#888888]">
+            Streams <code className="text-[#dddddd]">/st/raw/*</code> and filtered Scope traces to <code className="text-[#ff7a2c]">/st/bus/*</code> over UDP.
+          </p>
           <div className="grid grid-cols-[1fr_72px] gap-1.5">
             <input
               type="text"
               value={oscHost}
               onChange={(e) => setOscHost(e.target.value)}
               aria-label="OSC Target Host"
-              className="rounded-lg border border-white/10 bg-[#1c1c1c] px-2 py-1 font-mono text-[10px] text-white"
+              className="rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 font-mono text-[10px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
             />
             <input
               type="text"
               value={oscPort}
               onChange={(e) => setOscPort(e.target.value)}
               aria-label="OSC Target Port"
-              className="rounded-lg border border-white/10 bg-[#1c1c1c] px-2 py-1 font-mono text-[10px] text-white"
+              className="rounded-[4px] border border-[#333333] bg-[#171717] px-2 py-1 font-mono text-[10px] text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
             />
           </div>
-          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[10px] text-white/65">
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[10px] text-[#aaaaaa]">
             <input
               type="checkbox"
               checked={streamBusToOsc}
               onChange={(e) => setStreamBusToOsc(e.target.checked)}
-              className="accent-emerald-400"
+              className="accent-[#ff7a2c]"
             />
-            Push filtered Scope traces to <code className="text-emerald-300">/st/bus/*</code>
+            Also push filtered Scope traces to <code className="text-[#ff7a2c]">/st/bus/*</code>
           </label>
           {oscStatus && (
-            <div className="mt-1.5 font-mono text-[9.5px] text-white/45">
+            <div className="mt-1.5 font-mono text-[9.5px] text-[#777777]">
               raw pkts: {oscStatus.rawPacketsSent} · bus pkts: {oscStatus.busPacketsSent} · msgs:{" "}
               {oscStatus.messagesSent}
             </div>

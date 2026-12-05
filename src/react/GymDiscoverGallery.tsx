@@ -1,10 +1,28 @@
 "use client";
 
-import { ArrowUpRight, Compass, Cpu, Hand, Layers, ScanEye, Sparkles, UserRound } from "lucide-react";
+import { useState } from "react";
+import {
+  ArrowUpRight,
+  Compass,
+  Cpu,
+  Hand,
+  Layers,
+  ScanEye,
+  Shuffle,
+  Sparkles,
+  UserRound,
+  Waves,
+} from "lucide-react";
 import { findNativeModelsForDimension, getModelsForCategory } from "../core/registry";
 import type { CategoryId, RouterEngineDescriptor } from "../protocol";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
+
+export type DiscoverWorkflowId =
+  | "teach-object"
+  | "spatial-recipe"
+  | "train-model"
+  | "scope-osc";
 
 export type DiscoverCardTarget =
   | {
@@ -19,7 +37,7 @@ export type DiscoverCardTarget =
     }
   | {
       readonly kind: "workflow";
-      readonly workflow: "teach-object" | "spatial-recipe" | "train-model";
+      readonly workflow: DiscoverWorkflowId;
     };
 
 export interface DiscoverCardSpec {
@@ -27,20 +45,132 @@ export interface DiscoverCardSpec {
   readonly title: string;
   readonly description: string;
   readonly gestureHint: string;
+  readonly badge?: string;
   readonly target: DiscoverCardTarget;
 }
 
 export interface DiscoverGroupSpec {
   readonly id: string;
+  readonly filterLabel: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly icon: "hands" | "hands-free" | "objects" | "body-ar" | "create";
+  readonly icon: "gpu" | "create" | "hands" | "hands-free" | "objects" | "body-ar";
   readonly cards: readonly DiscoverCardSpec[];
 }
 
 export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   {
+    id: "gpu-live-signals",
+    filterLabel: "GPU & OSC",
+    title: "GPU Shaders & Live Signals",
+    subtitle: "Real-time WebGL2 shaders, binary field textures, 60 Hz CHOP oscilloscope & TouchDesigner OSC",
+    icon: "gpu",
+    cards: [
+      {
+        id: "discover-flow-particles",
+        title: "Flow Particle Field",
+        description: "Wave your hands to swirl live WebGL2 optical-flow particles, curl vortices, and loom alerts.",
+        gestureHint: "Wave & swirl · WebGL2 GPU",
+        badge: "GPU",
+        target: {
+          kind: "solo",
+          categoryId: "motion",
+          scenarioId: "solo-motion-physics",
+          dimensionId: "motion:physics",
+        },
+      },
+      {
+        id: "discover-depth-relief",
+        title: "3D Depth Relief & .PLY",
+        description: "Drag to orbit a live WebGL2 3D depth relief mesh of your room and export a Blender/MeshLab .PLY cloud.",
+        gestureHint: "Drag to orbit · .PLY export",
+        badge: "GPU",
+        target: {
+          kind: "solo",
+          categoryId: "scene3d",
+          scenarioId: "solo-scene3d-relief",
+          dimensionId: "scene3d:live-relief",
+        },
+      },
+      {
+        id: "discover-relight-ar",
+        title: "Real-Light AR & Cutout",
+        description: "Match virtual lighting to your room's Kelvin & direction with live WebGL2 depth occlusion and person cutout.",
+        gestureHint: "Depth + Optics + Cutout",
+        badge: "GPU",
+        target: {
+          kind: "stack",
+          stackId: "relight-ar",
+        },
+      },
+      {
+        id: "discover-scope-osc",
+        title: "60Hz Oscilloscope & OSC",
+        description: "Watch live multi-channel CHOP waveforms with One-Euro/Slope filters and stream UDP OSC to TouchDesigner or Ableton.",
+        gestureHint: "CHOP Scope · UDP :9000 OSC",
+        badge: "OSC",
+        target: {
+          kind: "workflow",
+          workflow: "scope-osc",
+        },
+      },
+    ],
+  },
+  {
+    id: "create-zone-train",
+    filterLabel: "Zones & AI",
+    title: "Zones, Object Teaching & Custom AI",
+    subtitle: "Drop interactive zones & GPU gates in 1 click, teach custom props live, or train local Apple Silicon models",
+    icon: "create",
+    cards: [
+      {
+        id: "discover-spatial-recipe",
+        title: "Zones, Tripwires & GPU Gates",
+        description: "Drop a desk zone or counting tripwire in 1 click and wake heavy models only when a hand or object enters.",
+        gestureHint: "Sandbox · 1-Click Presets",
+        badge: "ZONES",
+        target: {
+          kind: "workflow",
+          workflow: "spatial-recipe",
+        },
+      },
+      {
+        id: "discover-teach-object",
+        title: "Teach Any Custom Object",
+        description: "Hold any real prop up to the camera, freeze & drag a box to detect it live, or bake a tiny web ONNX model.",
+        gestureHint: "Sandbox · Instant Visual Pack",
+        badge: "TEACH",
+        target: {
+          kind: "workflow",
+          workflow: "teach-object",
+        },
+      },
+      {
+        id: "discover-train-custom",
+        title: "Train Your Own AI Model",
+        description: "Train custom gestures, taught-object classifiers, or YOLO / CoreML ANE detectors locally on Apple Silicon.",
+        gestureHint: "Studies · Local ONNX Trainer",
+        badge: "TRAIN",
+        target: {
+          kind: "workflow",
+          workflow: "train-model",
+        },
+      },
+      {
+        id: "discover-sky-nav",
+        title: "Sky Navigation (Select & Drag)",
+        description: "One-pinch star selection and smooth sky panning across 4 zoom tiers (1×–40×) with clear miss feedback.",
+        gestureHint: "Pinch tap select · pinch drag pan",
+        target: {
+          kind: "stack",
+          stackId: "sky-navigation",
+        },
+      },
+    ],
+  },
+  {
     id: "control-hands",
+    filterLabel: "Hands",
     title: "Control with Hands",
     subtitle: "Point, pinch, zoom, throw 3D objects, or play finger chords with just your webcam",
     icon: "hands",
@@ -95,6 +225,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   },
   {
     id: "hands-free",
+    filterLabel: "Hands-Free",
     title: "Hands-Free Control",
     subtitle: "Steer, click, confirm, or fire triggers using eyes, head tilt, nods, or desk knocks",
     icon: "hands-free",
@@ -151,6 +282,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   },
   {
     id: "objects-room",
+    filterLabel: "Objects",
     title: "React to Objects & Room",
     subtitle: "Turn real desk items into sliders, object switches, depth buttons, or wave-to-swipe decks",
     icon: "objects",
@@ -170,7 +302,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-objects-trigger",
         title: "Show & Trigger Objects",
-        description: "Hold up a phone, cup, book, bottle, or custom typed item to flip live switches.",
+        description: "Hold up a phone, cup, book, bottle, or your own taught objects to flip live switches.",
         gestureHint: "Hold object 0.5s",
         target: {
           kind: "solo",
@@ -207,8 +339,9 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   },
   {
     id: "body-ar",
+    filterLabel: "Body & AR",
     title: "3D, Body & AR",
-    subtitle: "Full-body steering, 3D avatar mirroring, 52 facial muscles, and real-light AR compositing",
+    subtitle: "Full-body steering, 3D avatar mirroring, 52 facial muscles, and projector multi-wall rigs",
     icon: "body-ar",
     cards: [
       {
@@ -248,61 +381,13 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
         },
       },
       {
-        id: "discover-relight-ar",
-        title: "Real-Light AR & Cutout",
-        description: "Match virtual lighting to your room's Kelvin & direction with live person cutout occlusion.",
-        gestureHint: "Depth + Optics + Cutout",
+        id: "discover-projector-avatar",
+        title: "Projector Full-Body Avatar",
+        description: "Full-body VRM avatar synced with room geometry and depth for projector wall installations.",
+        gestureHint: "3D Body + Depth + Room",
         target: {
           kind: "stack",
-          stackId: "relight-ar",
-        },
-      },
-    ],
-  },
-  {
-    id: "create-zone-train",
-    title: "Create, Zone & Train",
-    subtitle: "Starfield select & drag, interactive zones & GPU gates, instant object teaching, and local ONNX training",
-    icon: "create",
-    cards: [
-      {
-        id: "discover-sky-nav",
-        title: "Sky Navigation (Select & Drag)",
-        description: "One-pinch star selection and smooth sky panning across 4 zoom tiers (1×–40×) with clear miss feedback.",
-        gestureHint: "Pinch tap select · pinch drag pan",
-        target: {
-          kind: "stack",
-          stackId: "sky-navigation",
-        },
-      },
-      {
-        id: "discover-spatial-recipe",
-        title: "Zones, Tripwires & GPU Gates",
-        description: "Draw 2D polygons or tripwires in Sandbox and wake heavy models only when a hand or object enters.",
-        gestureHint: "Sandbox · Spatial Recipe",
-        target: {
-          kind: "workflow",
-          workflow: "spatial-recipe",
-        },
-      },
-      {
-        id: "discover-teach-object",
-        title: "Teach Any Custom Object",
-        description: "Hold any real prop up to the camera, drag a box to freeze & name it, or bake a portable web ONNX model.",
-        gestureHint: "Sandbox · Instant Visual Pack",
-        target: {
-          kind: "workflow",
-          workflow: "teach-object",
-        },
-      },
-      {
-        id: "discover-train-custom",
-        title: "Train Your Own AI Model",
-        description: "Train custom gestures, taught-object classifiers, or YOLO / CoreML ANE detectors locally on Apple Silicon.",
-        gestureHint: "Studies · Custom Model Training",
-        target: {
-          kind: "workflow",
-          workflow: "train-model",
+          stackId: "projector-avatar",
         },
       },
     ],
@@ -316,7 +401,7 @@ export interface GymDiscoverGalleryProps {
     preferredModelId?: string | null,
   ) => void;
   onLaunchStack: (stackId: string) => void;
-  onLaunchWorkflow?: (workflow: "teach-object" | "spatial-recipe" | "train-model") => void;
+  onLaunchWorkflow?: (workflow: DiscoverWorkflowId) => void;
   onClose: () => void;
 }
 
@@ -349,7 +434,6 @@ function resolveSoloCardReadiness(
     };
   }
 
-  // Fallback check: is any model in this category available (e.g. derived/browser)?
   const categoryReady = getModelsForCategory(target.categoryId, engines).find((m) => m.available);
   if (categoryReady) {
     return {
@@ -373,6 +457,10 @@ function resolveSoloCardReadiness(
 
 function GroupIcon({ icon }: { icon: DiscoverGroupSpec["icon"] }) {
   switch (icon) {
+    case "gpu":
+      return <Waves size={13} className="text-[#ff7a2c]" />;
+    case "create":
+      return <Cpu size={13} className="text-[#ff7a2c]" />;
     case "hands":
       return <Hand size={13} className="text-emerald-300" />;
     case "hands-free":
@@ -381,8 +469,6 @@ function GroupIcon({ icon }: { icon: DiscoverGroupSpec["icon"] }) {
       return <Sparkles size={13} className="text-amber-300" />;
     case "body-ar":
       return <UserRound size={13} className="text-violet-300" />;
-    case "create":
-      return <Cpu size={13} className="text-[#ff7a2c]" />;
   }
 }
 
@@ -393,6 +479,7 @@ export function GymDiscoverGallery({
   onClose,
 }: GymDiscoverGalleryProps) {
   const tracker = useSpatialTracker();
+  const [activeFilter, setActiveFilter] = useState<string>("all");
 
   const resolveCard = (card: DiscoverCardSpec): ResolvedCardReadiness => {
     if (card.target.kind === "workflow") {
@@ -404,9 +491,11 @@ export function GymDiscoverGallery({
         engineLabel:
           card.target.workflow === "spatial-recipe"
             ? "Sandbox Recipe"
-            : card.target.workflow === "teach-object"
-              ? "YOLOE / Few-Shot"
-              : "Apple Silicon Trainer",
+            : card.target.workflow === "scope-osc"
+              ? "60Hz CHOP + OSC"
+              : card.target.workflow === "teach-object"
+                ? "YOLOE / Few-Shot"
+                : "Apple Silicon Trainer",
         preferredModelId: null,
       };
     }
@@ -431,21 +520,47 @@ export function GymDiscoverGallery({
     };
   };
 
+  const launchCard = (card: DiscoverCardSpec) => {
+    const status = resolveCard(card);
+    if (card.target.kind === "solo") {
+      onLaunchSolo(card.target.categoryId, card.target.scenarioId, status.preferredModelId);
+    } else if (card.target.kind === "stack") {
+      onLaunchStack(card.target.stackId);
+    } else {
+      onLaunchWorkflow?.(card.target.workflow);
+    }
+  };
+
   let readyCount = 0;
   let totalCount = 0;
+  const readyCards: DiscoverCardSpec[] = [];
   for (const grp of DISCOVER_GROUPS) {
     for (const card of grp.cards) {
       totalCount += 1;
-      if (resolveCard(card).ready) readyCount += 1;
+      if (resolveCard(card).ready) {
+        readyCount += 1;
+        readyCards.push(card);
+      }
     }
   }
+
+  const visibleGroups =
+    activeFilter === "all"
+      ? DISCOVER_GROUPS
+      : DISCOVER_GROUPS.filter((g) => g.id === activeFilter);
+
+  const handleSurpriseMe = () => {
+    const pool = readyCards.length > 0 ? readyCards : DISCOVER_GROUPS[0].cards;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick) launchCard(pick);
+  };
 
   return (
     <section
       aria-label="Discover capabilities"
       className="flex flex-col gap-4 rounded-[6px] border border-[#333333] bg-[#242424] p-4 sm:p-5"
     >
-      {/* Calm monochrome header */}
+      {/* Header + Surprise Me + Back */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#333333] pb-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -458,21 +573,67 @@ export function GymDiscoverGallery({
             </span>
           </div>
           <p className="mt-1 text-[12px] text-[#888888]">
-            Pick an outcome below — Studio automatically activates the best live model and controls with zero setup.
+            Jump straight into WebGL2 GPU shaders, 60 Hz CHOP/OSC signals, spatial zones, instant object teaching, or hands-free controls.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 rounded-[4px] border border-[#333333] bg-[#202020] px-3 py-1.5 text-[11px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
-        >
-          Back to Stage
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="discover-surprise-btn"
+            onClick={handleSurpriseMe}
+            className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#ff7a2c]/60 bg-[#23201e] px-3 py-1.5 text-[11px] font-medium text-[#ff7a2c] transition hover:bg-[#ff7a2c] hover:text-[#1d1d1d]"
+          >
+            <Shuffle size={12} />
+            Surprise Me
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-[4px] border border-[#333333] bg-[#202020] px-3 py-1.5 text-[11px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
+          >
+            Back to Stage
+          </button>
+        </div>
       </div>
 
-      {/* 4 human-intent sections */}
+      {/* Tactile Category Filter Pills */}
+      <div
+        role="tablist"
+        aria-label="Filter ideas"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          data-testid="discover-filter-all"
+          onClick={() => setActiveFilter("all")}
+          className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition ${
+            activeFilter === "all"
+              ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+              : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
+          }`}
+        >
+          All ({totalCount})
+        </button>
+        {DISCOVER_GROUPS.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            data-testid={`discover-filter-${g.id}`}
+            onClick={() => setActiveFilter(g.id)}
+            className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition ${
+              activeFilter === g.id
+                ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
+            }`}
+          >
+            {g.filterLabel}
+          </button>
+        ))}
+      </div>
+
+      {/* Sections */}
       <div className="space-y-5">
-        {DISCOVER_GROUPS.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.id} className="space-y-2.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -490,19 +651,7 @@ export function GymDiscoverGallery({
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => {
-                      if (card.target.kind === "solo") {
-                        onLaunchSolo(
-                          card.target.categoryId,
-                          card.target.scenarioId,
-                          status.preferredModelId,
-                        );
-                      } else if (card.target.kind === "stack") {
-                        onLaunchStack(card.target.stackId);
-                      } else {
-                        onLaunchWorkflow?.(card.target.workflow);
-                      }
-                    }}
+                    onClick={() => launchCard(card)}
                     className="group flex flex-col justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3.5 text-left transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
                   >
                     <div className="space-y-1.5">
@@ -511,6 +660,11 @@ export function GymDiscoverGallery({
                           <span className="truncate text-[13px] font-semibold text-[#e8e8e8]">
                             {card.title}
                           </span>
+                          {card.badge && (
+                            <span className="inline-flex shrink-0 items-center rounded-[3px] border border-[#ff7a2c]/45 bg-[#23201e] px-1.5 py-0.25 font-mono text-[9px] font-semibold text-[#ff7a2c]">
+                              {card.badge}
+                            </span>
+                          )}
                           {isStack && (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[#333333] bg-[#272727] px-1.5 py-0.25 font-mono text-[9px] text-[#aaaaaa]">
                               <Layers size={9} />
