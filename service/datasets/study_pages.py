@@ -199,6 +199,8 @@ def win_section(doc: dict[str, Any], w: dict[str, Any] | None, step: dict[str, A
     for g in w.get("byPain") or []:
         if g.get("unlinked"):
             said = '<p class="said muted">Not from anything you said yet</p>'
+        elif g.get("fromIdeal"):
+            said = '<p class="said"><span class="muted">You said it should feel like:</span> “' + esc(g["said"]) + "”</p>"
         elif g.get("fromQuestion"):
             said = '<p class="said"><span class="muted">From the study\'s question:</span> “' + esc(g["said"]) + "”</p>"
         else:

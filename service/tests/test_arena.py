@@ -579,6 +579,50 @@ class TestArena(unittest.TestCase):
         self.assertEqual(res["_status"], 409)
         self.assertIn("--goal", res["error"])
 
+    def test_win_supports_multi_pain_and_ideal_links(self) -> None:
+        port = self._serve()
+        self._record_gym(port)
+        self._call(
+            port,
+            "POST",
+            f"{GYM}/feel",
+            {
+                "ideal": "Immediate cursor return is critical",
+                "idealSource": "recording note, 4 Dec",
+                "pains": [
+                    {"text": "select isn't working", "source": "chat, 4 Dec"},
+                    {"text": "deselecting never worked", "source": "recording note, 4 Dec"},
+                ],
+                "by": "agent:test",
+                "saidBy": "Will",
+            },
+        )
+        drafted = self._call(
+            port,
+            "POST",
+            f"{GYM}/win",
+            {
+                "targets": [
+                    {"metric": "selectMisses", "minGainPct": 50, "minGainFloor": 1, "pains": ["p1", "p2"]},
+                    {"metric": "phantomSelects", "from": "ideal"},
+                ],
+                "by": "agent:test",
+            },
+        )
+        self.assertTrue(drafted["ok"], drafted)
+        w = self._call(port, "GET", f"{GYM}/win")
+        self.assertEqual(len(w["byPain"]), 3)
+        self.assertEqual(w["byPain"][0]["measures"], ["missed selects, at least 50% lower"])
+        self.assertEqual(w["byPain"][1]["measures"], ["missed selects, at least 50% lower"])
+        self.assertTrue(w["byPain"][2]["fromIdeal"])
+        self.assertEqual(w["byPain"][2]["measures"], ["selects you didn't make, at least 1 fewer"])
+        locked = self._call(port, "POST", f"{GYM}/win/lock", {"by": "agent:test", "sha": w["sha"]})
+        self.assertTrue(locked["ok"], locked)
+        sd = study_dir(self.vault_dir, "tracker", "gym", "solo-hands")
+        page = (sd / "index.html").read_text()
+        self.assertIn("You said it should feel like:", page)
+        self.assertNotIn("Nothing measured for this yet.", page)
+
 
 if __name__ == "__main__":
     unittest.main()

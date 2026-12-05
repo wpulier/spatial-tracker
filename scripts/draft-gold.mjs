@@ -91,16 +91,23 @@ function refuseIfLocked(clip) {
 async function brief(o) {
   const { clip } = await getJson(ds(o, "/record"));
   const cap = clip.capture || {};
+  const st = clip.study || {};
+  const studyRef =
+    st.projectId && st.surface && st.id
+      ? `${st.projectId}/${st.surface}/${st.id}`
+      : cap.projectId && cap.surface && cap.study
+        ? `${cap.projectId}/${cap.surface}/${cap.study}`
+        : null;
   let study = null;
-  if (cap.projectId && cap.surface && cap.study) {
-    study = await getJson(`${o.hub}/api/studies/${cap.projectId}/${cap.surface}/${cap.study}/record.json`).catch(() => null);
+  if (studyRef) {
+    study = await getJson(`${o.hub}/api/studies/${studyRef}/record.json`).catch(() => null);
   }
   const ctx = clip.context || {};
   const doc = study?.study || {};
   const goalMissing = !doc.question || String(doc.question).startsWith("Not written yet");
   const lines = [
     `Clip ${clip.id} · ${clip.status.status} · labels: ${clip.status.labelMode}${clip.status.labelsLocked ? " (locked by a person)" : ""}`,
-    study ? `Study ${cap.projectId}/${cap.surface}/${cap.study}: ${goalMissing ? "GOAL NOT WRITTEN YET" : doc.question}` : "Not in a study.",
+    study ? `Study ${studyRef}: ${goalMissing ? "GOAL NOT WRITTEN YET" : doc.question}` : "Not in a study.",
     doc.success ? `What good looks like: ${doc.success}` : "What good looks like: not written yet",
     `Label kinds: ${(doc.labels?.kinds || []).join(", ") || "none set"}${doc.labels?.howTo ? `\nHow to label: ${doc.labels.howTo}` : ""}`,
     `What they were trying to do: ${ctx.goal || "NOT GIVEN"}`,

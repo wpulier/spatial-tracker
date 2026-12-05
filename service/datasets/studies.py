@@ -281,8 +281,8 @@ def exclude_from_request(d: Path, request_id: str, clip_id: str, *, reason: str,
 
 
 def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
-    """Tighten an open request's wording (`ask`, `why`) or say how many takes it wants (`takes`). What it asks
-    for shouldn't change; the log keeps both."""
+    """Tighten an open request's wording (`ask`, `why`), say how many takes it wants (`takes`), or clear/update
+    `expectedCounts`. What it asks for shouldn't change; the log keeps both."""
     doc = load_study(d)
     if doc is None:
         raise KeyError("No such study")
@@ -290,7 +290,8 @@ def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = ""
         if r.get("id") == request_id:
             if r.get("closed"):
                 raise ValueError(f"Request {request_id} is closed")
-            before = {k: r.get(k) for k in ("ask", "why", "takes")}
+            keys = ["ask", "why", "takes"] + (["expectedCounts"] if "expectedCounts" in body else [])
+            before = {k: r.get(k) for k in keys}
             for k in ("ask", "why"):
                 if k in body and str(body.get(k) or "").strip():
                     r[k] = str(body[k]).strip()
@@ -299,8 +300,16 @@ def edit_request(d: Path, request_id: str, body: dict[str, Any], *, by: str = ""
                 if n < 1 or n > 20:
                     raise ValueError("takes must be 1 to 20")
                 r["takes"] = n
+            if "expectedCounts" in body:
+                ec = body["expectedCounts"]
+                if ec is None:
+                    r["expectedCounts"] = None
+                elif isinstance(ec, dict):
+                    r["expectedCounts"] = {str(k): int(v) for k, v in ec.items() if isinstance(v, (int, float))} or None
+                else:
+                    raise ValueError("expectedCounts must be a dict or null")
             _write_study_doc(d, doc)
-            append_log(d, "request_edited", request=request_id, before=before, after={k: r.get(k) for k in ("ask", "why", "takes")}, by=by or None)
+            append_log(d, "request_edited", request=request_id, before=before, after={k: r.get(k) for k in keys}, by=by or None)
             return r
     raise KeyError(f"No request {request_id}")
 
@@ -600,8 +609,12 @@ def save_win(d: Path, body: dict[str, Any], *, by: str = "") -> dict[str, Any]:
     before = doc.get("win") if isinstance(doc.get("win"), dict) else None
     pains = {str(p.get("id")) for p in (doc.get("feel") or {}).get("pains") or [] if isinstance(p, dict)}
     for item in content["targets"] + content["guards"]:
-        if item.get("pain") and item["pain"] not in pains:
-            raise ValueError(f"'{item['metric']}' cites pain point {item['pain']}, which the person hasn't given")
+        cited = list(item.get("pains") or []) + ([item["pain"]] if item.get("pain") else [])
+        for pid in cited:
+            if pid not in pains:
+                raise ValueError(f"'{item['metric']}' cites pain point {pid}, which the person hasn't given")
+        if item.get("from") == "ideal" and not str((doc.get("feel") or {}).get("ideal") or "").strip():
+            raise ValueError(f"'{item['metric']}' cites the person's ideal, which hasn't been given yet")
     new = {
         **content,
         # A redraft answers everything the person said before it.
@@ -641,7 +654,11 @@ def confirm_win(d: Path, *, by: str, sha: str) -> dict[str, Any]:
         feel = doc.get("feel") or {}
         if not feel.get("pains"):
             raise ValueError("The person hasn't said what's wrong now: ask them before locking the measurements")
-        unlinked = [t["metric"] for t in cur["targets"] if not t.get("pain") and t.get("from") not in ("question", "success")]
+        unlinked = [
+            t["metric"]
+            for t in cur["targets"]
+            if not t.get("pain") and not t.get("pains") and t.get("from") not in ("question", "success", "ideal")
+        ]
         if unlinked:
             raise ValueError(f"Every target must come from the person's words: cite a pain point (pain) or the question (from) for {', '.join(unlinked)}")
     if open_win_feedback(cur):
@@ -785,6 +802,7 @@ def clip_record(clip_dir: Path, stage: str | None = None) -> dict[str, Any]:
         "status": status,
         "raw": raw,
         "useData": use_data,
+        "study": manifest.get("study") or None,
         "capture": manifest.get("capture") or {},
         "request": manifest.get("studyRequest"),
         "flags": meta.get("userFlags") or [],
