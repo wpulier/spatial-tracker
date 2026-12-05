@@ -1,5 +1,6 @@
 import type { SpatialProjectConfigRecord, SpatialProjectManifest } from "../../core/projects-store";
 import { upsertStoredProject } from "../../core/projects-store";
+import { freshReadouts, type ReadoutFrame } from "../../core/readout";
 import type {
   BackendAuditReport,
   CategoryId,
@@ -61,6 +62,8 @@ export class ConnectionController {
   public backendEngines: RouterEngineDescriptor[] = [];
   /** Bumped whenever the hub reports QA studies or vault clips changed; views refetch on change. */
   public qaRevision = 0;
+  /** Latest Hub-relayed cross-tab Readout frames keyed by projectId. */
+  public latestProjectReadouts: Record<string, ReadoutFrame> = {};
   public backendModels: BackendModelSlot[] = [];
   public installingModelKey: string | null = null;
 
@@ -76,6 +79,8 @@ export class ConnectionController {
   private controlPlaneActive = false;
   private controlPlaneGen = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private readoutRelayTimer: ReturnType<typeof setInterval> | null = null;
+  private lastRelayedReadoutKey = "";
 
   private bmPollCleanup: (() => void) | null = null;
   private bmPollKey = "";
@@ -289,6 +294,11 @@ export class ConnectionController {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    if (this.readoutRelayTimer !== null) {
+      clearInterval(this.readoutRelayTimer);
+      this.readoutRelayTimer = null;
+    }
+    this.lastRelayedReadoutKey = "";
     if (this.controlTransport !== "none") {
       this.controlTransport = "none";
     }
@@ -380,6 +390,7 @@ export class ConnectionController {
             this.host.notify();
             break;
           case "projects_updated":
+          case "project_defaults_synced":
             void this.host.serviceClient
               .listProjects()
               .then((res) => {
@@ -388,6 +399,15 @@ export class ConnectionController {
                 }
               })
               .catch(() => {});
+            break;
+          case "project_readout":
+            if (ev.projectId && ev.readout) {
+              this.latestProjectReadouts = {
+                ...this.latestProjectReadouts,
+                [ev.projectId]: ev.readout,
+              };
+              this.host.notify();
+            }
             break;
           case "models_updated":
           case "router_updated":
@@ -411,6 +431,20 @@ export class ConnectionController {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         void this.host.serviceClient.heartbeatProject(project.id, resolvedUrl).catch(() => {});
       }, 25_000);
+
+      // Opt-in cross-tab Readout relay (bypassed completely in standalone mode):
+      // forwards only fresh readout frames pushed via `createReadout()` at <=6.5Hz.
+      this.readoutRelayTimer = setInterval(() => {
+        if (this.standalone || !this.mounted || gen !== this.controlPlaneGen) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        const fresh = freshReadouts(typeof performance !== "undefined" ? performance.now() : Date.now(), 600);
+        if (fresh.length === 0) return;
+        const latest = fresh[fresh.length - 1];
+        const key = `${latest.id}:${latest.seq ?? 0}:${latest.verdict}:${latest.reason ?? ""}`;
+        if (key === this.lastRelayedReadoutKey) return;
+        this.lastRelayedReadoutKey = key;
+        void this.host.serviceClient.relayProjectReadout(project.id, latest).catch(() => {});
+      }, 150);
     }
   }
 

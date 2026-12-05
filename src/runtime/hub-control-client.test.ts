@@ -62,6 +62,33 @@ describe("HubControlClient (unified :8771 WS + /api/events SSE adapter)", () => 
     expect(parseHubControlEvent({ type: "hub.blackmagic", bootId: "b1" })?.type).toBe("hub.blackmagic");
     expect(parseHubControlEvent({ type: "defaults_updated", updatedAtMs: 123 })?.type).toBe("defaults_updated");
     expect(parseHubControlEvent({ type: "projects_updated", projectId: "telescope" })?.type).toBe("projects_updated");
+    expect(
+      parseHubControlEvent({
+        type: "project_defaults_synced",
+        projectId: "telescope",
+        bundledHash: "fnv1a-deadbeef",
+        defaultsPath: "src/tracker-project.defaults.json",
+        updatedAtMs: 456,
+      }),
+    ).toMatchObject({
+      type: "project_defaults_synced",
+      projectId: "telescope",
+      bundledHash: "fnv1a-deadbeef",
+    });
+    expect(
+      parseHubControlEvent({
+        type: "project_readout",
+        projectId: "telescope",
+        readout: { id: "motor", state: "zooming", verdict: "Zooming 1.4x" },
+        updatedAtMs: 789,
+      }),
+    ).toMatchObject({
+      type: "project_readout",
+      projectId: "telescope",
+      readout: { id: "motor", state: "zooming", verdict: "Zooming 1.4x" },
+    });
+    // Malformed project_readout without projectId/readout is dropped safely
+    expect(parseHubControlEvent({ type: "project_readout", projectId: "telescope" })).toBeNull();
     // QA studies / vault clips changed: views watching tracker.qaRevision refetch.
     expect(parseHubControlEvent({ type: "studies_updated", study: "telescope/motor/a" })?.type).toBe("studies_updated");
     expect(parseHubControlEvent({ type: "datasets_updated", datasetId: "x" })?.type).toBe("datasets_updated");
@@ -113,7 +140,23 @@ describe("HubControlClient (unified :8771 WS + /api/events SSE adapter)", () => 
 
     wsCreated[0].emitMessage({ type: "hub.blackmagic", bootId: "boot-1" });
     wsCreated[0].emitMessage({ type: "projects_updated", projectId: "telescope" });
-    expect(events.map((e) => e.type)).toEqual(["hub.snapshot", "hub.blackmagic", "projects_updated"]);
+    wsCreated[0].emitMessage({
+      type: "project_defaults_synced",
+      projectId: "telescope",
+      bundledHash: "fnv1a-12345678",
+    });
+    wsCreated[0].emitMessage({
+      type: "project_readout",
+      projectId: "telescope",
+      readout: { id: "motor", state: "idle", verdict: "Ready" },
+    });
+    expect(events.map((e) => e.type)).toEqual([
+      "hub.snapshot",
+      "hub.blackmagic",
+      "projects_updated",
+      "project_defaults_synced",
+      "project_readout",
+    ]);
 
     // Instant <50ms disconnect notification when `:8771` closes mid-session
     wsCreated[0].emitClose();

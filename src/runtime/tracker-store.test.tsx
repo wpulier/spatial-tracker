@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFactoryDefaultsState, setCategoryDefault, writeStoredDefaults } from "../core/defaults-store";
 import { manifestFromDefaults } from "../core/project-defaults";
+import { createReadout } from "../core/readout";
 import { writeStoredProjects } from "../core/projects-store";
 import {
   SpatialTrackerProvider,
@@ -645,6 +646,62 @@ describe("TrackerStore headless architecture, SSR stability, StrictMode & lazy L
       expect(wsCtor).not.toHaveBeenCalled();
       expect(esCtor).not.toHaveBeenCalled();
     } finally {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
+      (globalThis as unknown as { EventSource: unknown }).EventSource = origEs;
+    }
+  });
+
+  it("honors productionModels in standalone mode and strictly bypasses Hub readout relay with zero network traffic", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy.mockClear();
+    const wsCtor = vi.fn();
+    const esCtor = vi.fn();
+    const origWs = globalThis.WebSocket;
+    const origEs = globalThis.EventSource;
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = wsCtor;
+    (globalThis as unknown as { EventSource: unknown }).EventSource = esCtor;
+
+    vi.useFakeTimers();
+    try {
+      const manifest = manifestFromDefaults(
+        {
+          schemaVersion: "1.0",
+          id: "web-port-test",
+          projectId: "web-port-test",
+          categories: ["hands", "objects"],
+          modelOverrides: {
+            hands: "backend:apple-vision-hands",
+            objects: "backend:yoloe-26s",
+          },
+          productionModels: {
+            hands: "browser:mediapipe-hands",
+            objects: null,
+          },
+        },
+        { name: "Web Port Test", description: "Standalone productionModels & zero readout relay" },
+      );
+
+      const store = new TrackerStore({ serviceUrl: null, project: manifest });
+      store.mount();
+
+      const st = store.getState();
+      expect(st.isStandalone).toBe(true);
+      expect(st.config.router.hands.enabled).toBe(true);
+      expect(st.config.router.hands.primaryEngineId).toBe("browser:mediapipe-hands");
+      expect(st.config.router.objects.enabled).toBe(false);
+      expect(st.config.layers.objects).toBe(false);
+
+      // Push live readouts and advance time: standalone mode must NEVER open sockets or POST /readout
+      const ro = createReadout({ id: "web-port-test", print: false });
+      ro.push({ state: "running", verdict: "GREEN", reason: "ok" });
+      vi.advanceTimersByTime(600);
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(wsCtor).not.toHaveBeenCalled();
+      expect(esCtor).not.toHaveBeenCalled();
+      store.dispose();
+    } finally {
+      vi.useRealTimers();
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWs;
       (globalThis as unknown as { EventSource: unknown }).EventSource = origEs;
     }

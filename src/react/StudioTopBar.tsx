@@ -21,6 +21,7 @@ import {
   Video,
 } from "lucide-react";
 import { BUILTIN_RECORDED_SCENARIOS } from "../sources/recorded-video-source";
+import { isProjectLive } from "../core/projects-store";
 import type { TrackerSourceKind } from "../protocol";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
 import { useSpatialTracker } from "./provider";
@@ -33,6 +34,9 @@ export interface StudioTopBarProps {
   onOpenHardwareModal: () => void;
   untaggedDatasetsCount?: number;
   consumerAction?: ReactNode;
+  /** Currently focused Project Context ID (`null` = Global Studio) */
+  activeProjectContextId?: string | null;
+  onSelectProjectContext?: (projectId: string | null) => void;
 }
 
 const NAV_TABS: ReadonlyArray<{
@@ -72,21 +76,32 @@ export function StudioTopBar({
   onOpenHardwareModal,
   untaggedDatasetsCount = 0,
   consumerAction,
+  activeProjectContextId = null,
+  onSelectProjectContext,
 }: StudioTopBarProps) {
   const tracker = useSpatialTracker();
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!popoverOpen) return;
+    if (!popoverOpen && !contextMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setPopoverOpen(false);
       }
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenuOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
-  }, [popoverOpen]);
+  }, [popoverOpen, contextMenuOpen]);
+
+  const focusedProject = activeProjectContextId
+    ? (tracker.projects.find((p) => p.id === activeProjectContextId) ?? null)
+    : null;
 
   const activeSourceLabel =
     tracker.sourceLabel ||
@@ -176,6 +191,95 @@ export function StudioTopBar({
                   ? `${tracker.summary.fps} FPS`
                   : "Standby"}
             </span>
+
+            {onSelectProjectContext && (
+              <div ref={contextMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="studio-project-context-switcher"
+                  aria-expanded={contextMenuOpen}
+                  onClick={() => setContextMenuOpen((v) => !v)}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition ${
+                    focusedProject
+                      ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-100 hover:bg-emerald-500/20"
+                      : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      focusedProject
+                        ? isProjectLive(focusedProject)
+                          ? "bg-emerald-400"
+                          : "bg-sky-300"
+                        : "bg-white/35"
+                    }`}
+                  />
+                  <span className="max-w-[120px] truncate">
+                    {focusedProject ? focusedProject.name : "Global Studio"}
+                  </span>
+                  <ChevronDown size={11} className="opacity-65" />
+                </button>
+
+                {contextMenuOpen && (
+                  <div className="absolute top-9 left-0 z-50 w-[250px] rounded-2xl border border-white/[0.12] bg-[#0B0F19]/96 p-1.5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenuOpen(false);
+                        onSelectProjectContext(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[11.5px] transition ${
+                        !focusedProject
+                          ? "bg-white/10 font-semibold text-white"
+                          : "text-white/70 hover:bg-white/[0.06] hover:text-white"
+                      }`}
+                    >
+                      <span>Global Studio</span>
+                      <span className="font-mono text-[9.5px] text-white/40">All</span>
+                    </button>
+
+                    {tracker.projects.length > 0 && (
+                      <div className="my-1 border-t border-white/[0.08] pt-1">
+                        <div className="px-2.5 pb-1 font-mono text-[9.5px] uppercase tracking-wide text-white/40">
+                          Project Contexts
+                        </div>
+                        {tracker.projects.map((proj) => {
+                          const selected = focusedProject?.id === proj.id;
+                          const live = isProjectLive(proj);
+                          return (
+                            <button
+                              key={proj.id}
+                              type="button"
+                              onClick={() => {
+                                setContextMenuOpen(false);
+                                onSelectProjectContext(proj.id);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                                selected
+                                  ? "bg-emerald-500/18 font-semibold text-emerald-100"
+                                  : "text-white/80 hover:bg-white/[0.06] hover:text-white"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    live ? "bg-emerald-400" : "bg-white/30"
+                                  }`}
+                                />
+                                <span className="truncate">{proj.name}</span>
+                              </span>
+                              <span className="shrink-0 font-mono text-[9.5px] text-white/45">
+                                {proj.categories.length}c
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -232,6 +336,7 @@ export function StudioTopBar({
           <div ref={popoverRef} className="relative">
             <button
               type="button"
+              data-testid="studio-source-picker"
               aria-expanded={popoverOpen}
               onClick={() => setPopoverOpen((v) => !v)}
               className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 text-[11.5px] font-medium text-white/85 transition hover:border-white/20 hover:bg-white/[0.08]"

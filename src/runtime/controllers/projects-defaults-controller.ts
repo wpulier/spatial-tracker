@@ -32,6 +32,7 @@ import {
   resolveProjectRuntime,
   setProjectGestureBindingPure,
   setProjectModelOverridePure,
+  setProjectProductionModelPure,
   subscribeStoredProjects,
   upsertStoredProject,
   writeStoredProjects,
@@ -75,7 +76,10 @@ import {
   type SpatialTrackerConfig,
   type UxProfileConfig,
 } from "../../protocol";
-import type { SpatialTrackerServiceClient } from "../../sources/backend-client";
+import type {
+  SpatialTrackerServiceClient,
+  WriteProjectDefaultsResult,
+} from "../../sources/backend-client";
 import {
   getClientConfig,
   getServerConfig,
@@ -110,12 +114,14 @@ export function computeEffectiveRuntime(
   storedConfig: SpatialTrackerConfig,
   activeProject: SpatialProjectConfigRecord | null = null,
   catalog: readonly RouterEngineDescriptor[] = [],
+  opts?: { standalone?: boolean },
 ): { config: SpatialTrackerConfig; uxProfile: UxProfileConfig } {
   if (session.mode === "consumer") {
     if (activeProject) {
       const resolved = resolveProjectRuntime(defaults, activeProject, catalog, {
         consumerClean: true,
         allowOfflineFallback: true,
+        standalone: opts?.standalone,
       });
       const cfg: SpatialTrackerConfig = {
         ...storedConfig,
@@ -419,6 +425,7 @@ export class ProjectsDefaultsController {
       this.storedConfig,
       this.activeProject,
       catalog,
+      { standalone: this.standalone },
     );
     this.config = eff.config;
     this.activeUxProfile = eff.uxProfile;
@@ -539,6 +546,7 @@ export class ProjectsDefaultsController {
         : {
             categories: nextRec.categories,
             modelOverrides: nextRec.modelOverrides,
+            productionModels: nextRec.productionModels ?? {},
             modelParamOverrides: nextRec.modelParamOverrides,
             actions: nextRec.actions,
             actionBindings: nextRec.actionBindings,
@@ -557,6 +565,122 @@ export class ProjectsDefaultsController {
       projectId,
       (prev) => setProjectModelOverridePure(prev, this.defaults, categoryId, modelId),
       { flushCategory: categoryId },
+    );
+  }
+
+  setProjectProductionModel(
+    projectId: string,
+    categoryId: CategoryId,
+    modelId: string | null | "__auto__",
+  ): void {
+    this.mutateProject(
+      projectId,
+      (prev) => setProjectProductionModelPure(prev, categoryId, modelId),
+      { flushCategory: this.standalone ? categoryId : undefined },
+    );
+  }
+
+  async writeProjectDefaultsToRepo(
+    projectId: string,
+    opts?: {
+      expectedBundledHash?: string | null;
+      force?: boolean;
+      patch?: Partial<SpatialProjectConfigRecord>;
+    },
+  ): Promise<WriteProjectDefaultsResult> {
+    if (this.standalone || !this.host.isServiceOnline()) {
+      return { ok: false, error: "Local Spatial Hub (:8770) is offline." };
+    }
+    const res = await this.host.serviceClient.writeProjectDefaultsToRepo(projectId, opts);
+    if (res.ok && Array.isArray(res.projects)) {
+      this.applyRemoteProjects(res.projects);
+    }
+    return res;
+  }
+
+  async reloadProjectDefaultsFromRepo(projectId: string): Promise<WriteProjectDefaultsResult> {
+    if (this.standalone || !this.host.isServiceOnline()) {
+      return { ok: false, error: "Local Spatial Hub (:8770) is offline." };
+    }
+    const res = await this.host.serviceClient.reloadProjectDefaultsFromRepo(projectId);
+    if (res.ok && Array.isArray(res.projects)) {
+      this.applyRemoteProjects(res.projects);
+    }
+    return res;
+  }
+
+  /** Loads a registered project's effective categories, models, params & calibration into a Sandbox session. */
+  enterProjectSandbox(projectId: string): void {
+    const pid = projectId.trim().toLowerCase();
+    const project = this.projects.find((p) => p.id === pid);
+    if (!project) {
+      this.enterSandbox();
+      return;
+    }
+    this.host.onEnterLabMode();
+    const resolved = resolveProjectRuntime(this.defaults, project, this.host.getEngines(), {
+      baseCalibration: this.storedConfig.calibration,
+      consumerClean: false,
+      allowOfflineFallback: false,
+    });
+    const baseSession = enterSandboxSession(
+      this.session,
+      this.defaults,
+      project.activeStackId ?? undefined,
+      this.host.getEngines(),
+    );
+    const nextSession: LabSessionState = {
+      ...baseSession,
+      router: resolved.router,
+      layers: resolved.layers,
+      calibration: resolved.calibration,
+      actionBindings: { ...project.actionBindings },
+      interactionConfig: {
+        ...this.session.interactionConfig,
+        ...(project.interactionConfig ?? {}),
+      },
+      activeStackId: project.activeStackId ?? null,
+    };
+    this.syncSessionRouterImmediate(nextSession);
+  }
+
+  /** Copies the active Sandbox session's enabled categories, model pins & serving params onto a project record. */
+  applySessionToProject(projectId: string): void {
+    const pid = projectId.trim().toLowerCase();
+    const activeCats = getActiveSessionCategories(this.session);
+    const categories: CategoryId[] = activeCats.length > 0 ? activeCats : ["hands"];
+    this.mutateProject(
+      pid,
+      (prev) => {
+        const nextOverrides: Partial<Record<CategoryId, string>> = {};
+        for (const cat of categories) {
+          const eng = this.session.router[cat]?.primaryEngineId;
+          if (eng && eng !== this.defaults.categoryDefaults[cat]) {
+            nextOverrides[cat] = eng;
+          }
+        }
+        return {
+          ...prev,
+          categories,
+          modelOverrides: nextOverrides,
+          modelParamOverrides: { ...(this.session.calibration.modelParams ?? {}) },
+          calibrationOverrides: {
+            ...(prev.calibrationOverrides ?? {}),
+            minCutoffHz: this.session.calibration.minCutoffHz,
+            betaSpeed: this.session.calibration.betaSpeed,
+            deadzone: this.session.calibration.deadzone,
+            pinchThreshold: this.session.calibration.pinchThreshold,
+            kinematicFilter: this.session.calibration.kinematicFilter,
+            darkRoomBoost: this.session.calibration.darkRoomBoost,
+            openVocabPrompts: [...this.session.calibration.openVocabPrompts],
+          },
+          actionShapers: this.session.calibration.actionShapers
+            ? { ...this.session.calibration.actionShapers }
+            : prev.actionShapers,
+          updatedAtMs: Math.max(Date.now(), (prev.updatedAtMs || 0) + 1),
+        };
+      },
+      { flushCategory: "all" },
     );
   }
 

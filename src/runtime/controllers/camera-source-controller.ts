@@ -88,6 +88,8 @@ export class CameraSourceController {
   public videoEnded = false;
   public recordedPhaseLabel: string | null = null;
   public uploadedVideoName: string | null = null;
+  public activeVaultClipId: string | null = null;
+  public activeVaultTraceUrl: string | null = null;
   public capturedClipReady = false;
   public capturingVideoClip = false;
 
@@ -322,6 +324,10 @@ export class CameraSourceController {
         ...prev,
         sourceKind: overrideSource,
       }));
+    }
+    if (targetSource !== "recorded-video") {
+      this.activeVaultClipId = null;
+      this.activeVaultTraceUrl = null;
     }
     this.error = null;
     this.host.getPipeline().stopLoop();
@@ -987,12 +993,32 @@ export class CameraSourceController {
     if (this.uploadedVideoUrl && this.uploadedVideoUrlOwned) {
       URL.revokeObjectURL(this.uploadedVideoUrl);
     }
+    this.activeVaultClipId = null;
+    this.activeVaultTraceUrl = null;
     this.uploadedVideoUrl = URL.createObjectURL(file);
     this.uploadedVideoUrlOwned = true;
     this.uploadedVideoName = file.name;
     this.videoEnded = false;
     this.host.notify();
     await this.selectRecordedScenario("uploaded");
+  }
+
+  async loadVaultClip(opts: {
+    clipId: string;
+    videoUrl: string;
+    title?: string;
+    traceUrl?: string | null;
+    loop?: boolean;
+    playbackRate?: 0.5 | 1 | 1.5;
+    autoPlay?: boolean;
+  }): Promise<void> {
+    this.activeVaultClipId = opts.clipId;
+    this.activeVaultTraceUrl = opts.traceUrl ?? null;
+    await this.loadVideoUrl(opts.videoUrl, opts.title ?? opts.clipId, {
+      loop: opts.loop ?? true,
+      playbackRate: opts.playbackRate ?? 1,
+      autoPlay: opts.autoPlay ?? true,
+    });
   }
 
   async loadVideoUrl(

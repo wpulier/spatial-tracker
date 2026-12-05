@@ -300,7 +300,7 @@ describe("Blackmagic SRT guided connection lifecycle in SpatialTrackerStudio", (
     expect(container.querySelector('[data-testid="blackmagic-connect-card"]')).toBeNull();
 
     // Open source popover in top bar and verify live Lens + Shutter controls
-    const sourcePickerBtn = container.querySelector('header button[aria-expanded]') as HTMLButtonElement | null;
+    const sourcePickerBtn = container.querySelector('header button[data-testid="studio-source-picker"]') as HTMLButtonElement | null;
     expect(sourcePickerBtn).not.toBeNull();
     await act(async () => {
       sourcePickerBtn!.click();

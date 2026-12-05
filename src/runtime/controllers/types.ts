@@ -1,6 +1,7 @@
 import type { SpatialStreamChannel } from "../../channel";
 import type { SpatialDefaultsState, StackedSituationDefault } from "../../core/defaults-store";
 import type { SpatialProjectConfigRecord, SpatialProjectManifest } from "../../core/projects-store";
+import type { ReadoutFrame } from "../../core/readout";
 import type { LabSessionState, SessionDirtyDiff } from "../../core/session-store";
 import type { ActionShapersConfig, ServingQualityPreset } from "../../core/serving-controls";
 import type { DynamicCompareSuite } from "../../processors/abc-benchmark";
@@ -32,6 +33,7 @@ import type {
   BackendModelSlot,
   TrackerBlackmagicDoctor,
   TrackerServiceHealth,
+  WriteProjectDefaultsResult,
 } from "../../sources/backend-client";
 import type { TrackerPhoneQrSnapshot } from "../../sources/phone-qr-source";
 import type { WebcamDeviceOption } from "../../sources/webcam-source";
@@ -188,6 +190,8 @@ export interface TrackerStoreState {
   serviceConnected: boolean;
   /** Changes whenever the hub reports QA studies or vault clips changed (docs/QA_STUDIES.md). */
   qaRevision: number;
+  /** Latest Hub-relayed cross-tab Readout frames keyed by projectId. */
+  latestProjectReadouts: Record<string, ReadoutFrame>;
   serviceState: ServiceConnectionState;
   sseConnected: boolean;
   controlTransport: HubControlTransportKind;
@@ -223,6 +227,8 @@ export interface TrackerStoreState {
   videoEnded: boolean;
   recordedPhaseLabel: string | null;
   uploadedVideoName: string | null;
+  activeVaultClipId: string | null;
+  activeVaultTraceUrl: string | null;
   capturedClipReady: boolean;
   capturingVideoClip: boolean;
 
@@ -276,6 +282,22 @@ export interface TrackerStoreState {
 export interface TrackerStoreActions {
   refreshProjects: () => Promise<void>;
   setProjectModelOverride: (projectId: string, categoryId: CategoryId, modelId: string | null) => void;
+  setProjectProductionModel: (
+    projectId: string,
+    categoryId: CategoryId,
+    modelId: string | null | "__auto__",
+  ) => void;
+  writeProjectDefaultsToRepo: (
+    projectId: string,
+    opts?: {
+      expectedBundledHash?: string | null;
+      force?: boolean;
+      patch?: Partial<SpatialProjectConfigRecord>;
+    },
+  ) => Promise<WriteProjectDefaultsResult>;
+  reloadProjectDefaultsFromRepo: (projectId: string) => Promise<WriteProjectDefaultsResult>;
+  enterProjectSandbox: (projectId: string) => void;
+  applySessionToProject: (projectId: string) => void;
   setProjectGestureBinding: (projectId: string, actionId: ExperienceActionId, primitiveId: GesturePrimitiveId) => void;
   setProjectGestureEnabled: (projectId: string, actionId: ExperienceActionId, enabled: boolean) => void;
   setProjectPresetStack: (projectId: string, stackId: string) => void;
@@ -370,6 +392,15 @@ export interface TrackerStoreActions {
     name?: string,
     opts?: { loop?: boolean; playbackRate?: 0.5 | 1 | 1.5; autoPlay?: boolean },
   ) => Promise<void>;
+  loadVaultClip: (opts: {
+    clipId: string;
+    videoUrl: string;
+    title?: string;
+    traceUrl?: string | null;
+    loop?: boolean;
+    playbackRate?: 0.5 | 1 | 1.5;
+    autoPlay?: boolean;
+  }) => Promise<void>;
   captureWebcamVideoClip: (durationMs?: number) => Promise<void>;
   /** The loaded clip's current playback time (s), read per frame: sim-live traces stamp rows with it. */
   getPlaybackTimeSec: () => number;

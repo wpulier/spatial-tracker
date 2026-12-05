@@ -41,6 +41,8 @@ import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialO
 import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
 export interface SandboxViewProps {
+  activeProjectId?: string | null;
+  activeProjectName?: string | null;
   onTestStackInGym: () => void;
   onCompareStack: () => void;
   onOpenHardwareModal: () => void;
@@ -71,6 +73,8 @@ const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: s
  * - Right: Sleek Category Stacker with instant ON/OFF + verified model selector + Add Model button
  */
 export function SandboxView({
+  activeProjectId = null,
+  activeProjectName = null,
   onTestStackInGym,
   onCompareStack,
   onOpenHardwareModal,
@@ -198,6 +202,22 @@ export function SandboxView({
                 <Layers size={11} />
                 Layers
               </button>
+
+              {activeProjectId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    tracker.applySessionToProject(activeProjectId);
+                    setSavedNotice(`Applied to ${activeProjectName ?? activeProjectId}`);
+                    window.setTimeout(() => setSavedNotice(null), 2400);
+                  }}
+                  title="Apply current Sandbox categories, models, and serving params to the focused project"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                >
+                  <Save size={11} />
+                  Apply to {activeProjectName ?? activeProjectId}
+                </button>
+              )}
 
               <button
                 type="button"

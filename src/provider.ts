@@ -87,6 +87,7 @@ export {
   resolveProjectRuntime,
   setProjectGestureBindingPure,
   setProjectModelOverridePure,
+  setProjectProductionModelPure,
   type ResolvedProjectModel,
   type ResolvedProjectRuntime,
   type SpatialProjectConfigRecord,
@@ -96,9 +97,18 @@ export {
 export {
   computeProjectDefaultsHash,
   manifestFromDefaults,
+  projectRecordToDefaultsFile,
   type ProjectDefaultsFile,
   type ProjectManifestMeta,
 } from "./core/project-defaults";
+export {
+  analyzeProjectPortability,
+  getBrowserModelsForCategory,
+  resolveWebProductionModel,
+  type CategoryPortabilityStatus,
+  type PortabilityStatusKind,
+  type ProjectPortabilityReport,
+} from "./core/project-portability";
 export {
   pickBestAvailableBackendModel,
   resolveStackHealthSnapshots,

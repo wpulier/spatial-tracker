@@ -214,6 +214,7 @@ export class TrackerStore {
       serviceHealth: null,
       serviceConnected: false,
       qaRevision: 0,
+      latestProjectReadouts: Object.freeze({}),
       serviceState: this.isStandalone ? "offline" : "checking",
       sseConnected: false,
       controlTransport: "none",
@@ -252,6 +253,8 @@ export class TrackerStore {
       videoEnded: false,
       recordedPhaseLabel: null,
       uploadedVideoName: null,
+      activeVaultClipId: null,
+      activeVaultTraceUrl: null,
       capturedClipReady: false,
       capturingVideoClip: false,
       activeSuiteId: INITIAL_LAB_SNAPSHOT.activeSuiteId,
@@ -440,6 +443,7 @@ export class TrackerStore {
       serviceHealth: conn.serviceHealth,
       serviceConnected: conn.isServiceOnline(),
       qaRevision: conn.qaRevision,
+      latestProjectReadouts: conn.latestProjectReadouts,
       serviceState: conn.serviceState,
       sseConnected: conn.sseConnected,
       controlTransport: conn.controlTransport,
@@ -478,6 +482,8 @@ export class TrackerStore {
       videoEnded: cam.videoEnded,
       recordedPhaseLabel: cam.recordedPhaseLabel,
       uploadedVideoName: cam.uploadedVideoName,
+      activeVaultClipId: cam.activeVaultClipId,
+      activeVaultTraceUrl: cam.activeVaultTraceUrl,
       capturedClipReady: cam.capturedClipReady,
       capturingVideoClip: cam.capturingVideoClip,
       activeSuiteId: lab.activeSuiteId,
@@ -615,6 +621,13 @@ export class TrackerStore {
       refreshProjects: () => pd.refreshProjects(),
       setProjectModelOverride: (projectId, categoryId, modelId) =>
         pd.setProjectModelOverride(projectId, categoryId, modelId),
+      setProjectProductionModel: (projectId, categoryId, modelId) =>
+        pd.setProjectProductionModel(projectId, categoryId, modelId),
+      writeProjectDefaultsToRepo: (projectId, opts) =>
+        pd.writeProjectDefaultsToRepo(projectId, opts),
+      reloadProjectDefaultsFromRepo: (projectId) => pd.reloadProjectDefaultsFromRepo(projectId),
+      enterProjectSandbox: (projectId) => pd.enterProjectSandbox(projectId),
+      applySessionToProject: (projectId) => pd.applySessionToProject(projectId),
       setProjectGestureBinding: (projectId, actionId, primitiveId) =>
         pd.setProjectGestureBinding(projectId, actionId, primitiveId),
       setProjectGestureEnabled: (projectId, actionId, enabled) =>
@@ -734,6 +747,7 @@ export class TrackerStore {
       setPlaybackLoop: (loop) => cam.setPlaybackLoop(loop),
       loadUploadedVideoFile: (file) => cam.loadUploadedVideoFile(file),
       loadVideoUrl: (url, name, opts) => cam.loadVideoUrl(url, name, opts),
+      loadVaultClip: (opts) => cam.loadVaultClip(opts),
       captureWebcamVideoClip: (durationMs) => cam.captureWebcamVideoClip(durationMs),
       getPlaybackTimeSec: () => this.getPipeline().playbackTimeSec,
 

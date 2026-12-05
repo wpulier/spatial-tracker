@@ -53,6 +53,8 @@ export interface SpatialProjectManifest {
   categories: CategoryId[];
   /** Optional recommended per-category model pins (omitted categories inherit Tracker Global Defaults) */
   recommendedModels?: Partial<Record<CategoryId, string>>;
+  /** Optional explicit browser model per category for standalone web builds (`null` = disable on web) */
+  productionModels?: Partial<Record<CategoryId, string | null>>;
   /** Optional per-model or per-category serving parameter overrides bundled with the project */
   defaultModelParams?: ModelParamsMap;
   /** Deterministic fingerprint of the bundled defaults file (supersedes stale localStorage on redeploy) */
@@ -82,6 +84,7 @@ export interface SpatialProjectManifest {
 export interface SpatialProjectManifestDefaultsSnapshot {
   categories: CategoryId[];
   recommendedModels: Partial<Record<CategoryId, string>>;
+  productionModels?: Partial<Record<CategoryId, string | null>>;
   defaultModelParams?: ModelParamsMap | null;
   bundledHash?: string | null;
   actions: ExperienceActionId[];
@@ -100,6 +103,8 @@ export interface SpatialProjectConfigRecord {
   categories: CategoryId[];
   /** Explicitly pinned per-project models; omitted categories inherit Tracker Global Defaults */
   modelOverrides: Partial<Record<CategoryId, string>>;
+  /** Explicit browser model overrides for standalone web deploys (`null` = off on web) */
+  productionModels?: Partial<Record<CategoryId, string | null>>;
   modelParamOverrides?: ModelParamsMap;
   /** Fingerprint of the bundled defaults that seeded this record */
   bundledHash?: string | null;
@@ -121,7 +126,7 @@ export interface SpatialProjectConfigRecord {
 
 export interface ResolvedProjectModel {
   modelId: string;
-  source: "project-override" | "tracker-default";
+  source: "project-override" | "tracker-default" | "production-override";
 }
 
 export interface ResolvedProjectRuntime {
@@ -197,6 +202,9 @@ export function manifestToProjectRecord(
   const manifestSnapshot: SpatialProjectManifestDefaultsSnapshot = {
     categories: [...declaredCats],
     recommendedModels: { ...(manifest.recommendedModels ?? {}) },
+    ...(manifest.productionModels && Object.keys(manifest.productionModels).length > 0
+      ? { productionModels: { ...manifest.productionModels } }
+      : {}),
     defaultModelParams: Object.keys(bundledModelParams).length > 0 ? bundledModelParams : null,
     bundledHash: manifest.bundledHash ?? null,
     actions: [...declaredActions],
@@ -224,6 +232,9 @@ export function manifestToProjectRecord(
       url: manifest.url ?? existing?.url ?? null,
       categories: [...declaredCats],
       modelOverrides: { ...(manifest.recommendedModels ?? {}) },
+      ...(manifest.productionModels && Object.keys(manifest.productionModels).length > 0
+        ? { productionModels: { ...manifest.productionModels } }
+        : {}),
       modelParamOverrides: Object.fromEntries(
         Object.entries(bundledModelParams).map(([k, v]) => [k, { ...v }]),
       ),
@@ -261,6 +272,11 @@ export function manifestToProjectRecord(
     mergedModelParamOverrides[k] = { ...(mergedModelParamOverrides[k] ?? {}), ...v };
   }
 
+  const mergedProductionModels: Partial<Record<CategoryId, string | null>> = {
+    ...(manifest.productionModels ?? {}),
+    ...(existing.productionModels ?? {}),
+  };
+
   return {
     ...existing,
     id,
@@ -268,6 +284,9 @@ export function manifestToProjectRecord(
     description: manifest.description ?? existing.description,
     url: manifest.url ?? existing.url ?? null,
     categories: mergedCats,
+    ...(Object.keys(mergedProductionModels).length > 0
+      ? { productionModels: mergedProductionModels }
+      : {}),
     modelParamOverrides: mergedModelParamOverrides,
     ...(manifest.bundledHash ? { bundledHash: manifest.bundledHash } : {}),
     actions: mergedActions,
@@ -328,10 +347,13 @@ export function resolveProjectRuntime(
     baseCalibration?: SpatialCalibrationConfig;
     consumerClean?: boolean;
     allowOfflineFallback?: boolean;
+    /** True in standalone browser-only builds (`serviceUrl: null`): honors `productionModels` and disables Hub-only categories with no browser engine */
+    standalone?: boolean;
   },
 ): ResolvedProjectRuntime {
   const effectiveCategories = getProjectEffectiveCategories(project);
   const enabledCats = new Set<CategoryId>(effectiveCategories);
+  const isStandalone = Boolean(opts?.standalone);
 
   const router: RouterConfigMap = {} as RouterConfigMap;
   const resolvedModels: Record<string, ResolvedProjectModel> = {};
@@ -340,10 +362,38 @@ export function resolveProjectRuntime(
   for (const catId of allCatIds) {
     const resolved = resolveModelForProject(defaults, project, catId);
     let primaryId = resolved.modelId;
+    let modelSource: ResolvedProjectModel["source"] = resolved.source;
     const baseSlot = DEFAULT_ROUTER_CONFIG[catId as keyof typeof DEFAULT_ROUTER_CONFIG];
     let fallbackId: string | null = baseSlot?.fallbackEngineId ?? null;
+    let enabled = enabledCats.has(catId);
 
-    if (opts?.allowOfflineFallback && catalog.length > 0) {
+    if (isStandalone) {
+      const prodMap = project.productionModels;
+      const hasProdPin = Boolean(prodMap && Object.prototype.hasOwnProperty.call(prodMap, catId));
+      const prodVal = hasProdPin ? prodMap![catId] : undefined;
+      if (hasProdPin && prodVal === null) {
+        enabled = false;
+        enabledCats.delete(catId);
+      } else if (typeof prodVal === "string" && prodVal.trim()) {
+        primaryId = prodVal.trim();
+        modelSource = "production-override";
+      } else if (primaryId.startsWith("backend:")) {
+        if (fallbackId && fallbackId.startsWith("browser:")) {
+          primaryId = fallbackId;
+        } else {
+          const readyBrowser = catalog.find(
+            (e) => e.modality === catId && e.available && e.location === "browser",
+          );
+          if (readyBrowser) {
+            fallbackId = readyBrowser.id;
+            primaryId = readyBrowser.id;
+          } else {
+            enabled = false;
+            enabledCats.delete(catId);
+          }
+        }
+      }
+    } else if (opts?.allowOfflineFallback && catalog.length > 0) {
       const desc = catalog.find((e) => e.id === primaryId);
       const isUnavailable = desc ? !desc.available : primaryId.startsWith("backend:");
       if (isUnavailable) {
@@ -357,9 +407,9 @@ export function resolveProjectRuntime(
       }
     }
 
-    resolvedModels[catId] = { modelId: primaryId, source: resolved.source };
+    resolvedModels[catId] = { modelId: primaryId, source: modelSource };
     router[catId] = {
-      enabled: enabledCats.has(catId),
+      enabled,
       primaryEngineId: primaryId,
       fallbackEngineId: fallbackId,
       compareEngineId: null,
@@ -420,12 +470,33 @@ export function resolveProjectRuntime(
 
   return {
     project,
-    effectiveCategories,
+    effectiveCategories: Array.from(enabledCats),
     router,
     layers,
     uxProfile,
     calibration,
     resolvedModels,
+  };
+}
+
+export function setProjectProductionModelPure(
+  project: SpatialProjectConfigRecord,
+  categoryId: CategoryId,
+  modelId: string | null | "__auto__",
+  nowMs = Date.now(),
+): SpatialProjectConfigRecord {
+  const nextProd: Partial<Record<CategoryId, string | null>> = {
+    ...(project.productionModels ?? {}),
+  };
+  if (modelId === "__auto__") {
+    delete nextProd[categoryId];
+  } else {
+    nextProd[categoryId] = modelId;
+  }
+  return {
+    ...project,
+    productionModels: Object.keys(nextProd).length > 0 ? nextProd : undefined,
+    updatedAtMs: Math.max(nowMs, (project.updatedAtMs || 0) + 1),
   };
 }
 
@@ -530,6 +601,7 @@ export function resetProjectRecordPure(
     ...project,
     categories: [...md.categories],
     modelOverrides: { ...md.recommendedModels },
+    productionModels: md.productionModels ? { ...md.productionModels } : undefined,
     modelParamOverrides: restoredParams,
     ...(md.bundledHash ? { bundledHash: md.bundledHash } : {}),
     actions: [...md.actions],

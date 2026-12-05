@@ -158,12 +158,29 @@ STUDIO_UNBUILT_HTML = """<!doctype html>
 LOCAL_ORIGIN = re.compile(
     r"^(?:http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?|https://[a-z0-9-]+(?:\.vercel\.app|\.netlify\.app))$"
 )
+LOOPBACK_ORIGIN = re.compile(
+    r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$"
+)
 
 
 def origin_allowed(origin: str) -> bool:
     if not origin:
         return False
     if LOCAL_ORIGIN.match(origin):
+        return True
+    extra = os.environ.get("SPATIAL_TRACKER_ALLOWED_ORIGINS", "")
+    if extra:
+        allowed = {item.strip().rstrip("/") for item in extra.split(",") if item.strip()}
+        if origin.rstrip("/") in allowed:
+            return True
+    return False
+
+
+def control_origin_allowed(origin: str) -> bool:
+    """Strict loopback-only origin check for disk/subprocess-mutating Hub control routes."""
+    if not origin:
+        return False
+    if LOOPBACK_ORIGIN.match(origin):
         return True
     extra = os.environ.get("SPATIAL_TRACKER_ALLOWED_ORIGINS", "")
     if extra:
@@ -392,6 +409,31 @@ def make_handler(
             self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
             self.send_header("Access-Control-Max-Age", "600")
 
+        def _require_trusted_control_request(self) -> bool:
+            """Blocks cross-site CSRF & non-loopback Origins on disk/subprocess-mutating Hub endpoints.
+
+            When a browser Origin header is present, both `control_origin_allowed(origin)` (strict
+            loopback or explicit SPATIAL_TRACKER_ALLOWED_ORIGINS — never wildcard *.vercel.app)
+            AND the custom `X-SpatialTracker: control` header (forcing a CORS preflight) are mandatory.
+            """
+            origin = (self.headers.get("Origin") if self.headers else None) or ""
+            origin = origin.strip()
+            if origin:
+                if not control_origin_allowed(origin):
+                    self._send_json(
+                        {"ok": False, "error": "Origin not allowed"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return False
+                ctrl_hdr = (self.headers.get("X-SpatialTracker") if self.headers else None) or ""
+                if ctrl_hdr.strip().lower() != "control":
+                    self._send_json(
+                        {"ok": False, "error": "Missing required X-SpatialTracker: control header"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return False
+            return True
+
         def send_response(self, code: int, message: str | None = None) -> None:
             self._response_started = True
             super().send_response(code, message)
@@ -549,9 +591,14 @@ def make_handler(
                 return
 
             if path.startswith("/api/projects/"):
-                pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
-                if pid and "/" not in pid:
-                    res = router.get_project(pid)
+                rest = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                if rest.endswith("/readout"):
+                    pid = rest[:-len("/readout")].strip("/")
+                    if pid and "/" not in pid:
+                        self._send_json(router.get_project_readout(pid), _skip_error_log=True)
+                        return
+                if rest and "/" not in rest:
+                    res = router.get_project(rest)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
                     return
 
@@ -1041,6 +1088,50 @@ def make_handler(
                     res = router.heartbeat_project(pid, url=body.get("url") if isinstance(body, dict) else None)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
                     return
+                if rest.endswith("/write-defaults"):
+                    if not self._require_trusted_control_request():
+                        return
+                    pid = rest[:-len("/write-defaults")].strip("/")
+                    if pid and "/" not in pid:
+                        res = router.write_project_defaults_to_repo(pid, body if isinstance(body, dict) else {})
+                        status_code = HTTPStatus(int(res.get("status", 200 if res.get("ok") else 400)))
+                        if res.get("ok"):
+                            active_logs.record(
+                                "info",
+                                "server",
+                                "project_defaults_synced",
+                                f"Wrote project defaults for '{pid}' (hash={res.get('bundledHash')})",
+                            )
+                        self._send_json(res, status_code)
+                        return
+                if rest.endswith("/reload-defaults"):
+                    if not self._require_trusted_control_request():
+                        return
+                    pid = rest[:-len("/reload-defaults")].strip("/")
+                    if pid and "/" not in pid:
+                        res = router.reload_project_defaults_from_repo(pid)
+                        status_code = HTTPStatus(int(res.get("status", 200 if res.get("ok") else 400)))
+                        if res.get("ok"):
+                            active_logs.record(
+                                "info",
+                                "server",
+                                "project_defaults_reloaded",
+                                f"Reloaded project defaults for '{pid}' from disk (hash={res.get('bundledHash')})",
+                            )
+                        self._send_json(res, status_code)
+                        return
+                if rest.endswith("/readout"):
+                    # Silent ~10Hz live readout relay: never logs to hub.jsonl!
+                    pid = rest[:-len("/readout")].strip("/")
+                    if pid and "/" not in pid:
+                        readout_obj = body.get("readout") if isinstance(body, dict) and isinstance(body.get("readout"), dict) else body
+                        res = router.relay_project_readout(pid, readout_obj if isinstance(readout_obj, dict) else None)
+                        self._send_json(
+                            res,
+                            HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST,
+                            _skip_error_log=True,
+                        )
+                        return
                 if rest and "/" not in rest:
                     res = router.update_project(rest, body)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
