@@ -443,9 +443,118 @@ class TestExemplarPacks(unittest.TestCase):
             out = sess.run(None, {inp_name: red_sample})[0]
             self.assertEqual(out.shape, (1, 2))
 
-            # Registered in custom-models.json
+            # Registered in custom-models.json & honestly marked exploratory (not VALID gold)
+            self.assertFalse(meta["promotable"])
+            self.assertGreater(len(meta["promotableBlockers"]), 0)
             models = load_custom_models(data_dir)
             self.assertTrue(any(m["id"] == meta["id"] for m in models))
+
+            # Verify CustomFewShotOnnxRunner executes end-to-end & PerceptionRouter hydrates kind="custom-fewshot" properly
+            from router.runners.custom_fewshot_runner import CustomFewShotOnnxRunner
+
+            fs_runner = CustomFewShotOnnxRunner(meta)
+            red_bgr = np.zeros((120, 120, 3), dtype=np.uint8)
+            red_bgr[:, :] = (10, 20, 240)
+            cls_res = fs_runner.classify_bgr(red_bgr)
+            self.assertTrue(cls_res["ok"], cls_res)
+            self.assertEqual(cls_res["topClass"], "red-card")
+
+            router = PerceptionRouter(
+                profiles_path=data_dir / "profiles.json",
+                projects_path=data_dir / "projects.json",
+                worker_mode="inproc",
+                hydrate_from_manifest=True,
+            )
+            try:
+                cat_entry = next((e for e in router.engine_catalog() if e["id"] == meta["id"]), None)
+                self.assertIsNotNone(cat_entry)
+                self.assertIn("Few-Shot", cat_entry["label"])
+                self.assertNotIn("Temporal", cat_entry["label"])
+            finally:
+                router.stop()
+
+    @unittest.skipUnless(_HAS_TORCH_ONNX_ORT, "Requires torch + onnx + onnxruntime")
+    def test_fewshot_trainer_mines_background_negatives_for_small_bboxes(self) -> None:
+        from trainer.fewshot_trainer import train_fewshot_classifier
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            # Object sits cleanly in center 24%x24%, leaving corners open for background mining
+            img_r = np.full((120, 120, 3), (40, 40, 40), dtype=np.uint8)
+            img_r[46:74, 46:74] = (20, 30, 240)
+            ok1, buf1 = cv2.imencode(".jpg", img_r)
+            self.assertTrue(ok1)
+            add_exemplar(
+                "bg-mine",
+                image_bytes=buf1.tobytes(),
+                bbox_norm={"x": 0.38, "y": 0.38, "w": 0.24, "h": 0.24},
+                label="red-dot",
+                data_dir=data_dir,
+            )
+            img_b = np.full((120, 120, 3), (40, 40, 40), dtype=np.uint8)
+            img_b[46:74, 46:74] = (240, 30, 20)
+            ok2, buf2 = cv2.imencode(".jpg", img_b)
+            self.assertTrue(ok2)
+            add_exemplar(
+                "bg-mine",
+                image_bytes=buf2.tobytes(),
+                bbox_norm={"x": 0.38, "y": 0.38, "w": 0.24, "h": 0.24},
+                label="blue-dot",
+                data_dir=data_dir,
+            )
+            res = train_fewshot_classifier(
+                project_id="bg-mine",
+                model_name="BG Mined",
+                epochs=8,
+                input_size=64,
+                data_dir=data_dir,
+            )
+            self.assertTrue(res["ok"])
+            self.assertIn("background", res["model"]["classes"])
+            self.assertTrue(res["model"]["metrics"]["backgroundNegativeMined"])
+
+    def test_real_ultralytics_yoloe_vpe_extraction_and_l2_norm_when_weights_present(self) -> None:
+        yoloe_pt = SERVICE_ROOT / "models" / "yoloe-26s-seg.pt"
+        if not yoloe_pt.is_file():
+            self.skipTest("yoloe-26s-seg.pt not installed locally")
+        try:
+            import torch  # noqa: F401
+            import ultralytics  # noqa: F401
+        except Exception:
+            self.skipTest("ultralytics/torch not installed")
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            img = np.zeros((240, 320, 3), dtype=np.uint8)
+            img[60:180, 100:220] = (40, 180, 240)
+            ok_enc, buf = cv2.imencode(".jpg", img)
+            self.assertTrue(ok_enc)
+            add_exemplar(
+                "live-yoloe",
+                image_bytes=buf.tobytes(),
+                bbox_norm={"x": 0.3125, "y": 0.25, "w": 0.375, "h": 0.5},
+                label="orange-card",
+                threshold=0.15,
+                data_dir=data_dir,
+            )
+            add_exemplar(
+                "live-yoloe",
+                image_bytes=buf.tobytes(),
+                bbox_norm={"x": 0.32, "y": 0.26, "w": 0.36, "h": 0.48},
+                label="orange-card",
+                threshold=0.15,
+                data_dir=data_dir,
+            )
+            runner = ObjectsHoiRunner(SERVICE_ROOT / "models")
+            load_res = runner.load_exemplar_pack("live-yoloe", data_dir=data_dir, engine_id="backend:yoloe-26")
+            self.assertTrue(load_res.get("ok"), load_res)
+            self.assertEqual(load_res.get("labels"), ["orange-card"])
+            # Threshold-only fast path without re-encoding
+            fast_res = runner.load_exemplar_pack("live-yoloe", data_dir=data_dir, engine_id="backend:yoloe-26")
+            self.assertTrue(fast_res.get("thresholdsOnly"), fast_res)
+            objs = runner.run_objects(img, "backend:yoloe-26", conf=0.10, imgsz=320, device="cpu")
+            self.assertIsNotNone(objs)
+            self.assertTrue(any(o.get("label") == "orange-card" and o.get("promptSource") == "visual-exemplar" for o in (objs or [])), objs)
 
     def test_exemplar_packs_module_never_imports_heavy_ml_packages(self) -> None:
         import subprocess

@@ -1411,6 +1411,8 @@ export interface SpatialObject {
   /** Subjects currently gazing at this object (Gaze-LLE / ray intersection) */
   gazedBySubjectIds?: string[];
   promptSource?: "closed-set" | "text-prompt" | "visual-exemplar" | "prompt-free" | "fiducial";
+  /** Project ID when detected via a persistent Gear 2 visual exemplar pack */
+  exemplarPackId?: string;
   engineId?: string;
 }
 

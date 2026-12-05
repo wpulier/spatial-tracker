@@ -31,6 +31,7 @@ export interface ExemplarTeachOverlayProps {
   active: boolean;
   serviceUrl: string;
   projectId: string;
+  engineId?: string | null;
   sourceWidth: number;
   sourceHeight: number;
   mirrorX?: boolean;
@@ -56,22 +57,28 @@ function captureCurrentFrameBase64(
     let srcW = 0;
     let srcH = 0;
     let drawTarget: CanvasImageSource | null = null;
+    let shouldFlip = false;
     if (previewSource instanceof HTMLVideoElement && previewSource.videoWidth > 0 && previewSource.videoHeight > 0) {
       srcW = previewSource.videoWidth;
       srcH = previewSource.videoHeight;
       drawTarget = previewSource;
+      shouldFlip = mirrorX;
     } else if (previewSource instanceof HTMLCanvasElement && previewSource.width > 0 && previewSource.height > 0) {
       srcW = previewSource.width;
       srcH = previewSource.height;
       drawTarget = previewSource;
+      // Match SpatialOverlayCanvas: procedural HTMLCanvasElement preview is NOT CSS-mirrored
+      shouldFlip = false;
     } else if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
       srcW = vid.videoWidth;
       srcH = vid.videoHeight;
       drawTarget = vid;
+      shouldFlip = mirrorX;
     } else if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
       srcW = img.naturalWidth;
       srcH = img.naturalHeight;
       drawTarget = img;
+      shouldFlip = mirrorX;
     }
     if (!drawTarget || srcW <= 0 || srcH <= 0) return null;
     const maxW = 960;
@@ -83,7 +90,7 @@ function captureCurrentFrameBase64(
     canvas.height = ch;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    if (mirrorX) {
+    if (shouldFlip) {
       ctx.translate(cw, 0);
       ctx.scale(-1, 1);
     }
@@ -103,6 +110,7 @@ export function ExemplarTeachOverlay({
   active,
   serviceUrl,
   projectId,
+  engineId = null,
   sourceWidth,
   sourceHeight,
   mirrorX = false,
@@ -187,12 +195,12 @@ export function ExemplarTeachOverlay({
     if (!dragStart) return;
     setDragStart(null);
     if (draftBox && (draftBox.w < 0.025 || draftBox.h < 0.025)) {
-      // Single click fallback: expand to a crisp 16% box centered on click
+      // Single click fallback: expand to a crisp 16% box clamped cleanly inside [0, 1]
       const w = 0.16;
       const h = 0.22;
       setDraftBox({
-        x: clamp01(draftBox.x - w / 2),
-        y: clamp01(draftBox.y - h / 2),
+        x: Math.max(0, Math.min(1 - w, draftBox.x - w / 2)),
+        y: Math.max(0, Math.min(1 - h, draftBox.y - h / 2)),
         w,
         h,
       });
@@ -221,13 +229,25 @@ export function ExemplarTeachOverlay({
           label: cleanLabel,
           bboxNorm: draftBox,
           threshold,
+          mirrorX,
+          engineId: engineId || undefined,
           imageBase64: capturedImage || undefined,
           activate: true,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string; pack?: ExemplarPackResponse };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        pack?: ExemplarPackResponse;
+        loadResult?: { ok?: boolean; error?: string; deferred?: boolean; reason?: string } | null;
+      };
       if (!res.ok || !json.ok || !json.pack) {
         throw new Error(json.error || `Failed to save exemplar (${res.status})`);
+      }
+      if (json.loadResult && json.loadResult.ok === false && json.loadResult.error) {
+        onSaved(json.pack);
+        setError(`Saved to disk, but YOLOE activation failed: ${json.loadResult.error}`);
+        return;
       }
       onSaved(json.pack);
       setDraftBox(null);
@@ -258,6 +278,14 @@ export function ExemplarTeachOverlay({
       onPointerUp={handlePointerUp}
       className="absolute inset-0 z-30 cursor-crosshair select-none"
     >
+      {/* Frozen snapshot backdrop while dragging/naming so motion never desyncs box vs reference frame */}
+      {capturedImage && draftBox && (
+        <img
+          src={capturedImage}
+          alt="Frozen reference frame"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      )}
       {/* Drawn visual prompt box */}
       <svg className="pointer-events-none absolute inset-0 h-full w-full">
         {svgRect && (
@@ -359,9 +387,10 @@ export function ExemplarTeachOverlay({
 export interface ExemplarPackStripProps {
   serviceUrl: string;
   projectId: string;
+  engineId?: string | null;
   teaching: boolean;
   pack: ExemplarPackResponse | null;
-  onPackChange: (pack: ExemplarPackResponse) => void;
+  onPackChange: (pack: ExemplarPackResponse | null) => void;
   onToggleTeach: () => void;
 }
 
@@ -371,6 +400,7 @@ export interface ExemplarPackStripProps {
 export function ExemplarPackStrip({
   serviceUrl,
   projectId,
+  engineId = null,
   teaching,
   pack,
   onPackChange,
@@ -378,7 +408,16 @@ export function ExemplarPackStrip({
 }: ExemplarPackStripProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fewShotMsg, setFewShotMsg] = useState<string | null>(null);
+  const thresholdTimersRef = useRef<Map<string, number>>(new Map());
   const base = serviceUrl.replace(/\/$/, "");
+
+  useEffect(() => {
+    const timers = thresholdTimersRef.current;
+    return () => {
+      for (const tid of timers.values()) window.clearTimeout(tid);
+      timers.clear();
+    };
+  }, []);
 
   const refreshPack = useCallback(async () => {
     try {
@@ -409,7 +448,7 @@ export function ExemplarPackStrip({
           "Content-Type": "application/json",
           "X-SpatialTracker": "control",
         },
-        body: JSON.stringify({ active: nextActive, clear: !nextActive }),
+        body: JSON.stringify({ active: nextActive, clear: !nextActive, engineId: engineId || undefined }),
       });
       const json = (await res.json()) as { ok?: boolean; pack?: ExemplarPackResponse };
       if (json.ok && json.pack) onPackChange(json.pack);
@@ -435,24 +474,37 @@ export function ExemplarPackStrip({
     }
   };
 
-  const handleThreshold = async (exId: string, nextVal: number) => {
-    try {
-      const res = await fetch(
-        `${base}/api/projects/${encodeURIComponent(projectId)}/exemplars/${encodeURIComponent(exId)}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-SpatialTracker": "control",
-          },
-          body: JSON.stringify({ threshold: nextVal }),
-        },
-      );
-      const json = (await res.json()) as { ok?: boolean; pack?: ExemplarPackResponse };
-      if (json.ok && json.pack) onPackChange(json.pack);
-    } catch {
-      // ignore transient drag error
+  const handleThreshold = (exId: string, nextVal: number) => {
+    // Optimistically update slider UI immediately; debounce server POST by 150ms
+    if (pack) {
+      onPackChange({
+        ...pack,
+        items: pack.items.map((it) => (it.id === exId ? { ...it, threshold: nextVal } : it)),
+      });
     }
+    const prevTimer = thresholdTimersRef.current.get(exId);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    const tid = window.setTimeout(async () => {
+      thresholdTimersRef.current.delete(exId);
+      try {
+        const res = await fetch(
+          `${base}/api/projects/${encodeURIComponent(projectId)}/exemplars/${encodeURIComponent(exId)}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-SpatialTracker": "control",
+            },
+            body: JSON.stringify({ threshold: nextVal }),
+          },
+        );
+        const json = (await res.json()) as { ok?: boolean; pack?: ExemplarPackResponse };
+        if (json.ok && json.pack) onPackChange(json.pack);
+      } catch {
+        // ignore transient drag error
+      }
+    }, 150);
+    thresholdTimersRef.current.set(exId, tid);
   };
 
   const handleTrainFewShot = async () => {
@@ -471,11 +523,17 @@ export function ExemplarPackStrip({
           epochs: 18,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string; job?: { id?: string } };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        jobId?: string;
+        job?: { id?: string };
+      };
       if (!res.ok || !json.ok) {
         setFewShotMsg(json.error || "Few-shot job failed to start");
       } else {
-        setFewShotMsg(`Training portable ONNX classifier (${json.job?.id ?? "running"}) — check Studies → Train.`);
+        const jid = json.jobId ?? json.job?.id ?? "running";
+        setFewShotMsg(`Training portable ONNX classifier (${jid}) — check Studies → Train.`);
       }
     } catch (err) {
       setFewShotMsg(err instanceof Error ? err.message : "Few-shot request failed");
@@ -546,6 +604,9 @@ export function ExemplarPackStrip({
               <img
                 src={`${base}${it.imageUrl}`}
                 alt={it.label}
+                style={{
+                  objectPosition: `${Math.round((it.bboxNorm.x + it.bboxNorm.w / 2) * 100)}% ${Math.round((it.bboxNorm.y + it.bboxNorm.h / 2) * 100)}%`,
+                }}
                 className="h-7 w-7 rounded object-cover border border-white/10"
               />
               <div className="flex flex-col leading-tight">
