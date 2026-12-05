@@ -224,6 +224,18 @@ def main() -> int:
                 _send({"reqId": req_id, "ok": True, "result": res})
                 return
 
+            if op == "load_exemplar_pack":
+                dd = req.get("dataDir")
+                res = router.load_exemplar_pack(
+                    req.get("projectId"),
+                    clear=bool(req.get("clear", False)),
+                    engine_id=req.get("engineId"),
+                    data_dir=Path(dd) if isinstance(dd, str) and dd else None,
+                    persist_active=False,
+                )
+                _send({"reqId": req_id, "ok": True, "result": res})
+                return
+
             if op == "test_crash":
                 # Deterministic test hook used only by unit tests to verify supervisor crash recovery
                 os._exit(139)

@@ -34,6 +34,11 @@ import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import { ActiveGesturePill } from "./ActiveGesturePill";
 import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
+import {
+  ExemplarPackStrip,
+  ExemplarTeachOverlay,
+  type ExemplarPackResponse,
+} from "./ExemplarTeachOverlay";
 import { getHumanEngineNameById } from "./human-labels";
 import { ModelSignalsXRay } from "./ModelSignalsXRay";
 import { ModelTransitionOverlay } from "./ModelTransitionOverlay";
@@ -97,6 +102,9 @@ export function SandboxView({
   const [stackName, setStackName] = useState("");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [drawingZones, setDrawingZones] = useState(false);
+  const [teachingExemplar, setTeachingExemplar] = useState(false);
+  const [exemplarPack, setExemplarPack] = useState<ExemplarPackResponse | null>(null);
+  const exemplarProjectId = activeProjectId ?? "studio";
   const promptsJoined = tracker.config.calibration.openVocabPrompts.join(", ");
   const [objectPromptOverride, setObjectPromptOverride] = useState<{ base: string; value: string } | null>(null);
   const objectPrompt =
@@ -420,6 +428,22 @@ export function SandboxView({
               }}
               onClose={() => setDrawingZones(false)}
             />
+            <ExemplarTeachOverlay
+              active={teachingExemplar}
+              serviceUrl={tracker.serviceUrl ?? ""}
+              projectId={exemplarProjectId}
+              sourceWidth={tracker.channel.getLatestFrame()?.source.width || 1280}
+              sourceHeight={tracker.channel.getLatestFrame()?.source.height || 720}
+              mirrorX={tracker.config.calibration.mirrorX}
+              previewSource={tracker.previewSource}
+              captureRefs={overlayCaptureRefs}
+              onSaved={(nextPack) => {
+                setExemplarPack(nextPack);
+                setSavedNotice(`Taught object in "${exemplarProjectId}" pack (${nextPack.items.length} saved)`);
+                window.setTimeout(() => setSavedNotice(null), 2200);
+              }}
+              onClose={() => setTeachingExemplar(false)}
+            />
             {tracker.running &&
               tracker.config.sourceKind === "blackmagic" &&
               !tracker.blackmagicLive && <BlackmagicConnectCard variant="stage" />}
@@ -501,6 +525,22 @@ export function SandboxView({
                     </span>
                   )}
                 </div>
+                {tracker.serviceUrl && (
+                  <ExemplarPackStrip
+                    serviceUrl={tracker.serviceUrl}
+                    projectId={exemplarProjectId}
+                    teaching={teachingExemplar}
+                    pack={exemplarPack}
+                    onPackChange={setExemplarPack}
+                    onToggleTeach={() => {
+                      setDrawingZones(false);
+                      if (!isOpenVocabModel && preferredYoloeId) {
+                        tracker.switchSessionModel("objects", preferredYoloeId);
+                      }
+                      setTeachingExemplar((v) => !v);
+                    }}
+                  />
+                )}
               </div>
             )}
 

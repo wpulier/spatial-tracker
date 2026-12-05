@@ -611,6 +611,32 @@ def make_handler(
                     if pid and "/" not in pid:
                         self._send_json(router.get_project_readout(pid), _skip_error_log=True)
                         return
+                if rest.endswith("/exemplars"):
+                    pid = rest[:-len("/exemplars")].strip("/")
+                    if pid and "/" not in pid:
+                        from trainer.exemplar_packs import list_exemplars
+
+                        self._send_json(list_exemplars(pid, router._custom_models_data_dir))
+                        return
+                if "/exemplars/" in rest and rest.endswith("/image"):
+                    parts = [p for p in rest.split("/") if p]
+                    if len(parts) == 4 and parts[1] == "exemplars" and parts[3] == "image":
+                        from trainer.exemplar_packs import get_exemplar_image_path
+
+                        img_p = get_exemplar_image_path(parts[0], parts[2], router._custom_models_data_dir)
+                        if img_p is None or not img_p.is_file():
+                            self._send_json({"ok": False, "error": "Exemplar image not found"}, HTTPStatus.NOT_FOUND)
+                            return
+                        raw_img = img_p.read_bytes()
+                        ctype = "image/png" if img_p.suffix.lower() == ".png" else "image/jpeg"
+                        self.send_response(HTTPStatus.OK)
+                        self._send_cors_pna()
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Content-Length", str(len(raw_img)))
+                        self.end_headers()
+                        self.wfile.write(raw_img)
+                        return
                 if rest and "/" not in rest:
                     res = router.get_project(rest)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
@@ -1283,6 +1309,109 @@ def make_handler(
                             _skip_error_log=True,
                         )
                         return
+                if rest.endswith("/exemplars"):
+                    if not self._require_trusted_control_request():
+                        return
+                    pid = rest[:-len("/exemplars")].strip("/")
+                    if pid and "/" not in pid:
+                        from trainer.exemplar_packs import add_exemplar, list_exemplars
+
+                        raw_b64 = str(body.get("imageBase64") or body.get("jpegBase64") or "").strip()
+                        img_bytes: bytes | None = None
+                        if raw_b64:
+                            if "," in raw_b64 and raw_b64.startswith("data:"):
+                                raw_b64 = raw_b64.split(",", 1)[1]
+                            try:
+                                img_bytes = base64.b64decode(raw_b64, validate=True)
+                            except Exception:
+                                self._send_json({"ok": False, "error": "Invalid imageBase64"}, HTTPStatus.BAD_REQUEST)
+                                return
+                        else:
+                            img_bytes = router.get_latest_jpeg()
+                        if not img_bytes:
+                            self._send_json(
+                                {"ok": False, "error": "No reference frame supplied and no live frame available"},
+                                HTTPStatus.BAD_REQUEST,
+                            )
+                            return
+                        bbox_raw = body.get("bboxNorm") or body.get("bbox")
+                        if not isinstance(bbox_raw, (dict, list)):
+                            self._send_json({"ok": False, "error": "bboxNorm {x,y,w,h} is required"}, HTTPStatus.BAD_REQUEST)
+                            return
+                        label = str(body.get("label") or "").strip()
+                        if not label:
+                            self._send_json({"ok": False, "error": "Exemplar label is required"}, HTTPStatus.BAD_REQUEST)
+                            return
+                        try:
+                            item = add_exemplar(
+                                pid,
+                                image_bytes=img_bytes,
+                                bbox_norm=bbox_raw,
+                                label=label,
+                                threshold=float(body.get("threshold") or 0.30),
+                                source_clip_id=body.get("sourceClipId"),
+                                time_sec=float(body["timeSec"]) if isinstance(body.get("timeSec"), (int, float)) else None,
+                                data_dir=router._custom_models_data_dir,
+                            )
+                        except ValueError as exc:
+                            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                            return
+                        activate_flag = body.get("activate", True)
+                        load_res = None
+                        if activate_flag is not False:
+                            load_res = router.load_exemplar_pack(
+                                pid,
+                                engine_id=str(body.get("engineId") or "").strip() or None,
+                                data_dir=router._custom_models_data_dir,
+                            )
+                        pack = list_exemplars(pid, router._custom_models_data_dir)
+                        self._send_json({"ok": True, "item": item, "pack": pack, "loadResult": load_res})
+                        return
+                if rest.endswith("/exemplars/activate"):
+                    if not self._require_trusted_control_request():
+                        return
+                    pid = rest[:-len("/exemplars/activate")].strip("/")
+                    if pid and "/" not in pid:
+                        from trainer.exemplar_packs import list_exemplars
+
+                        clear = bool(body.get("clear", False)) or (body.get("active") is False)
+                        eng_id = str(body.get("engineId") or "").strip() or None
+                        load_res = router.load_exemplar_pack(
+                            pid,
+                            clear=clear,
+                            engine_id=eng_id,
+                            data_dir=router._custom_models_data_dir,
+                        )
+                        pack = list_exemplars(pid, router._custom_models_data_dir)
+                        self._send_json({"ok": True, "pack": pack, "loadResult": load_res})
+                        return
+                if "/exemplars/" in rest:
+                    parts = [p for p in rest.split("/") if p]
+                    if len(parts) == 3 and parts[1] == "exemplars":
+                        if not self._require_trusted_control_request():
+                            return
+                        from trainer.exemplar_packs import get_active_exemplar_pack, list_exemplars, update_exemplar
+
+                        pid, ex_id = parts[0], parts[2]
+                        updated = update_exemplar(
+                            pid,
+                            ex_id,
+                            label=str(body["label"]) if "label" in body and body["label"] is not None else None,
+                            threshold=float(body["threshold"]) if isinstance(body.get("threshold"), (int, float)) else None,
+                            data_dir=router._custom_models_data_dir,
+                        )
+                        if updated is None:
+                            self._send_json({"ok": False, "error": f"Exemplar '{ex_id}' not found"}, HTTPStatus.NOT_FOUND)
+                            return
+                        active = get_active_exemplar_pack(router._custom_models_data_dir)
+                        if active and active.get("projectId") == pid:
+                            router.load_exemplar_pack(
+                                pid,
+                                engine_id=active.get("engineId"),
+                                data_dir=router._custom_models_data_dir,
+                            )
+                        self._send_json({"ok": True, "item": updated, "pack": list_exemplars(pid, router._custom_models_data_dir)})
+                        return
                 if rest and "/" not in rest:
                     res = router.update_project(rest, body)
                     self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
@@ -1718,7 +1847,31 @@ def make_handler(
                 if trainer_api.handle_delete(self, path):
                     return
                 if path.startswith("/api/projects/"):
-                    pid = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                    rest = urllib.parse.unquote(path[len("/api/projects/"):]).strip("/")
+                    if "/exemplars/" in rest:
+                        parts = [p for p in rest.split("/") if p]
+                        if len(parts) == 3 and parts[1] == "exemplars":
+                            if not self._require_trusted_control_request():
+                                return
+                            from trainer.exemplar_packs import delete_exemplar, get_active_exemplar_pack, list_exemplars
+
+                            pid, ex_id = parts[0], parts[2]
+                            ok_del = delete_exemplar(pid, ex_id, router._custom_models_data_dir)
+                            if not ok_del:
+                                self._send_json({"ok": False, "error": f"Exemplar '{ex_id}' not found"}, HTTPStatus.NOT_FOUND)
+                                return
+                            pack = list_exemplars(pid, router._custom_models_data_dir)
+                            active = get_active_exemplar_pack(router._custom_models_data_dir)
+                            if active and active.get("projectId") == pid:
+                                router.load_exemplar_pack(
+                                    pid,
+                                    clear=(len(pack.get("items") or []) == 0),
+                                    engine_id=active.get("engineId"),
+                                    data_dir=router._custom_models_data_dir,
+                                )
+                            self._send_json({"ok": True, "deletedId": ex_id, "pack": pack})
+                            return
+                    pid = rest
                     if pid and "/" not in pid:
                         res = router.delete_project(pid)
                         if res.get("ok"):

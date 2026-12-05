@@ -112,6 +112,16 @@ class ObjectsHoiRunner:
         self._last_imgsz_used: int = 512
         self._last_instance_masks: dict[str, Any] | None = None
         self._active_visual_exemplar: str | None = None
+        # Phase 5: Persistent Multi-Label Project Exemplar Pack state
+        # Strictly decoupled from global `open_vocab_prompts`!
+        self._active_exemplar_pack_id: str | None = None
+        self._active_exemplar_pack_engine: str | None = None
+        self._active_exemplar_pack_bound_engine: str | None = None
+        self._active_exemplar_pack_labels: tuple[str, ...] = ()
+        self._active_exemplar_pack_thresholds: dict[str, float] = {}
+        self._active_exemplar_pack_hash: str | None = None
+        self._active_exemplar_pack_data_dir: Path | None = None
+        self._pending_pack_hydration: bool = False
 
     @staticmethod
     def _reset_ultralytics_tracker(model: Any) -> None:
@@ -159,6 +169,9 @@ class ObjectsHoiRunner:
                 "conf": self._last_conf_used,
                 "imgsz": self._last_imgsz_used,
                 "visualExemplar": self._active_visual_exemplar,
+                "activeExemplarPackId": self._active_exemplar_pack_id,
+                "activeExemplarLabels": list(self._active_exemplar_pack_labels),
+                "activeExemplarEngine": self._active_exemplar_pack_bound_engine or self._active_exemplar_pack_engine,
             }
         return {
             "supportsCustomPrompts": False,
@@ -316,6 +329,314 @@ class ObjectsHoiRunner:
                 record_runner_load_error("ObjectsHoiRunner", key, exc)
                 return None
 
+    def _resolve_yoloe_weight(self, engine_id: str) -> Path | None:
+        pt_candidates = (
+            ("yoloe-26m-seg.pt", "yoloe-11m-seg.pt")
+            if engine_id == "backend:yoloe-26m"
+            else ("yoloe-26s-seg.pt", "yoloe-11s-seg.pt", "yoloe-v8s-seg.pt")
+        )
+        return next((self.models_dir / f for f in pt_candidates if (self.models_dir / f).is_file()), None)
+
+    @staticmethod
+    def combine_visual_pe_tensors(vpes_with_labels: list[tuple[str, Any]]) -> tuple[list[str], Any, Any]:
+        """Combines per-frame YOLOE visual prompt embeddings across distinct labels using `torch.cat(..., dim=1)`.
+
+        Multiple reference frames sharing the same label are averaged into a richer prototype
+        while distinct labels are concatenated along class dimension `dim=1`.
+        Returns `(unique_labels, combined_tensor_or_none, combined_numpy_float32)`.
+        """
+        import numpy as np
+
+        grouped_np: dict[str, list[np.ndarray]] = {}
+        grouped_t: dict[str, list[Any]] = {}
+        order: list[str] = []
+        uses_torch = False
+        torch_mod = None
+
+        for label, raw_vpe in vpes_with_labels:
+            clean = str(label or "").strip()
+            if not clean or raw_vpe is None:
+                continue
+            if hasattr(raw_vpe, "detach") and hasattr(raw_vpe, "cpu"):
+                uses_torch = True
+                if torch_mod is None:
+                    import torch as _torch
+
+                    torch_mod = _torch
+                t = raw_vpe.detach().float()
+                if t.ndim == 2:
+                    t = t.unsqueeze(0)
+                elif t.ndim == 1:
+                    t = t.unsqueeze(0).unsqueeze(0)
+                if clean not in grouped_t:
+                    order.append(clean)
+                    grouped_t[clean] = []
+                grouped_t[clean].append(t)
+            else:
+                arr = np.asarray(raw_vpe, dtype=np.float32)
+                if arr.ndim == 2:
+                    arr = arr[None, :, :]
+                elif arr.ndim == 1:
+                    arr = arr[None, None, :]
+                if clean not in grouped_np:
+                    order.append(clean)
+                    grouped_np[clean] = []
+                grouped_np[clean].append(arr)
+
+        if not order:
+            raise ValueError("No valid visual prompt embeddings to combine")
+
+        if uses_torch and torch_mod is not None:
+            per_label_t = []
+            for lbl in order:
+                items = grouped_t[lbl]
+                if len(items) == 1:
+                    per_label_t.append(items[0])
+                else:
+                    per_label_t.append(torch_mod.stack(items, dim=0).mean(dim=0))
+            combined_t = torch_mod.cat(per_label_t, dim=1)
+            combined_np = combined_t.detach().cpu().numpy().astype(np.float32)
+            return order, combined_t, combined_np
+
+        per_label_np = []
+        for lbl in order:
+            items = grouped_np[lbl]
+            if len(items) == 1:
+                per_label_np.append(items[0])
+            else:
+                per_label_np.append(np.mean(np.stack(items, axis=0), axis=0))
+        combined_np = np.concatenate(per_label_np, axis=1).astype(np.float32)
+        return order, None, combined_np
+
+    def stage_exemplar_pack_for_hydration(
+        self,
+        project_id: str | None,
+        *,
+        engine_id: str = "backend:yoloe-26",
+        data_dir: Path | None = None,
+    ) -> None:
+        """Stages an active project exemplar pack without loading torch/weights eagerly at boot."""
+        with self._lock:
+            if not project_id:
+                self._active_exemplar_pack_id = None
+                self._active_exemplar_pack_engine = None
+                self._active_exemplar_pack_bound_engine = None
+                self._active_exemplar_pack_labels = ()
+                self._active_exemplar_pack_thresholds = {}
+                self._active_exemplar_pack_hash = None
+                self._active_exemplar_pack_data_dir = data_dir
+                self._pending_pack_hydration = False
+                return
+            self._active_exemplar_pack_id = str(project_id).strip().lower()
+            self._active_exemplar_pack_engine = str(engine_id or "backend:yoloe-26")
+            self._active_exemplar_pack_bound_engine = None
+            self._active_exemplar_pack_data_dir = data_dir
+            self._pending_pack_hydration = True
+
+    def load_exemplar_pack(
+        self,
+        project_id: str | None,
+        *,
+        data_dir: Path | None = None,
+        engine_id: str = "backend:yoloe-26",
+        clear: bool = False,
+        model_override: Any | None = None,
+        weight_stem_override: str | None = None,
+    ) -> dict[str, Any]:
+        """Loads and binds a persistent multi-label visual exemplar pack for `project_id`.
+
+        - Uses checkpoint-keyed `.npz` cache (`vpe_<weight_stem>.npz`) validated against `manifestHash`.
+        - Re-extracts multi-frame VPEs via `torch.cat(..., dim=1)` transparently when switching
+          checkpoints (`yoloe-26s` <-> `yoloe-26m`) or after manifest edits.
+        - Strictly decoupled from global `open_vocab_prompts`.
+        """
+        from trainer.exemplar_packs import (
+            exemplar_pack_dir,
+            list_exemplars,
+            load_cached_vpe,
+            save_cached_vpe,
+        )
+
+        eff_engine = engine_id if engine_id in ("backend:yoloe-26", "backend:yoloe-26m") else "backend:yoloe-26"
+        if clear or not project_id:
+            with self._lock:
+                self._active_exemplar_pack_id = None
+                self._active_exemplar_pack_engine = None
+                self._active_exemplar_pack_bound_engine = None
+                self._active_exemplar_pack_labels = ()
+                self._active_exemplar_pack_thresholds = {}
+                self._active_exemplar_pack_hash = None
+                self._pending_pack_hydration = False
+                self._last_prompts_by_engine.pop(eff_engine, None)
+            return {"ok": True, "cleared": True, "engineId": eff_engine}
+
+        pack = list_exemplars(project_id, data_dir)
+        items = pack.get("items") or []
+        manifest_hash = str(pack.get("manifestHash") or "")
+        pid = str(pack.get("projectId") or project_id)
+        pack_dir = exemplar_pack_dir(pid, data_dir)
+
+        if not items:
+            with self._lock:
+                self._active_exemplar_pack_id = None
+                self._active_exemplar_pack_engine = None
+                self._active_exemplar_pack_bound_engine = None
+                self._active_exemplar_pack_labels = ()
+                self._active_exemplar_pack_thresholds = {}
+                self._active_exemplar_pack_hash = None
+                self._pending_pack_hydration = False
+            return {"ok": True, "projectId": pid, "itemCount": 0, "cleared": True, "engineId": eff_engine}
+
+        thresholds: dict[str, float] = {}
+        ordered_labels: list[str] = []
+        for it in items:
+            lbl = str(it.get("label") or "").strip()
+            if not lbl:
+                continue
+            if lbl not in ordered_labels:
+                ordered_labels.append(lbl)
+            th = max(0.08, min(0.95, float(it.get("threshold") or 0.30)))
+            # If multiple exemplars share a label, honor the lower (more sensitive) threshold
+            thresholds[lbl] = min(thresholds.get(lbl, th), th)
+
+        model = model_override
+        weight_stem = weight_stem_override
+        if model is None:
+            weight_path = self._resolve_yoloe_weight(eff_engine)
+            if weight_path is None:
+                with self._lock:
+                    self._active_exemplar_pack_id = pid
+                    self._active_exemplar_pack_engine = eff_engine
+                    self._active_exemplar_pack_bound_engine = None
+                    self._active_exemplar_pack_labels = tuple(ordered_labels)
+                    self._active_exemplar_pack_thresholds = thresholds
+                    self._active_exemplar_pack_hash = manifest_hash
+                    self._active_exemplar_pack_data_dir = data_dir
+                    self._pending_pack_hydration = True
+                return {
+                    "ok": True,
+                    "deferred": True,
+                    "reason": "YOLOE weights not installed on disk",
+                    "projectId": pid,
+                    "engineId": eff_engine,
+                    "labels": ordered_labels,
+                    "itemCount": len(items),
+                    "manifestHash": manifest_hash,
+                }
+            weight_stem = weight_path.stem
+            model = self._ensure_ultralytics(eff_engine.split(":")[1], weight_path)
+            if model is None:
+                return {
+                    "ok": False,
+                    "error": "Ultralytics YOLOE unavailable",
+                    "projectId": pid,
+                    "engineId": eff_engine,
+                }
+        if not weight_stem:
+            weight_stem = "yoloe-26m-seg" if eff_engine == "backend:yoloe-26m" else "yoloe-26s-seg"
+
+        import cv2
+        import numpy as np
+
+        cache_hit = False
+        cached = load_cached_vpe(pid, weight_stem, manifest_hash, data_dir)
+        combined_vpe: Any = None
+        final_labels: list[str] = list(ordered_labels)
+
+        with self._lock:
+            with _CWD_LOCK:
+                prev_cwd = os.getcwd()
+                try:
+                    if self.models_dir.is_dir():
+                        os.chdir(str(self.models_dir))
+
+                    if cached is not None:
+                        vpe_np, cached_labels = cached
+                        cache_hit = True
+                        final_labels = cached_labels
+                        try:
+                            import torch
+
+                            combined_vpe = torch.from_numpy(vpe_np)
+                        except Exception:
+                            combined_vpe = vpe_np
+                    elif hasattr(model, "get_visual_pe"):
+                        vpes_with_labels: list[tuple[str, Any]] = []
+                        for it in items:
+                            img_file = str(it.get("imageFile") or "")
+                            ref_path = pack_dir / img_file
+                            if not ref_path.is_file():
+                                continue
+                            ref_bgr = cv2.imread(str(ref_path), cv2.IMREAD_COLOR)
+                            if ref_bgr is None or ref_bgr.size == 0:
+                                continue
+                            rh, rw = ref_bgr.shape[:2]
+                            bb = it.get("bboxNorm") or {}
+                            x1 = max(0.0, min(float(rw - 2), float(bb.get("x", 0.25)) * rw))
+                            y1 = max(0.0, min(float(rh - 2), float(bb.get("y", 0.25)) * rh))
+                            x2 = max(x1 + 4.0, min(float(rw - 1), (float(bb.get("x", 0.25)) + float(bb.get("w", 0.25))) * rw))
+                            y2 = max(y1 + 4.0, min(float(rh - 1), (float(bb.get("y", 0.25)) + float(bb.get("h", 0.25))) * rh))
+                            vp = {
+                                "bboxes": np.array([[x1, y1, x2, y2]], dtype=np.float32),
+                                "cls": np.array([0], dtype=np.int32),
+                            }
+                            vpe_i = model.get_visual_pe(ref_bgr, visual=vp)
+                            vpes_with_labels.append((str(it.get("label") or "exemplar"), vpe_i))
+
+                        if not vpes_with_labels:
+                            return {
+                                "ok": False,
+                                "error": "No readable reference frames in exemplar pack",
+                                "projectId": pid,
+                                "engineId": eff_engine,
+                            }
+                        final_labels, combined_t, combined_np = self.combine_visual_pe_tensors(vpes_with_labels)
+                        combined_vpe = combined_t if combined_t is not None else combined_np
+                        save_cached_vpe(pid, weight_stem, manifest_hash, combined_np, final_labels, data_dir)
+
+                    if hasattr(model, "set_classes"):
+                        if combined_vpe is not None:
+                            model.set_classes(final_labels, combined_vpe)
+                        else:
+                            model.set_classes(final_labels)
+                        self._reset_ultralytics_tracker(model)
+                        self._active_exemplar_pack_id = pid
+                        self._active_exemplar_pack_engine = eff_engine
+                        self._active_exemplar_pack_bound_engine = eff_engine
+                        self._active_exemplar_pack_labels = tuple(final_labels)
+                        self._active_exemplar_pack_thresholds = thresholds
+                        self._active_exemplar_pack_hash = manifest_hash
+                        self._active_exemplar_pack_data_dir = data_dir
+                        self._pending_pack_hydration = False
+                        self._last_prompts_by_engine[eff_engine] = tuple(final_labels)
+                        self._last_prompt_error = None
+                        return {
+                            "ok": True,
+                            "projectId": pid,
+                            "engineId": eff_engine,
+                            "weightStem": weight_stem,
+                            "cacheHit": cache_hit,
+                            "labels": final_labels,
+                            "itemCount": len(items),
+                            "manifestHash": manifest_hash,
+                        }
+                    return {
+                        "ok": False,
+                        "error": "Active YOLO model does not support visual prompts",
+                        "projectId": pid,
+                        "engineId": eff_engine,
+                    }
+                except Exception as exc:
+                    self._last_prompt_error = f"{type(exc).__name__}: {exc}"
+                    return {
+                        "ok": False,
+                        "error": self._last_prompt_error,
+                        "projectId": pid,
+                        "engineId": eff_engine,
+                    }
+                finally:
+                    os.chdir(prev_cwd)
+
     def set_visual_exemplar(
         self,
         img_bgr: Any | None,
@@ -412,6 +733,21 @@ class ObjectsHoiRunner:
 
         # 1. Try Ultralytics native YOLOE / YOLO26 when package & weights exist
         if engine_id in ("backend:yoloe-26", "backend:yoloe-26m", "backend:yolo26"):
+            # Auto-hydrate or re-bind active project exemplar pack (e.g. after worker respawn or checkpoint switch!)
+            if (
+                engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
+                and self._active_exemplar_pack_id is not None
+                and (
+                    self._pending_pack_hydration
+                    or self._active_exemplar_pack_bound_engine != engine_id
+                )
+            ):
+                self.load_exemplar_pack(
+                    self._active_exemplar_pack_id,
+                    data_dir=self._active_exemplar_pack_data_dir,
+                    engine_id=engine_id,
+                )
+
             pt_candidates = (
                 ("yoloe-26m-seg.pt", "yoloe-11m-seg.pt")
                 if engine_id == "backend:yoloe-26m"
@@ -424,10 +760,16 @@ class ObjectsHoiRunner:
                 if wp.is_file():
                     model = self._ensure_ultralytics(engine_id.split(":")[1], wp)
                     if model is not None:
-                        if engine_id in ("backend:yoloe-26", "backend:yoloe-26m") and open_vocab_prompts:
+                        # CRITICAL: When a persistent project exemplar pack is active, global
+                        # `open_vocab_prompts` edits MUST NOT overwrite or wipe the pack!
+                        if (
+                            engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
+                            and self._active_exemplar_pack_id is None
+                            and open_vocab_prompts
+                        ):
                             ptup = tuple(p.strip() for p in open_vocab_prompts if p.strip())
                             if ptup:
-                                # Editing text prompts cleanly supersedes any prior visual exemplar lock!
+                                # Editing text prompts cleanly supersedes single-shot Sandbox visual exemplar
                                 if self._active_visual_exemplar is not None and ptup != self._last_text_prompts_seen:
                                     self._active_visual_exemplar = None
                                 self._last_text_prompts_seen = ptup
@@ -458,6 +800,10 @@ class ObjectsHoiRunner:
                                                     self._last_prompt_error = f"{type(exc).__name__}: {exc}"
                                                 finally:
                                                     os.chdir(prev_cwd)
+                        infer_conf = eff_conf
+                        if self._active_exemplar_pack_id is not None and self._active_exemplar_pack_thresholds:
+                            infer_conf = min(eff_conf, min(self._active_exemplar_pack_thresholds.values()))
+
                         def _infer_ultralytics(dev_name: str) -> Any:
                             try:
                                 if hasattr(model, "track"):
@@ -465,7 +811,7 @@ class ObjectsHoiRunner:
                                         img_bgr,
                                         persist=True,
                                         imgsz=eff_imgsz,
-                                        conf=eff_conf,
+                                        conf=infer_conf,
                                         device=dev_name,
                                         verbose=False,
                                     )
@@ -474,7 +820,7 @@ class ObjectsHoiRunner:
                             return model.predict(
                                 img_bgr,
                                 imgsz=eff_imgsz,
-                                conf=eff_conf,
+                                conf=infer_conf,
                                 device=dev_name,
                                 verbose=False,
                             )
@@ -501,6 +847,11 @@ class ObjectsHoiRunner:
                                 cls_id = int(box.cls[0].item())
                                 score = float(box.conf[0].item())
                                 label = str(names.get(cls_id, COCO_80[cls_id] if cls_id < len(COCO_80) else f"obj-{cls_id}"))
+                                # Per-object threshold filtering when an exemplar pack is active
+                                if self._active_exemplar_pack_id is not None:
+                                    req_th = self._active_exemplar_pack_thresholds.get(label, eff_conf)
+                                    if score < req_th:
+                                        continue
                                 trk_box_id = getattr(box, "id", None)
                                 stable_tid = (
                                     f"trk-{int(trk_box_id[0].item())}"
@@ -540,22 +891,23 @@ class ObjectsHoiRunner:
 
                                 prompt_src = (
                                     "visual-exemplar"
-                                    if self._active_visual_exemplar is not None
+                                    if (self._active_exemplar_pack_id is not None or self._active_visual_exemplar is not None)
                                     else "text-prompt"
                                     if engine_id in ("backend:yoloe-26", "backend:yoloe-26m")
                                     else "closed-set"
                                 )
-                                objs.append(
-                                    {
-                                        "trackId": stable_tid,
-                                        "label": label,
-                                        "score": round(score, 3),
-                                        "bbox": bbox_norm,
-                                        "instanceMaskId": inst_mask_id,
-                                        "promptSource": prompt_src,
-                                        "engineId": engine_id,
-                                    }
-                                )
+                                obj_entry: dict[str, Any] = {
+                                    "trackId": stable_tid,
+                                    "label": label,
+                                    "score": round(score, 3),
+                                    "bbox": bbox_norm,
+                                    "instanceMaskId": inst_mask_id,
+                                    "promptSource": prompt_src,
+                                    "engineId": engine_id,
+                                }
+                                if self._active_exemplar_pack_id is not None:
+                                    obj_entry["exemplarPackId"] = self._active_exemplar_pack_id
+                                objs.append(obj_entry)
                         if return_masks and mask_entries and id_map is not None and alpha_map is not None:
                             self._last_instance_masks = {
                                 "width": mw,
@@ -621,3 +973,7 @@ class ObjectsHoiRunner:
             self._last_prompts_by_engine.clear()
             self._last_text_prompts_seen = ()
             self._active_visual_exemplar = None
+            # Keep `_active_exemplar_pack_id` staged so next `run_objects` after idle unload re-hydrates from `.npz`!
+            self._active_exemplar_pack_bound_engine = None
+            if self._active_exemplar_pack_id is not None:
+                self._pending_pack_hydration = True

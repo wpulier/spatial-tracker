@@ -623,6 +623,7 @@ class PerceptionRouter:
         register_builtin_plugins(self.registry, self, MODELS_DIR)
         if self._hydrate_from_manifest:
             self._hydrate_custom_models_from_disk()
+            self._hydrate_active_exemplar_pack_from_disk()
 
         self._latencies: dict[str, deque[float]] = {}
         self._seq = 0
@@ -1491,6 +1492,89 @@ class PerceptionRouter:
             if stale not in active_ids:
                 self._custom_detector_runners.pop(stale, None)
         return len(active_ids)
+
+    def _hydrate_active_exemplar_pack_from_disk(self, data_dir: Path | None = None) -> str | None:
+        """Restores any persisted active project exemplar pack without importing torch eagerly at boot.
+
+        When running in `ml_worker.py` (inproc), stages the pack so the very first `run_objects()`
+        call after spawn or idle recycle auto-binds from the checkpoint-keyed `.npz` cache.
+        """
+        from trainer.exemplar_packs import get_active_exemplar_pack
+
+        target_dir = data_dir or self._custom_models_data_dir
+        active = get_active_exemplar_pack(target_dir)
+        if active and active.get("projectId"):
+            pid = str(active["projectId"])
+            eng = str(active.get("engineId") or "backend:yoloe-26")
+            self._sota.objects.stage_exemplar_pack_for_hydration(
+                pid,
+                engine_id=eng,
+                data_dir=target_dir,
+            )
+            return pid
+        return None
+
+    def load_exemplar_pack(
+        self,
+        project_id: str | None,
+        *,
+        clear: bool = False,
+        engine_id: str | None = None,
+        data_dir: Path | None = None,
+        persist_active: bool = True,
+    ) -> dict[str, Any]:
+        """Activates (or clears) a persistent multi-label project exemplar pack across router & ML workers."""
+        from trainer.exemplar_packs import set_active_exemplar_pack
+
+        target_dir = Path(data_dir) if data_dir is not None else self._custom_models_data_dir
+        cur_eng = str((self.routing.get("objects") or {}).get("primaryEngineId") or "backend:yoloe-26")
+        eng = engine_id or (cur_eng if cur_eng in ("backend:yoloe-26", "backend:yoloe-26m") else "backend:yoloe-26")
+
+        if persist_active:
+            set_active_exemplar_pack(None if clear else project_id, engine_id=eng, data_dir=target_dir)
+
+        if self._ml_supervisor is not None and self.worker_mode == "subprocess":
+            # Always keep local lightweight state staged + hot-sync any live realtime/heavy pool
+            self._sota.objects.stage_exemplar_pack_for_hydration(
+                None if clear else project_id,
+                engine_id=eng,
+                data_dir=target_dir,
+            )
+            pool_name = "heavy" if eng == "backend:yoloe-26m" else "realtime"
+            pool = self._ml_supervisor.get_pool(pool_name)
+            worker_synced = False
+            worker_res: dict[str, Any] = {}
+            if pool._is_child_alive(pool._child):
+                try:
+                    worker_res = self._ml_supervisor.call_rpc(
+                        pool_name,
+                        "load_exemplar_pack",
+                        {
+                            "projectId": None if clear else project_id,
+                            "clear": bool(clear),
+                            "engineId": eng,
+                            "dataDir": str(target_dir),
+                        },
+                        timeout=20.0,
+                    )
+                    worker_synced = bool(worker_res.get("ok"))
+                except Exception as exc:
+                    worker_res = {"ok": False, "error": str(exc)}
+            return {
+                "ok": True,
+                "projectId": None if clear else project_id,
+                "cleared": bool(clear),
+                "engineId": eng,
+                "workerSynced": worker_synced,
+                **({k: v for k, v in worker_res.items() if k not in ("ok", "projectId", "engineId")} if isinstance(worker_res, dict) else {}),
+            }
+
+        return self._sota.objects.load_exemplar_pack(
+            None if clear else project_id,
+            data_dir=target_dir,
+            engine_id=eng,
+            clear=clear,
+        )
 
     def _run_custom_temporal_inproc(
         self,
