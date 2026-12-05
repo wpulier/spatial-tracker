@@ -135,6 +135,22 @@ class TrainerHttpApi:
             handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
             return True
 
+        if path == "/api/trainer/fewshot":
+            project_id = str(body.get("projectId") or "studio").strip().lower()
+            model_name = str(body.get("modelName") or f"{project_id}-fewshot").strip()
+            samples = body.get("samples") if isinstance(body.get("samples"), list) else None
+            res = self.jobs.start_job(
+                "fewshot",
+                {
+                    "projectId": project_id,
+                    "modelName": model_name,
+                    "samples": samples or [],
+                    "epochs": int(body.get("epochs") or 20),
+                },
+            )
+            handler._send_json(res, HTTPStatus(int(res.get("status", 202 if res.get("ok") else 400))))
+            return True
+
         if path.startswith("/api/trainer/jobs/") and path.endswith("/cancel"):
             jid = urllib.parse.unquote(path[len("/api/trainer/jobs/") : -len("/cancel")]).strip("/")
             res = self.jobs.cancel_job(jid)
