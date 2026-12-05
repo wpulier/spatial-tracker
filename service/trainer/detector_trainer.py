@@ -17,6 +17,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import time
 from typing import Any, Callable
@@ -323,6 +324,7 @@ def train_custom_detector(
     out_dir = custom_models_artifacts_dir(data_dir) / slug
     out_dir.mkdir(parents=True, exist_ok=True)
     onnx_path = out_dir / f"{slug}.onnx"
+    coreml_path: Path | None = None
     meta_path = out_dir / "model.meta.json"
 
     eff_imgsz = max(128, min(640, int(imgsz)))
@@ -474,6 +476,34 @@ def train_custom_detector(
             except Exception:
                 output_format = "yolo-e2e" if "26" in eff_engine else "yolo-v8"
 
+            # Phase 6b (Optional): Export companion Apple Neural Engine `.mlpackage` when `coremltools`
+            # is installed on macOS so `apple-vision-worker` can run the detector natively on ANE!
+            if sys.platform == "darwin" and not has_masks and importlib.util.find_spec("coremltools") is not None:
+                _report("exporting-coreml", 0.87)
+                try:
+                    coreml_exported = Path(
+                        str(
+                            export_model.export(
+                                format="coreml",
+                                imgsz=eff_imgsz,
+                                nms=True,
+                                half=True,
+                            )
+                        )
+                    )
+                    if coreml_exported.exists():
+                        dest_mlpkg = out_dir / f"{slug}.mlpackage"
+                        if dest_mlpkg.exists():
+                            shutil.rmtree(dest_mlpkg, ignore_errors=True)
+                        if coreml_exported.is_dir():
+                            shutil.copytree(coreml_exported, dest_mlpkg)
+                        else:
+                            shutil.copy2(coreml_exported, dest_mlpkg)
+                        coreml_path = dest_mlpkg
+                except Exception:
+                    # CoreML companion export is strictly optional; ONNX remains authoritative!
+                    coreml_path = None
+
     # Held-out evaluation strictly on `eval_clip_ids` via CustomDetectorOnnxRunner!
     _report("evaluating", 0.90)
     eval_clip_list = split.eval_clip_ids
@@ -531,6 +561,7 @@ def train_custom_detector(
         "outputFormat": output_format,
         "hasMasks": has_masks,
         "onnxPath": str(onnx_path),
+        **({"coremlPath": str(coreml_path), "aneCoremlAvailable": True} if coreml_path is not None else {}),
         "metaPath": str(meta_path),
         "sizeBytes": size_bytes,
         "onnxSizeKb": round(size_bytes / 1024.0, 1),

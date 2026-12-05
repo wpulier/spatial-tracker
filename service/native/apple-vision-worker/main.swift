@@ -49,6 +49,10 @@ struct WorkerRequest: Decodable {
     let depthFarPercentile: Double?
     let fieldProfile: String?
     let binaryMode: Bool?
+    let customDetectorPath: String?
+    let customDetectorId: String?
+    let customDetectorConf: Double?
+    let customDetectorLabels: [String]?
 }
 
 struct BinaryPlaneEntry {
@@ -148,6 +152,8 @@ final class VisionRuntimeState {
     var coremlDepthModels: [String: VNCoreMLModel] = [:]
     var coremlDepthFailed: Set<String> = []
     var coremlDepthStates: [String: CoreMLDepthTemporalState] = [:]
+    var coremlDetectorModels: [String: (mtime: Double, model: VNCoreMLModel)] = [:]
+    var coremlDetectorFailed: [String: Double] = [:]
     var sequenceHandler = VNSequenceRequestHandler()
     var lastTrackedObs: VNDetectedObjectObservation? = nil
     var lastTrackTrail: [[String: Double]] = []
@@ -282,6 +288,77 @@ final class VisionRuntimeState {
             }
         }
         return nil
+    }
+
+    /// Loads & compiles a custom CoreML object detector (`.mlpackage` or `.mlmodelc`) on ANE,
+    /// keyed by file modification time so newly re-trained models reload automatically without restart.
+    func ensureCoremlDetectorModel(path: String?) -> VNCoreMLModel? {
+        guard let rawPath = path?.trimmingCharacters(in: .whitespacesAndNewlines), !rawPath.isEmpty else {
+            return nil
+        }
+        let fm = FileManager.default
+        let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+        let cleanPath = url.path
+        guard fm.fileExists(atPath: cleanPath) else {
+            return nil
+        }
+        // Compute effective mtime (checking Manifest.json for .mlpackage directories)
+        var mtime: Double = 0
+        if let attrs = try? fm.attributesOfItem(atPath: cleanPath),
+           let modDate = attrs[.modificationDate] as? Date {
+            mtime = modDate.timeIntervalSince1970
+        }
+        let manifestPath = url.appendingPathComponent("Manifest.json").path
+        if let mAttrs = try? fm.attributesOfItem(atPath: manifestPath),
+           let mDate = mAttrs[.modificationDate] as? Date {
+            mtime = max(mtime, mDate.timeIntervalSince1970)
+        }
+
+        if let cached = coremlDetectorModels[cleanPath], abs(cached.mtime - mtime) < 0.001 {
+            return cached.model
+        }
+        if let failedMtime = coremlDetectorFailed[cleanPath], abs(failedMtime - mtime) < 0.001 {
+            return nil
+        }
+
+        do {
+            let loadUrl: URL
+            if url.pathExtension.lowercased() == "mlmodelc" {
+                loadUrl = url
+            } else {
+                let compiledCacheUrl = url.deletingPathExtension().appendingPathExtension("mlmodelc")
+                var cacheFresh = false
+                if fm.fileExists(atPath: compiledCacheUrl.path),
+                   let cAttrs = try? fm.attributesOfItem(atPath: compiledCacheUrl.path),
+                   let cDate = cAttrs[.modificationDate] as? Date,
+                   cDate.timeIntervalSince1970 >= mtime {
+                    cacheFresh = true
+                }
+                if cacheFresh {
+                    loadUrl = compiledCacheUrl
+                } else {
+                    let tmpCompiled = try MLModel.compileModel(at: url)
+                    if fm.fileExists(atPath: compiledCacheUrl.path) {
+                        try? fm.removeItem(at: compiledCacheUrl)
+                    }
+                    if (try? fm.copyItem(at: tmpCompiled, to: compiledCacheUrl)) != nil {
+                        loadUrl = compiledCacheUrl
+                    } else {
+                        loadUrl = tmpCompiled
+                    }
+                }
+            }
+            let cfg = MLModelConfiguration()
+            cfg.computeUnits = .all
+            let mlModel = try MLModel(contentsOf: loadUrl, configuration: cfg)
+            let vnModel = try VNCoreMLModel(for: mlModel)
+            coremlDetectorModels[cleanPath] = (mtime: mtime, model: vnModel)
+            coremlDetectorFailed.removeValue(forKey: cleanPath)
+            return vnModel
+        } catch {
+            coremlDetectorFailed[cleanPath] = mtime
+            return nil
+        }
     }
 }
 
@@ -607,7 +684,11 @@ func runVisionRequests(
     depthTemporalAlpha: Double = 0.36,
     depthNearPercentile: Double = 2.0,
     depthFarPercentile: Double = 98.0,
-    fieldProfile: String = "legacy"
+    fieldProfile: String = "legacy",
+    customDetectorPath: String? = nil,
+    customDetectorId: String? = nil,
+    customDetectorConf: Double = 0.25,
+    customDetectorLabels: [String]? = nil
 ) -> (out: [String: Any], planes: [BinaryPlaneEntry]) {
     let wantGpuHq = fieldProfile.lowercased() == "gpu-hq"
     var binaryPlanes: [BinaryPlaneEntry] = []
@@ -783,6 +864,18 @@ func runVisionRequests(
     let objSalReq = VNGenerateObjectnessBasedSaliencyImageRequest()
     if taskSet.contains("objectness-saliency") || requestedSignals.contains("objectnessSaliency") {
         requests.append(objSalReq)
+    }
+
+    // 19. Phase 6b Native CoreML ANE Custom Object Detector (.mlpackage / .mlmodelc)
+    var coremlObjectsReq: VNCoreMLRequest? = nil
+    let coremlObjectsEngineId = (customDetectorId?.isEmpty == false) ? customDetectorId! : "custom-detector:ane"
+    if taskSet.contains("coreml-objects") {
+        if let vnModel = globalVisionState.ensureCoremlDetectorModel(path: customDetectorPath) {
+            let r = VNCoreMLRequest(model: vnModel)
+            r.imageCropAndScaleOption = .scaleFill
+            coremlObjectsReq = r
+            requests.append(r)
+        }
     }
 
     var out: [String: Any] = ["ok": true]
@@ -2022,6 +2115,38 @@ func runVisionRequests(
         out["objectnessBoxes"] = oBoxes
     }
 
+    // --- PHASE 6b: NATIVE COREML ANE CUSTOM OBJECT DETECTOR ---
+    if taskSet.contains("coreml-objects"), let detReq = coremlObjectsReq {
+        var detArr: [[String: Any]] = []
+        let minConf = max(0.01, min(0.99, customDetectorConf))
+        if let observations = detReq.results as? [VNRecognizedObjectObservation] {
+            for (idx, obs) in observations.prefix(32).enumerated() {
+                let topLabel = obs.labels.first
+                let score = Double(topLabel?.confidence ?? obs.confidence)
+                if score < minConf { continue }
+                let rawId = topLabel?.identifier ?? ""
+                let resolvedLabel: String
+                if let clsIdx = Int(rawId), let lbls = customDetectorLabels, clsIdx >= 0 && clsIdx < lbls.count {
+                    resolvedLabel = lbls[clsIdx]
+                } else if !rawId.isEmpty {
+                    resolvedLabel = rawId
+                } else {
+                    resolvedLabel = "object"
+                }
+                detArr.append([
+                    "trackId": "ane-cdet-\(idx)",
+                    "label": resolvedLabel,
+                    "score": round(score * 10000.0) / 10000.0,
+                    "bbox": normBBox(obs.boundingBox, mirrorX: mirrorX),
+                    "promptSource": "closed-set",
+                    "engineId": coremlObjectsEngineId,
+                ])
+            }
+        }
+        out["coremlObjects"] = detArr
+        out["coremlObjectsEngineId"] = coremlObjectsEngineId
+    }
+
     // --- DEMAND-GATED HOMOGRAPHIC CAMERA REGISTRATION ---
     if (taskSet.contains("homography") || requestedSignals.contains("homography")), let ciImg = currentCIImage {
         if let prevImg = globalVisionState.prevHomographyCIImage {
@@ -2437,7 +2562,11 @@ while let line = readLine() {
             depthTemporalAlpha: req.depthTemporalAlpha ?? 0.36,
             depthNearPercentile: req.depthNearPercentile ?? 2.0,
             depthFarPercentile: req.depthFarPercentile ?? 98.0,
-            fieldProfile: fieldProfile
+            fieldProfile: fieldProfile,
+            customDetectorPath: req.customDetectorPath,
+            customDetectorId: req.customDetectorId,
+            customDetectorConf: req.customDetectorConf ?? 0.25,
+            customDetectorLabels: req.customDetectorLabels
         )
         if useBinary {
             emitStfd(res.out, planes: res.planes)

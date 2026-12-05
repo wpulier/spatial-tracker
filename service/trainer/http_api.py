@@ -55,9 +55,13 @@ class TrainerHttpApi:
             has_ultra = importlib.util.find_spec("ultralytics") is not None
             has_rfdetr = importlib.util.find_spec("rfdetr") is not None
             has_torch = importlib.util.find_spec("torch") is not None
+            has_coremltools = importlib.util.find_spec("coremltools") is not None
+            ane_ready = bool(getattr(self.router, "_apple_vision", None) and self.router._apple_vision.available())
             handler._send_json(
                 {
                     "ok": True,
+                    "coremlExportAvailable": has_coremltools,
+                    "nativeAneWorkerReady": ane_ready,
                     "engines": [
                         {
                             "id": "yolo26n",

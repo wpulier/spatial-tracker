@@ -21,6 +21,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -291,6 +292,10 @@ class _AppleVisionBridge:
         depth_near_percentile: float | None = None,
         depth_far_percentile: float | None = None,
         field_profile: str = "legacy",
+        custom_detector_path: str | None = None,
+        custom_detector_id: str | None = None,
+        custom_detector_conf: float | None = None,
+        custom_detector_labels: list[str] | None = None,
     ) -> dict[str, Any] | None:
         with self._lock:
             proc = self._ensure_started()
@@ -324,6 +329,14 @@ class _AppleVisionBridge:
                 payload["depthNearPercentile"] = float(depth_near_percentile)
             if depth_far_percentile is not None:
                 payload["depthFarPercentile"] = float(depth_far_percentile)
+            if custom_detector_path:
+                payload["customDetectorPath"] = str(custom_detector_path)
+            if custom_detector_id:
+                payload["customDetectorId"] = str(custom_detector_id)
+            if custom_detector_conf is not None:
+                payload["customDetectorConf"] = float(custom_detector_conf)
+            if custom_detector_labels:
+                payload["customDetectorLabels"] = [str(x) for x in custom_detector_labels]
             req_bytes = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
             try:
                 proc.stdin.write(req_bytes)
@@ -532,6 +545,7 @@ class PerceptionRouter:
         self._custom_fewshot_runners: dict[str, Any] = {}
         self._custom_model_revisions: dict[str, str] = {}
         self._custom_temporal_entries: dict[str, dict[str, Any]] = {}
+        self._custom_detector_coreml_entries: dict[str, dict[str, Any]] = {}
         self._hydrated_custom_ids: set[str] = set()
         self._profiles_path = profiles_path or (data_dir / "tracker-profiles.json")
         self._defaults_path = defaults_path or (
@@ -1426,6 +1440,7 @@ class PerceptionRouter:
         entries = load_custom_models(target_dir)
         active_ids: set[str] = set()
         next_temporal_entries: dict[str, dict[str, Any]] = {}
+        next_coreml_det_entries: dict[str, dict[str, Any]] = {}
 
         for entry in entries:
             mid = str(entry.get("id") or "").strip().lower()
@@ -1436,12 +1451,25 @@ class PerceptionRouter:
             modality = str(entry.get("modality") or ("objects" if kind == "custom-detector" else "hands"))
             name = str(entry.get("name") or mid)
             onnx_path = Path(str(entry.get("onnxPath") or ""))
+            raw_coreml = str(entry.get("coremlPath") or "").strip()
+            coreml_path: Path | None = Path(raw_coreml) if raw_coreml else None
+            if coreml_path is None and onnx_path.name:
+                for ext in (".mlpackage", ".mlmodelc"):
+                    cand = onnx_path.with_suffix(ext)
+                    if cand.exists():
+                        coreml_path = cand
+                        break
             try:
                 mtime_ns = onnx_path.stat().st_mtime_ns if onnx_path.is_file() else 0
             except OSError:
                 mtime_ns = 0
+            try:
+                coreml_mtime_ns = coreml_path.stat().st_mtime_ns if (coreml_path and coreml_path.exists()) else 0
+            except OSError:
+                coreml_mtime_ns = 0
             rev_key = (
-                f"{onnx_path}:{mtime_ns}:{entry.get('updatedAtMs') or entry.get('createdAtMs') or 0}:"
+                f"{onnx_path}:{mtime_ns}:{coreml_path}:{coreml_mtime_ns}:"
+                f"{entry.get('updatedAtMs') or entry.get('createdAtMs') or 0}:"
                 f"{entry.get('classes')}:{entry.get('outputFormat')}:{entry.get('inputSize')}"
             )
             if self._custom_model_revisions.get(mid) != rev_key:
@@ -1451,6 +1479,40 @@ class PerceptionRouter:
                 self._custom_temporal_runners.pop(mid, None)
 
             if kind == "custom-detector":
+                use_native_ane_coreml = bool(
+                    sys.platform == "darwin"
+                    and coreml_path is not None
+                    and coreml_path.exists()
+                    and self._apple_vision.available()
+                )
+                if use_native_ane_coreml and coreml_path is not None:
+                    next_coreml_det_entries[mid] = {
+                        "coremlPath": str(coreml_path),
+                        "classes": [str(c) for c in (entry.get("classes") or [])],
+                        "confThreshold": float(entry.get("confThreshold") or 0.25),
+                    }
+                    self.registry.register_runner(
+                        ModelRunnerPlugin(
+                            id=mid,
+                            category=modality,
+                            label=f"{name} (Custom ANE CoreML)",
+                            short_label=name[:22],
+                            runtime="coreml-ane",
+                            runtime_tag="ANE CoreML",
+                            lane="fast-60hz",
+                            tier="custom",
+                            notes=f"Native Apple Neural Engine .mlpackage detector ({len(entry.get('classes') or [])} classes)",
+                            backend_task=modality,
+                            ane_task="coreml-objects",
+                            signature=f"{mid}:coreml-v1",
+                            worker_pool="native-ane",
+                            is_available=lambda p=coreml_path: p.exists() and self._apple_vision.available(),
+                            status_detail=lambda avail, p=coreml_path: "Ready (Native ANE CoreML Detector)" if avail else f"Missing CoreML package: {p.name}",
+                            run=None,
+                        )
+                    )
+                    continue
+
                 def _make_det_runner(m_id: str, e_doc: dict[str, Any]):
                     def _run_det(ctx: Any, sub: dict[str, Any]) -> float | None:
                         runner = self._custom_detector_runners.get(m_id)
@@ -1605,6 +1667,7 @@ class PerceptionRouter:
                 )
 
         self._custom_temporal_entries = next_temporal_entries
+        self._custom_detector_coreml_entries = next_coreml_det_entries
 
         # Unregister deleted custom plugins from the live catalog & prune runner caches
         stale_ids = (
@@ -2643,6 +2706,12 @@ class PerceptionRouter:
             patch["activeEngines"]["wildlifeDocs"] = "backend:apple-vision-document"
             patch["timingsMs"]["backend:apple-vision-document"] = round(dt_ms, 2)
             self._record_latency("backend:apple-vision-document", dt_ms)
+        if "coremlObjects" in av_res and isinstance(av_res["coremlObjects"], list):
+            det_eng = str(av_res.get("coremlObjectsEngineId") or "custom-detector:ane")
+            patch["objects"] = av_res["coremlObjects"]
+            patch["activeEngines"]["objects"] = det_eng
+            patch["timingsMs"][det_eng] = round(dt_ms, 2)
+            self._record_latency(det_eng, dt_ms)
         if "objectnessBoxes" in av_res and isinstance(av_res["objectnessBoxes"], list):
             op = dict(
                 patch.get("optics")
@@ -3802,12 +3871,21 @@ class PerceptionRouter:
         seg_p = ctx.params_for("backend:apple-vision-seg", "segmentation")
         depth_primary = str((ctx.routing_snap.get("depth") or {}).get("primaryEngineId") or "backend:da2-coreml")
         depth_p = ctx.params_for(depth_primary, "depth")
+        obj_primary = self.registry.resolve_id(str((ctx.routing_snap.get("objects") or {}).get("primaryEngineId") or ""))
+        coreml_det_meta = self._custom_detector_coreml_entries.get(obj_primary) if obj_primary else None
+        obj_p = ctx.params_for(obj_primary, "objects") if obj_primary else {}
+        coreml_det_conf = (
+            float(obj_p["confThreshold"])
+            if isinstance(obj_p.get("confThreshold"), (int, float))
+            else (float(coreml_det_meta["confThreshold"]) if coreml_det_meta else None)
+        )
 
         def _invoke(jpeg_payload: bytes, task_subset: list[str]) -> float | None:
             if not task_subset:
                 return None
             depth_only = all(t.startswith("coreml-depth") for t in task_subset)
             worker = self._apple_depth_vision if depth_only else self._apple_vision
+            wants_coreml_obj = "coreml-objects" in task_subset and coreml_det_meta is not None
             t0 = time.perf_counter()
             av_res = worker.infer(
                 jpeg_payload,
@@ -3830,6 +3908,10 @@ class PerceptionRouter:
                     float(depth_p["farPercentile"]) if isinstance(depth_p.get("farPercentile"), (int, float)) else None
                 ),
                 field_profile=ctx.field_profile,
+                custom_detector_path=coreml_det_meta["coremlPath"] if wants_coreml_obj else None,
+                custom_detector_id=obj_primary if wants_coreml_obj else None,
+                custom_detector_conf=coreml_det_conf if wants_coreml_obj else None,
+                custom_detector_labels=coreml_det_meta["classes"] if wants_coreml_obj else None,
             )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             if av_res:
