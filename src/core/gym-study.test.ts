@@ -116,3 +116,41 @@ describe("the scenario's saved defaults, apart from live tuning", () => {
     expect(after.actionBindings.aim).toEqual({ enabled: true, primitiveId: "relaxed-hand" });
   });
 });
+
+describe("live record target sync & context filtering", () => {
+  it("notifies subscribers when setGymRecordTarget changes and filters studies for the active Gym stack/solo", async () => {
+    const { setGymRecordTarget, subscribeGymRecordTarget, studyBelongsToGymContext } = await import("./gym-study");
+    let calls = 0;
+    const unsub = subscribeGymRecordTarget(() => {
+      calls += 1;
+    });
+    setGymRecordTarget("stack:sky-navigation", "select-and-drag");
+    expect(calls).toBe(1);
+    unsub();
+    setGymRecordTarget("stack:sky-navigation", null);
+    expect(calls).toBe(1);
+
+    const stackSession = { mode: "gym-stack" as const, activeStackId: "sky-navigation" };
+    expect(
+      studyBelongsToGymContext(
+        { surface: "gym", id: "select-and-drag", defaultsTarget: { kind: "gym-stack", stackId: "sky-navigation" } },
+        stackSession,
+        "stack-sky-nav",
+      ),
+    ).toBe(true);
+    expect(
+      studyBelongsToGymContext(
+        { surface: "gym", id: "sky-navigation", defaultsTarget: null },
+        stackSession,
+        "stack-sky-nav",
+      ),
+    ).toBe(true);
+    expect(
+      studyBelongsToGymContext(
+        { surface: "gym", id: "other-stack", defaultsTarget: { kind: "gym-stack", stackId: "depth-creative" } },
+        stackSession,
+        "stack-sky-nav",
+      ),
+    ).toBe(false);
+  });
+});

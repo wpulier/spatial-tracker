@@ -1,13 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { Check, Circle, ExternalLink, Flag, FolderOpen, Loader2, Square } from "lucide-react";
-import { getGymRecordTarget, gymContextKey, gymStudyStamp, savedScenarioRecipe, type GymStudyStamp } from "../../core/gym-study";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import {
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Flag,
+  FolderOpen,
+  Loader2,
+  Monitor,
+  Square,
+} from "lucide-react";
+import {
+  getGymRecordTarget,
+  gymContextKey,
+  gymStudyStamp,
+  savedScenarioRecipe,
+  setGymRecordTarget,
+  studyBelongsToGymContext,
+  subscribeGymRecordTarget,
+  toGymStudyId,
+  type GymStudyStamp,
+} from "../../core/gym-study";
 import { getOrFallbackGymScenario } from "../../gym";
 import { useSpatialTracker } from "../provider";
 import type { SpatialOverlayCaptureRefs } from "../SpatialOverlayCanvas";
 import { DualSessionRecorder, requestScreenCapture } from "./dual-session-recorder";
-import { defaultRequestChoice, fetchProjectStudies, readStudyLink, saveClipContext, studyPageUrl, type FootageRequest } from "./studies-api";
+import {
+  defaultRequestChoice,
+  fetchProjectStudies,
+  readStudyLink,
+  saveClipContext,
+  studyPageUrl,
+  type FootageRequest,
+  type StudySummary,
+} from "./studies-api";
 import { uploadRecordedSession } from "./upload-recorded-session";
 
 export interface SessionRecordControlProps {
@@ -27,8 +54,14 @@ function fmtElapsed(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function shortStudyTitle(title: string): string {
+  // Trim trailing parenthetical context (e.g. "(Sky Navigation)") since the stage title is already on screen
+  const stripped = title.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return stripped || title;
+}
+
 /**
- * Compact 1-click Dual-Stream Recorder (`Raw Original` + `Vision Overlay` + `Live Trace`)
+ * Minimalist Dual-Stream Recorder (`Raw Original` + `Vision Overlay` + `Live Trace`)
  * mounted inside both Gym (`ValidationHeroStage`) and Sandbox (`SandboxView`).
  */
 export function SessionRecordControl({
@@ -44,6 +77,7 @@ export function SessionRecordControl({
   const recorderRef = useRef<DualSessionRecorder | null>(null);
   const mirrorRef = useRef(tracker.config.calibration.mirrorX);
   const previewRef = useRef(tracker.previewSource);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
 
   const [recording, setRecording] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,7 +88,10 @@ export function SessionRecordControl({
   const [savedToast, setSavedToast] = useState<{ id: string; frames: number; study: GymStudyStamp | null } | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const studyRef = useRef<GymStudyStamp | null>(null);
-  // Also record the screen the person is looking at (what actually moved, or didn't). Remembered per viewer.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [targetRev, setTargetRev] = useState(0);
+
+  // Also record the screen the person is looking at. Remembered per viewer.
   const [withScreen, setWithScreen] = useState<boolean>(() => {
     try {
       return globalThis.localStorage?.getItem("spatial-tracker-rec-screen") !== "0";
@@ -62,46 +99,114 @@ export function SessionRecordControl({
       return true;
     }
   });
-  // After a Gym recording: ask what the person was trying to do and what felt wrong (skippable;
-  // skipped answers stay explicitly "not given" and the study keeps asking).
-  const [ask, setAsk] = useState<{ id: string; goal: string; feelsWrong: string; state: "open" | "saving" | "saved" | "skipped" } | null>(null);
-  // Gym: the study's footage requests a new recording can answer, and which one the next take is for.
-  // Linking the take to its request is what lets a pre-registered experiment find it (docs/QA_STUDIES.md §4).
-  const [requests, setRequests] = useState<FootageRequest[]>([]);
-  // A study link (?request=<id>) preselects the request it was opened for.
-  const [requestChoice, setRequestChoice] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search)?.request || "" : ""));
+
+  // Post-recording quick note (skippable)
+  const [ask, setAsk] = useState<{
+    id: string;
+    goal: string;
+    feelsWrong: string;
+    state: "open" | "saving" | "saved" | "skipped";
+  } | null>(null);
+
+  // All studies belonging to this Gym scenario/stack, plus active request choice
+  const [contextStudies, setContextStudies] = useState<StudySummary[]>([]);
+  const [requestChoice, setRequestChoice] = useState(() =>
+    typeof window !== "undefined" ? readStudyLink(window.location.search)?.request || "" : "",
+  );
+
+  // Stay in instant sync when the user clicks a study row below the stage or opens a study deep link
+  useEffect(() => subscribeGymRecordTarget(() => setTargetRev((n) => n + 1)), []);
+
+  // Close target menu on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const ctxKey = scenarioId ? gymContextKey(tracker.session, scenarioId) : null;
+  const chosenStudyId = getGymRecordTarget(ctxKey);
+  const ownStudyId = useMemo(() => {
+    if (!scenarioId) return null;
+    if (tracker.session.mode === "gym-stack" && tracker.session.activeStackId) {
+      return toGymStudyId(tracker.session.activeStackId);
+    }
+    if (tracker.session.mode === "gym-solo") {
+      return toGymStudyId(scenarioId);
+    }
+    return null;
+  }, [tracker.session.mode, tracker.session.activeStackId, scenarioId]);
+
+  const effectiveStudyId = chosenStudyId || ownStudyId;
 
   useEffect(() => {
     if (origin !== "gym-capture" || !scenarioId || recording) return;
     const stamp = gymStudyStamp(tracker.session, {
       scenarioId,
       scenarioTitle,
-      studyId: getGymRecordTarget(gymContextKey(tracker.session, scenarioId)),
+      studyId: chosenStudyId,
     });
     if (!stamp) {
-      setRequests([]);
+      setContextStudies([]);
       return;
     }
     let live = true;
     void fetchProjectStudies(tracker.serviceUrl, stamp.projectId).then((studies) => {
       if (!live) return;
-      const study = studies?.find((x) => x.surface === stamp.surface && x.id === stamp.study);
-      const active = study?.activeRequests ?? study?.openRequests ?? [];
-      setRequests(active);
-      setRequestChoice((cur) => defaultRequestChoice(active, cur));
+      const mine = (studies || []).filter((x) =>
+        studyBelongsToGymContext(x, tracker.session, scenarioId),
+      );
+      setContextStudies(mine);
+      const active = mine.find((x) => x.id === stamp.study);
+      const openReqs = active?.openRequests ?? [];
+      setRequestChoice((cur) => defaultRequestChoice(openReqs, cur));
     });
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the study depends only on these session fields
-  }, [origin, scenarioId, scenarioTitle, recording, savedToast, tracker.serviceUrl, tracker.session.mode, tracker.session.activeStackId, tracker.session.soloCategoryId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-fetch when context, target, or hub QA revision changes
+  }, [
+    origin,
+    scenarioId,
+    scenarioTitle,
+    recording,
+    savedToast,
+    targetRev,
+    chosenStudyId,
+    tracker.serviceUrl,
+    tracker.qaRevision,
+    tracker.session.mode,
+    tracker.session.activeStackId,
+    tracker.session.soloCategoryId,
+  ]);
+
+  const activeStudy = useMemo(
+    () => contextStudies.find((s) => s.id === effectiveStudyId) ?? contextStudies[0] ?? null,
+    [contextStudies, effectiveStudyId],
+  );
+  const activeRequests: FootageRequest[] = useMemo(
+    () => activeStudy?.openRequests ?? [],
+    [activeStudy],
+  );
+  const selectedRequest = activeRequests.find((r) => r.id === requestChoice) ?? null;
 
   useEffect(() => {
     mirrorRef.current = tracker.config.calibration.mirrorX;
     previewRef.current = tracker.previewSource;
   }, [tracker.config.calibration.mirrorX, tracker.previewSource]);
 
-  // Dispose safely on unmount
   useEffect(() => {
     return () => {
       recorderRef.current?.dispose();
@@ -134,13 +239,24 @@ export function SessionRecordControl({
     window.setTimeout(() => setFlagFlash(false), 600);
   };
 
+  const handlePickTarget = (studyId: string, reqId: string) => {
+    if (ctxKey) {
+      setGymRecordTarget(ctxKey, studyId && studyId !== ownStudyId ? studyId : null);
+    }
+    setRequestChoice(reqId);
+    setMenuOpen(false);
+  };
+
   const handleStart = async () => {
-    // The browser only offers screen capture inside the click: ask before anything else.
     const screenStream = withScreen ? await requestScreenCapture() : null;
-    if (withScreen && !screenStream) setErrMsg("Screen not recorded (not shared); recording camera, overlay and trace.");
-    else setErrMsg(null);
+    if (withScreen && !screenStream) {
+      setErrMsg("Screen not shared — recording camera & trace.");
+    } else {
+      setErrMsg(null);
+    }
     setSavedToast(null);
     setAsk(null);
+    setMenuOpen(false);
     const activeModels: Record<string, string> = {};
     for (const [cat, slot] of Object.entries(tracker.config.router)) {
       if (slot?.enabled && slot.primaryEngineId) {
@@ -148,15 +264,12 @@ export function SessionRecordControl({
       }
     }
     const labelBase = scenarioId ? `${origin === "gym-capture" ? "gym" : "sandbox"}-${scenarioId}` : origin;
-    // Gym recordings file into the study for what was running (tracker/gym/<scenario | stack>),
-    // with the full live settings so a winning experiment can be promoted back into them.
     const stamp =
       origin === "gym-capture" && scenarioId
         ? gymStudyStamp(tracker.session, {
             scenarioId,
             scenarioTitle,
             stackName: tracker.defaults.stacks.find((s) => s.id === tracker.session.activeStackId)?.name ?? null,
-            // The Gym zone's "Record into" choice for this scenario (a study started from a goal), if any.
             studyId: getGymRecordTarget(gymContextKey(tracker.session, scenarioId)),
           })
         : null;
@@ -191,7 +304,6 @@ export function SessionRecordControl({
               ...(requestChoice ? { studyRequest: requestChoice } : {}),
               defaultsTarget: stamp.defaultsTarget,
               recipe: stamp.recipe as unknown as Record<string, unknown>,
-              // What the scenario runs with on a fresh entry: the baseline, apart from anything tuned live.
               savedRecipe: (savedScenarioRecipe(
                 tracker.session,
                 tracker.defaults,
@@ -218,7 +330,7 @@ export function SessionRecordControl({
       setFlagCount(0);
       setRecording(true);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "Could not start dual recording");
+      setErrMsg(err instanceof Error ? err.message : "Could not start recording");
     }
   };
 
@@ -233,12 +345,12 @@ export function SessionRecordControl({
 
       const uploaded = await uploadRecordedSession(tracker.serviceUrl, result);
       if (!uploaded.ok || !uploaded.datasetId) {
-        throw new Error(uploaded.error || "Hub :8770 upload failed");
+        throw new Error(uploaded.error || "Hub upload failed");
       }
       setSavedToast({ id: uploaded.datasetId, frames: result.frameCount, study: studyRef.current });
       if (studyRef.current) setAsk({ id: uploaded.datasetId, goal: "", feelsWrong: "", state: "open" });
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "Failed to save dual capture");
+      setErrMsg(err instanceof Error ? err.message : "Failed to save capture");
     } finally {
       setSaving(false);
     }
@@ -246,100 +358,210 @@ export function SessionRecordControl({
 
   if (saving) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[10.5px] font-medium text-sky-200">
-        <Loader2 size={11} className="animate-spin" />
-        Saving Raw + Overlay…
+      <span className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2.5 text-[11px] font-medium text-[#e8e8e8]">
+        <Loader2 size={11} className="animate-spin text-[#888888]" />
+        Saving…
       </span>
     );
   }
 
   if (recording) {
     return (
-      <div className="inline-flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => void handleStop()}
-          title={origin === "gym-capture" ? "Stop and save the original video, overlay and live trace into this scenario's QA study" : "Stop recording and save Raw + Overlay + Live Trace to Untagged Datasets"}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/60 bg-rose-500/25 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-rose-100 hover:bg-rose-500/35"
-        >
-          <span className="h-2 w-2 animate-pulse rounded-full bg-rose-400" />
-          <Square size={10} className="fill-current" />
+      <div
+        className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#1f1f1f] pl-1.5 pr-1"
+        aria-label="Recording in progress"
+      >
+        <span className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#c9176e] px-1.5 py-[3px] font-mono text-[10px] font-medium leading-none tabular-nums text-white">
+          <span className="h-[5px] w-[5px] animate-pulse rounded-full bg-white" />
           {fmtElapsed(elapsedMs)} · {traceCount}f
-        </button>
+        </span>
         <button
           type="button"
           onClick={handleFlag}
-          title="Flag a glitch/nuance moment at this exact timestamp (Hotkey: F)"
-          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-medium transition ${
+          title="Flag a moment (Hotkey: F)"
+          className={`inline-flex h-[22px] items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium transition ${
             flagFlash
-              ? "border-amber-300 bg-amber-400/30 text-amber-100"
-              : "border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/25"
+              ? "text-[#ff7a2c]"
+              : "text-[#888888] hover:bg-[#2a2a2a] hover:text-[#e8e8e8]"
           }`}
         >
           <Flag size={10} />
-          Flag (F){flagCount > 0 ? ` · ${flagCount}` : ""}
+          Flag{flagCount > 0 ? ` ${flagCount}` : ""}
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleStop()}
+          title="Stop and save recording"
+          className="inline-flex h-[22px] items-center gap-1 rounded-[4px] border border-[#333333] bg-[#2a2a2a] px-2 text-[11px] font-medium text-[#e8e8e8] transition hover:bg-[#3a3a3a]"
+        >
+          <Square size={9} className="fill-current" />
+          Stop
         </button>
       </div>
     );
   }
 
+  const targetTitle = activeStudy
+    ? shortStudyTitle(activeStudy.title || activeStudy.id)
+    : effectiveStudyId || "";
+
   return (
     <div className="relative inline-flex items-center gap-1.5">
-      <label
-        className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-white/55"
-        title="Also record the screen you're looking at (the browser asks which tab; pick this one)"
-      >
-        <input
-          type="checkbox"
-          checked={withScreen}
-          onChange={(e) => {
-            setWithScreen(e.target.checked);
-            try {
-              globalThis.localStorage?.setItem("spatial-tracker-rec-screen", e.target.checked ? "1" : "0");
-            } catch {
-              // per-viewer convenience only
+      {origin === "gym-capture" && contextStudies.length > 0 && (
+        <div ref={menuWrapRef} className="relative">
+          <button
+            type="button"
+            data-testid="gym-record-target-pill"
+            aria-haspopup="listbox"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+            title={
+              selectedRequest
+                ? `Recording into ${activeStudy?.title || activeStudy?.id} (${selectedRequest.id}: ${selectedRequest.ask})`
+                : `Recording into ${activeStudy?.title || activeStudy?.id}`
             }
-          }}
-          className="h-3 w-3 accent-rose-400"
-        />
-        Screen
-      </label>
-      {origin === "gym-capture" && requests.length > 0 && (
-        <label className="inline-flex items-center gap-1 text-[10.5px] text-white/55" title="The footage request this take answers (shown on the study page)">
-          For
-          <select
-            value={requestChoice}
-            onChange={(e) => setRequestChoice(e.target.value)}
-            className="max-w-[14rem] truncate rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] text-white/80"
+            className="inline-flex h-[28px] max-w-[235px] items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2.5 text-[11px] font-medium text-[#e8e8e8] transition hover:border-[#444444] hover:bg-[#2e2e2e]"
           >
-            <option value="">No request</option>
-            {requests.map((r) => (
-              <option key={r.id} value={r.id} title={r.ask}>
-                {r.id}: {r.ask.length > 48 ? `${r.ask.slice(0, 47)}…` : r.ask}
-              </option>
-            ))}
-          </select>
-        </label>
+            <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-[#ff7a2c]" aria-hidden="true" />
+            <span className="truncate">{targetTitle}</span>
+            {selectedRequest && (
+              <span className="shrink-0 font-normal text-[#888888]">· {selectedRequest.id}</span>
+            )}
+            <ChevronDown
+              size={11}
+              className={`shrink-0 text-[#888888] transition-transform duration-150 ${menuOpen ? "rotate-180" : ""}`}
+            />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="listbox"
+              aria-label="Recording target"
+              data-testid="gym-record-target-menu"
+              className="absolute right-0 top-[calc(100%+6px)] z-50 flex w-[290px] flex-col rounded-[10px] border border-[#333333] bg-[#242424] p-1.5 shadow-[0_14px_36px_rgba(0,0,0,0.55)]"
+            >
+              {contextStudies.map((s, idx) => {
+                const reqs = s.openRequests ?? [];
+                const isStudyActive = s.id === activeStudy?.id;
+                const label = shortStudyTitle(s.title || s.id);
+                return (
+                  <div
+                    key={s.id}
+                    className={idx > 0 ? "mt-1.5 border-t border-[#303030] pt-1.5" : ""}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-2 pb-1 text-[10.5px] font-medium text-[#888888]">
+                      <span className="truncate">{label}</span>
+                      <span className="shrink-0 tabular-nums text-[#666666]">{s.counts.VALID} gold</span>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      {reqs.map((r) => {
+                        const selected = isStudyActive && requestChoice === r.id;
+                        return (
+                          <button
+                            key={`${s.id}:${r.id}`}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            title={r.ask}
+                            onClick={() => handlePickTarget(s.id, r.id)}
+                            className={`flex items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] transition ${
+                              selected ? "bg-[#2e2e2e] text-[#e8e8e8]" : "text-[#cccccc] hover:bg-[#2a2a2a]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                aria-hidden="true"
+                                className={`h-[5px] w-[5px] shrink-0 rounded-full ${
+                                  selected ? "bg-[#ff7a2c]" : "bg-transparent"
+                                }`}
+                              />
+                              <span className="shrink-0 font-medium text-[#e8e8e8]">{r.id}</span>
+                              {r.ask && (
+                                <span className="truncate text-[11px] text-[#888888]">{r.ask}</span>
+                              )}
+                            </span>
+                            <span className="shrink-0 rounded-[4px] bg-[#ff7a2c]/12 px-1.5 py-0.5 text-[9.5px] font-medium text-[#ff7a2c]">
+                              Open
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={isStudyActive && !requestChoice}
+                        onClick={() => handlePickTarget(s.id, "")}
+                        className={`flex items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[11px] transition ${
+                          isStudyActive && !requestChoice
+                            ? "bg-[#2e2e2e] text-[#e8e8e8]"
+                            : "text-[#888888] hover:bg-[#2a2a2a] hover:text-[#cccccc]"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className={`h-[5px] w-[5px] shrink-0 rounded-full ${
+                              isStudyActive && !requestChoice ? "bg-[#ff7a2c]" : "bg-transparent"
+                            }`}
+                          />
+                          <span className="truncate">General clip</span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-[#666666]">No req</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
+
+      <button
+        type="button"
+        aria-pressed={withScreen}
+        onClick={() => {
+          const next = !withScreen;
+          setWithScreen(next);
+          try {
+            globalThis.localStorage?.setItem("spatial-tracker-rec-screen", next ? "1" : "0");
+          } catch {
+            // per-viewer convenience only
+          }
+        }}
+        title={withScreen ? "Screen capture on (click to record camera only)" : "Screen capture off (click to also record screen)"}
+        className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border px-2.5 text-[11px] font-medium transition ${
+          withScreen
+            ? "border-[#444444] bg-[#2a2a2a] text-[#e8e8e8]"
+            : "border-[#333333] bg-transparent text-[#888888] hover:bg-[#2a2a2a] hover:text-[#e8e8e8]"
+        }`}
+      >
+        <Monitor size={11} />
+        Screen
+      </button>
+
       <button
         type="button"
         disabled={!tracker.running}
         onClick={() => void handleStart()}
         title={
           tracker.running
-            ? origin === "gym-capture"
-              ? "Record the original video, overlay and live trace into this scenario's QA study (the zone under the stage picks which)"
-              : "Record Raw Original + Vision Overlay + Live Trace straight to Untagged Datasets"
-            : "Start camera first to record a test session"
+            ? origin === "gym-capture" && activeStudy
+              ? `Record into ${activeStudy.title || activeStudy.id}${selectedRequest ? ` (${selectedRequest.id})` : ""}`
+              : "Record camera, overlay, and trace"
+            : "Start camera first to record"
         }
-        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10.5px] font-medium transition ${
+        className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border px-3 text-[11px] font-medium transition ${
           tracker.running
-            ? "border-rose-400/35 bg-rose-500/12 text-rose-200 hover:border-rose-400/60 hover:bg-rose-500/22"
-            : "cursor-not-allowed border-white/10 bg-white/[0.03] text-white/35"
+            ? "border-[#484848] bg-[#3a3a3a] text-[#e8e8e8] hover:border-[#555555] hover:bg-[#424242] active:translate-y-[0.5px]"
+            : "cursor-not-allowed border-[#2c2c2c] bg-[#222222] text-[#666666]"
         }`}
       >
-        <Circle size={9} className="fill-rose-400 text-rose-400" />
-        Rec Test
+        <span
+          className={`h-[7px] w-[7px] shrink-0 rounded-full ${tracker.running ? "bg-[#bd1869]" : "bg-[#555555]"}`}
+          aria-hidden="true"
+        />
+        Record
       </button>
 
       {savedToast && (
@@ -349,65 +571,71 @@ export function SessionRecordControl({
             onOpenDataset?.(savedToast.id);
             setSavedToast(null);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/18 px-2.5 py-1 text-[10.5px] font-medium text-emerald-200 hover:bg-emerald-500/28"
+          className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#3fb950]/40 bg-[#3fb950]/12 px-2.5 text-[11px] font-medium text-[#7ce2ad] hover:bg-[#3fb950]/20"
         >
           <Check size={11} />
-          Saved ({savedToast.frames}f)
+          Saved · {savedToast.frames}f
           <FolderOpen size={10} />
-          Open →
         </button>
       )}
 
       {savedToast?.study && (
         <a
-          href={studyPageUrl(tracker.serviceUrl, { projectId: savedToast.study.projectId, surface: savedToast.study.surface, id: savedToast.study.study })}
+          href={studyPageUrl(tracker.serviceUrl, {
+            projectId: savedToast.study.projectId,
+            surface: savedToast.study.surface,
+            id: savedToast.study.study,
+          })}
           target="_blank"
           rel="noreferrer"
-          title="This recording's QA study: its goal, gold status and what it still needs"
-          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10.5px] text-white/75 hover:bg-white/[0.1]"
+          title="Open study page"
+          className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2 text-[11px] text-[#aaaaaa] hover:text-[#e8e8e8]"
         >
-          Study {savedToast.study.study} <ExternalLink size={10} />
+          Study <ExternalLink size={10} />
         </a>
       )}
 
       {ask && ask.state !== "skipped" && (
         <div
           data-testid="gym-context-ask"
-          className="absolute right-0 top-full z-40 mt-2 w-[320px] space-y-2 rounded-[6px] border border-[#333333] bg-[#242424] p-3 text-[11.5px] text-[#dddddd] shadow-xl"
+          className="absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] space-y-2.5 rounded-[10px] border border-[#333333] bg-[#242424] p-3 text-[11.5px] text-[#e8e8e8] shadow-[0_14px_36px_rgba(0,0,0,0.55)]"
         >
           {ask.state === "saved" ? (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-emerald-300">Saved with the recording.</span>
-              <button type="button" className="text-white/50 hover:text-white" onClick={() => setAsk(null)}>
+              <span className="text-[#7ce2ad]">Saved note with clip.</span>
+              <button
+                type="button"
+                className="text-[#888888] hover:text-[#e8e8e8]"
+                onClick={() => setAsk(null)}
+              >
                 Close
               </button>
             </div>
           ) : (
             <>
-              <div className="font-medium">In your words (agents read this; nothing is guessed)</div>
+              <div className="text-[12px] font-medium text-[#e8e8e8]">Quick note (optional)</div>
               <label className="block space-y-1">
-                <span className="text-white/60">What were you trying to do?</span>
+                <span className="text-[11px] text-[#888888]">What were you trying?</span>
                 <textarea
                   rows={2}
                   value={ask.goal}
                   onChange={(e) => setAsk({ ...ask, goal: e.target.value })}
-                  className="w-full rounded-md border border-white/15 bg-white/[0.05] px-2 py-1 text-white outline-none"
+                  className="w-full rounded-[6px] border border-[#333333] bg-[#1f1f1f] px-2 py-1.5 text-[11.5px] text-[#e8e8e8] outline-none focus:border-[#4a4a4a]"
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-white/60">What felt wrong? (&quot;nothing&quot; is a fine answer)</span>
+                <span className="text-[11px] text-[#888888]">What felt off?</span>
                 <textarea
                   rows={2}
                   value={ask.feelsWrong}
                   onChange={(e) => setAsk({ ...ask, feelsWrong: e.target.value })}
-                  className="w-full rounded-md border border-white/15 bg-white/[0.05] px-2 py-1 text-white outline-none"
+                  className="w-full rounded-[6px] border border-[#333333] bg-[#1f1f1f] px-2 py-1.5 text-[11.5px] text-[#e8e8e8] outline-none focus:border-[#4a4a4a]"
                 />
               </label>
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
-                  title="Leave them empty: the study will say they weren't given and keep asking"
-                  className="rounded-md px-2 py-1 text-white/55 hover:text-white"
+                  className="rounded-[6px] px-2.5 py-1 text-[11px] text-[#888888] hover:text-[#e8e8e8]"
                   onClick={() => setAsk({ ...ask, state: "skipped" })}
                 >
                   Skip
@@ -415,7 +643,7 @@ export function SessionRecordControl({
                 <button
                   type="button"
                   disabled={ask.state === "saving" || (!ask.goal.trim() && !ask.feelsWrong.trim())}
-                  className="rounded-md bg-white px-2.5 py-1 font-semibold text-[#07090F] disabled:opacity-40"
+                  className="rounded-[6px] border border-[#484848] bg-[#3a3a3a] px-2.5 py-1 text-[11px] font-medium text-[#e8e8e8] hover:bg-[#444444] disabled:opacity-40"
                   onClick={async () => {
                     setAsk({ ...ask, state: "saving" });
                     const res = await saveClipContext(tracker.serviceUrl, ask.id, {
@@ -425,7 +653,7 @@ export function SessionRecordControl({
                     });
                     if (res.ok) setAsk({ ...ask, state: "saved" });
                     else {
-                      setErrMsg(res.error || "Couldn't save your notes");
+                      setErrMsg(res.error || "Couldn't save note");
                       setAsk({ ...ask, state: "open" });
                     }
                   }}
@@ -439,7 +667,10 @@ export function SessionRecordControl({
       )}
 
       {errMsg && (
-        <span className="max-w-[220px] truncate rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-200" title={errMsg}>
+        <span
+          className="max-w-[200px] truncate rounded-[6px] border border-rose-400/35 bg-rose-500/12 px-2 py-0.5 text-[10.5px] text-rose-200"
+          title={errMsg}
+        >
           {errMsg}
         </span>
       )}
