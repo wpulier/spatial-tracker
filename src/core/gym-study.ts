@@ -159,6 +159,16 @@ function readTargets(): Record<string, string> {
   }
 }
 
+const targetListeners = new Set<() => void>();
+
+/** Subscribe to changes made via `setGymRecordTarget` so top & bottom Gym controls stay in sync. */
+export function subscribeGymRecordTarget(listener: () => void): () => void {
+  targetListeners.add(listener);
+  return () => {
+    targetListeners.delete(listener);
+  };
+}
+
 /** The study chosen in the Gym zone for this context, or null for the context's own study. */
 export function getGymRecordTarget(key: string | null): string | null {
   return key ? readTargets()[key] ?? null : null;
@@ -174,6 +184,33 @@ export function setGymRecordTarget(key: string | null, studyId: string | null): 
   } catch {
     // per-viewer convenience only
   }
+  for (const fn of targetListeners) {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+/** True when a Gym study belongs to the active Solo scenario or Stack. */
+export function studyBelongsToGymContext(
+  study: { surface: string; id: string; defaultsTarget?: { kind?: string; stackId?: string; scenarioId?: string } | null },
+  session: Pick<LabSessionState, "mode" | "activeStackId">,
+  scenarioId: string,
+): boolean {
+  if (study.surface !== GYM_SURFACE) return false;
+  if (session.mode === "gym-stack" && session.activeStackId) {
+    const own = toGymStudyId(session.activeStackId);
+    if (study.id === own) return true;
+    return study.defaultsTarget?.kind === "gym-stack" && study.defaultsTarget.stackId === session.activeStackId;
+  }
+  if (session.mode === "gym-solo") {
+    const own = toGymStudyId(scenarioId);
+    if (study.id === own) return true;
+    return study.defaultsTarget?.kind === "gym-solo" && study.defaultsTarget.scenarioId === scenarioId;
+  }
+  return false;
 }
 
 /** The study a Gym recording belongs to, or null outside the Gym (or in an unsaved custom stack). */
