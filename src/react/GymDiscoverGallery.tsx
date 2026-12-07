@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { findNativeModelsForDimension, getModelsForCategory } from "../core/registry";
 import type { CategoryId, RouterEngineDescriptor } from "../protocol";
+import { DiscoverCardFigure } from "./DiscoverCardFigure";
 import { getHumanEngineNameById } from "./human-labels";
 import { useSpatialTracker } from "./provider";
 
@@ -54,6 +55,7 @@ export interface DiscoverGroupSpec {
   readonly filterLabel: string;
   readonly title: string;
   readonly subtitle: string;
+  readonly isNew?: boolean;
   readonly icon: "gpu" | "create" | "hands" | "hands-free" | "objects" | "body-ar";
   readonly cards: readonly DiscoverCardSpec[];
 }
@@ -63,13 +65,14 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
     id: "gpu-live-signals",
     filterLabel: "GPU & OSC",
     title: "GPU Shaders & Live Signals",
-    subtitle: "Real-time WebGL2 shaders, binary field textures, 60 Hz CHOP oscilloscope & TouchDesigner OSC",
+    subtitle: "WebGL2 shaders, binary field textures, 60 Hz CHOP oscilloscope & TouchDesigner OSC",
+    isNew: true,
     icon: "gpu",
     cards: [
       {
         id: "discover-flow-particles",
         title: "Flow Particle Field",
-        description: "Wave your hands to swirl live WebGL2 optical-flow particles, curl vortices, and loom alerts.",
+        description: "Wave your hands to swirl live WebGL2 optical-flow particles and curl vortices.",
         gestureHint: "Wave & swirl · WebGL2 GPU",
         badge: "GPU",
         target: {
@@ -82,7 +85,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-depth-relief",
         title: "3D Depth Relief & .PLY",
-        description: "Drag to orbit a live WebGL2 3D depth relief mesh of your room and export a Blender/MeshLab .PLY cloud.",
+        description: "Drag to orbit a live WebGL2 3D depth relief mesh and export a .PLY point cloud.",
         gestureHint: "Drag to orbit · .PLY export",
         badge: "GPU",
         target: {
@@ -95,7 +98,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-relight-ar",
         title: "Real-Light AR & Cutout",
-        description: "Match virtual lighting to your room's Kelvin & direction with live WebGL2 depth occlusion and person cutout.",
+        description: "Match virtual lighting to your room's Kelvin & direction with live depth occlusion.",
         gestureHint: "Depth + Optics + Cutout",
         badge: "GPU",
         target: {
@@ -106,7 +109,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-scope-osc",
         title: "60Hz Oscilloscope & OSC",
-        description: "Watch live multi-channel CHOP waveforms with One-Euro/Slope filters and stream UDP OSC to TouchDesigner or Ableton.",
+        description: "Inspect live CHOP waveforms with One-Euro/Slope filters and stream UDP OSC.",
         gestureHint: "CHOP Scope · UDP :9000 OSC",
         badge: "OSC",
         target: {
@@ -118,15 +121,16 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   },
   {
     id: "create-zone-train",
-    filterLabel: "Zones & AI",
-    title: "Zones, Object Teaching & Custom AI",
-    subtitle: "Drop interactive zones & GPU gates in 1 click, teach custom props live, or train local Apple Silicon models",
+    filterLabel: "Training & Zones",
+    title: "Training, Zones & Object Teaching",
+    subtitle: "Drop interactive zones & GPU gates, teach props live, or train local Apple Silicon models",
+    isNew: true,
     icon: "create",
     cards: [
       {
         id: "discover-spatial-recipe",
         title: "Zones, Tripwires & GPU Gates",
-        description: "Drop a desk zone or counting tripwire in 1 click and wake heavy models only when a hand or object enters.",
+        description: "Drop a desk zone or tripwire in 1 click and wake heavy models only when triggered.",
         gestureHint: "Sandbox · 1-Click Presets",
         badge: "ZONES",
         target: {
@@ -137,8 +141,8 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-teach-object",
         title: "Teach Any Custom Object",
-        description: "Hold any real prop up to the camera, freeze & drag a box to detect it live, or bake a tiny web ONNX model.",
-        gestureHint: "Sandbox · Instant Visual Pack",
+        description: "Hold up any real prop, freeze & drag a box to detect it live, or bake a web ONNX model.",
+        gestureHint: "Sandbox · Visual Exemplars",
         badge: "TEACH",
         target: {
           kind: "workflow",
@@ -148,7 +152,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-train-custom",
         title: "Train Your Own AI Model",
-        description: "Train custom gestures, taught-object classifiers, or YOLO / CoreML ANE detectors locally on Apple Silicon.",
+        description: "Train custom gestures, taught-object classifiers, or YOLO / CoreML ANE detectors locally.",
         gestureHint: "Studies · Local ONNX Trainer",
         badge: "TRAIN",
         target: {
@@ -159,7 +163,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-sky-nav",
         title: "Sky Navigation (Select & Drag)",
-        description: "One-pinch star selection and smooth sky panning across 4 zoom tiers (1×–40×) with clear miss feedback.",
+        description: "One-pinch star selection and smooth sky panning across 4 zoom tiers (1×–40×).",
         gestureHint: "Pinch tap select · pinch drag pan",
         target: {
           kind: "stack",
@@ -190,7 +194,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-hands-pan-zoom",
         title: "Pan, Rotate & 2H Zoom",
-        description: "Drag beacons 1:1 with a pinch, spread two hands to zoom 1×–100×, and swipe away cards.",
+        description: "Drag beacons 1:1 with a pinch, spread two hands to zoom 1×–100×, and swipe cards.",
         gestureHint: "Pinch drag · 2H spread · swipe",
         target: {
           kind: "solo",
@@ -282,7 +286,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
   },
   {
     id: "objects-room",
-    filterLabel: "Objects",
+    filterLabel: "Objects & Room",
     title: "React to Objects & Room",
     subtitle: "Turn real desk items into sliders, object switches, depth buttons, or wave-to-swipe decks",
     icon: "objects",
@@ -326,7 +330,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-motion-swipe",
         title: "Wave & Loom Brake",
-        description: "Flip cards by waving left/right with pure optical flow and lunge forward to emergency brake.",
+        description: "Flip cards by waving left/right with pure optical flow and lunge forward to brake.",
         gestureHint: "Wave L/R · lunge brake",
         target: {
           kind: "solo",
@@ -383,7 +387,7 @@ export const DISCOVER_GROUPS: readonly DiscoverGroupSpec[] = [
       {
         id: "discover-projector-avatar",
         title: "Projector Full-Body Avatar",
-        description: "Full-body VRM avatar synced with room geometry and depth for projector wall installations.",
+        description: "Full-body VRM avatar synced with room geometry and depth for projector wall rigs.",
         gestureHint: "3D Body + Depth + Room",
         target: {
           kind: "stack",
@@ -533,10 +537,12 @@ export function GymDiscoverGallery({
 
   let readyCount = 0;
   let totalCount = 0;
+  let newCount = 0;
   const readyCards: DiscoverCardSpec[] = [];
   for (const grp of DISCOVER_GROUPS) {
     for (const card of grp.cards) {
       totalCount += 1;
+      if (grp.isNew) newCount += 1;
       if (resolveCard(card).ready) {
         readyCount += 1;
         readyCards.push(card);
@@ -547,13 +553,106 @@ export function GymDiscoverGallery({
   const visibleGroups =
     activeFilter === "all"
       ? DISCOVER_GROUPS
-      : DISCOVER_GROUPS.filter((g) => g.id === activeFilter);
+      : activeFilter === "new"
+        ? DISCOVER_GROUPS.filter((g) => Boolean(g.isNew))
+        : DISCOVER_GROUPS.filter((g) => g.id === activeFilter);
 
   const handleSurpriseMe = () => {
     const pool = readyCards.length > 0 ? readyCards : DISCOVER_GROUPS[0].cards;
     const pick = pool[Math.floor(Math.random() * pool.length)];
     if (pick) launchCard(pick);
   };
+
+  const renderGroupBlock = (group: DiscoverGroupSpec) => (
+    <div key={group.id} className="space-y-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <GroupIcon icon={group.icon} />
+          <h3 className="text-[12.5px] font-semibold text-[#e8e8e8]">{group.title}</h3>
+          {group.isNew && (
+            <span className="rounded-[3px] border border-[#ff7a2c]/45 bg-[#23201e] px-1.5 py-0.25 font-mono text-[9px] font-semibold text-[#ff7a2c]">
+              NEW
+            </span>
+          )}
+          <span className="font-mono text-[10px] text-[#666666]">{group.cards.length}</span>
+        </div>
+        <p className="text-[11px] text-[#777777]">{group.subtitle}</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {group.cards.map((card) => {
+          const status = resolveCard(card);
+          const isStack = card.target.kind === "stack";
+          return (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => launchCard(card)}
+              className="group flex flex-col justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-2.5 text-left transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
+            >
+              {/* Animated Mini Figure Preview */}
+              <div className="relative w-full">
+                <DiscoverCardFigure cardId={card.id} />
+                <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
+                  {card.badge && (
+                    <span className="inline-flex items-center rounded-[3px] border border-[#ff7a2c]/55 bg-[#1d1d1d]/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#ff7a2c] backdrop-blur-sm">
+                      {card.badge}
+                    </span>
+                  )}
+                  {isStack && (
+                    <span className="inline-flex items-center gap-1 rounded-[3px] border border-[#333333] bg-[#1d1d1d]/90 px-1.5 py-0.5 font-mono text-[9px] text-[#bbbbbb] backdrop-blur-sm">
+                      <Layers size={9} />
+                      Stack
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`pointer-events-none absolute top-2 right-2 inline-flex items-center gap-1 rounded-[3px] border border-[#2c2c2c] bg-[#1a1a1a]/90 px-1.5 py-0.5 font-mono text-[9.5px] backdrop-blur-sm ${
+                    status.ready ? "text-[#7ce2ad]" : "text-amber-200/85"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      status.ready ? "bg-[#32b877]" : "bg-amber-400"
+                    }`}
+                  />
+                  {status.badgeText}
+                </span>
+              </div>
+
+              {/* Card Title + Concise Copy */}
+              <div className="space-y-1 px-0.5">
+                <span className="block truncate text-[13px] font-semibold text-[#e8e8e8]">
+                  {card.title}
+                </span>
+                <p className="line-clamp-2 text-[11.5px] leading-relaxed text-[#aaaaaa]">
+                  {card.description}
+                </p>
+              </div>
+
+              {/* Footer */}
+              <div className="flex items-center justify-between gap-2 border-t border-[#2c2c2c] px-0.5 pt-2 text-[10.5px]">
+                <div className="flex min-w-0 items-center gap-1.5 truncate text-[#777777]">
+                  <span className="truncate font-medium text-[#bbbbbb]">{card.gestureHint}</span>
+                  <span className="text-[#555555]">·</span>
+                  <span className="truncate font-mono text-[10px] text-[#777777]">
+                    {status.engineLabel}
+                  </span>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[#888888] transition group-hover:text-[#ff7a2c]">
+                  Try
+                  <ArrowUpRight size={12} />
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const newVisibleGroups = visibleGroups.filter((g) => Boolean(g.isNew));
+  const coreVisibleGroups = visibleGroups.filter((g) => !g.isNew);
 
   return (
     <section
@@ -573,7 +672,7 @@ export function GymDiscoverGallery({
             </span>
           </div>
           <p className="mt-1 text-[12px] text-[#888888]">
-            Jump straight into WebGL2 GPU shaders, 60 Hz CHOP/OSC signals, spatial zones, instant object teaching, or hands-free controls.
+            Browse visual previews by category — see what&apos;s new in GPU shaders, OSC, zones &amp; local training, or jump into core perception.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -596,12 +695,8 @@ export function GymDiscoverGallery({
         </div>
       </div>
 
-      {/* Tactile Category Filter Pills */}
-      <div
-        role="tablist"
-        aria-label="Filter ideas"
-        className="flex flex-wrap items-center gap-1.5"
-      >
+      {/* Category Filter Bar: All | New (8) | Categories */}
+      <div role="tablist" aria-label="Filter ideas" className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           data-testid="discover-filter-all"
@@ -614,6 +709,24 @@ export function GymDiscoverGallery({
         >
           All ({totalCount})
         </button>
+        <button
+          type="button"
+          data-testid="discover-filter-new"
+          onClick={() => setActiveFilter("new")}
+          className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition ${
+            activeFilter === "new"
+              ? "border-[#ff7a2c] bg-[#ff7a2c] text-[#1d1d1d]"
+              : "border-[#ff7a2c]/45 bg-[#23201e] text-[#ff7a2c] hover:border-[#ff7a2c]"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              activeFilter === "new" ? "bg-[#1d1d1d]" : "bg-[#ff7a2c]"
+            }`}
+          />
+          New ({newCount})
+        </button>
+        <span className="mx-0.5 h-4 w-px bg-[#333333]" aria-hidden="true" />
         {DISCOVER_GROUPS.map((g) => (
           <button
             key={g.id}
@@ -631,86 +744,31 @@ export function GymDiscoverGallery({
         ))}
       </div>
 
-      {/* Sections */}
-      <div className="space-y-5">
-        {visibleGroups.map((group) => (
-          <div key={group.id} className="space-y-2.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <GroupIcon icon={group.icon} />
-                <h3 className="text-[12.5px] font-semibold text-[#e8e8e8]">{group.title}</h3>
+      {/* Clearly Separated "New" vs "Core Perception" Sections */}
+      <div className="space-y-6">
+        {newVisibleGroups.length > 0 && (
+          <div className="space-y-5">
+            {activeFilter === "all" && (
+              <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#ff7a2c]">
+                <span>New · GPU Shaders, Zones &amp; Local Training</span>
+                <span className="h-px flex-1 bg-[#ff7a2c]/25" />
               </div>
-              <p className="text-[11px] text-[#777777]">{group.subtitle}</p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {group.cards.map((card) => {
-                const status = resolveCard(card);
-                const isStack = card.target.kind === "stack";
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    onClick={() => launchCard(card)}
-                    className="group flex flex-col justify-between gap-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3.5 text-left transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-[13px] font-semibold text-[#e8e8e8]">
-                            {card.title}
-                          </span>
-                          {card.badge && (
-                            <span className="inline-flex shrink-0 items-center rounded-[3px] border border-[#ff7a2c]/45 bg-[#23201e] px-1.5 py-0.25 font-mono text-[9px] font-semibold text-[#ff7a2c]">
-                              {card.badge}
-                            </span>
-                          )}
-                          {isStack && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[#333333] bg-[#272727] px-1.5 py-0.25 font-mono text-[9px] text-[#aaaaaa]">
-                              <Layers size={9} />
-                              Stack
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 font-mono text-[10px] ${
-                            status.ready ? "text-[#7ce2ad]" : "text-amber-200/85"
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              status.ready ? "bg-[#32b877]" : "bg-amber-400"
-                            }`}
-                          />
-                          {status.badgeText}
-                        </span>
-                      </div>
-                      <p className="text-[11.5px] leading-relaxed text-[#aaaaaa]">
-                        {card.description}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-[#2c2c2c] pt-2 text-[10.5px]">
-                      <div className="flex min-w-0 items-center gap-1.5 truncate text-[#777777]">
-                        <span className="truncate font-medium text-[#bbbbbb]">
-                          {card.gestureHint}
-                        </span>
-                        <span className="text-[#555555]">·</span>
-                        <span className="truncate font-mono text-[10px] text-[#777777]">
-                          {status.engineLabel}
-                        </span>
-                      </div>
-                      <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[#888888] transition group-hover:text-[#ff7a2c]">
-                        Try
-                        <ArrowUpRight size={12} />
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            )}
+            {newVisibleGroups.map(renderGroupBlock)}
           </div>
-        ))}
+        )}
+
+        {coreVisibleGroups.length > 0 && (
+          <div className="space-y-5">
+            {activeFilter === "all" && newVisibleGroups.length > 0 && (
+              <div className="flex items-center gap-2 pt-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#777777]">
+                <span>Core Perception Categories</span>
+                <span className="h-px flex-1 bg-[#333333]" />
+              </div>
+            )}
+            {coreVisibleGroups.map(renderGroupBlock)}
+          </div>
+        )}
       </div>
     </section>
   );
