@@ -3,6 +3,7 @@ import { getAllDimensions } from "../core/registry";
 import {
   buildGymDeepLinkSearch,
   buildGymDeepLinkUrl,
+  buildStudioTabSearch,
   parseGymDeepLink,
 } from "./gym-deep-link";
 
@@ -135,5 +136,27 @@ describe("Gym deep links (parseGymDeepLink & buildGymDeepLinkSearch)", () => {
     expect(sq.get("stack")).toBe("depth-creative");
     expect(sq.get("scenario")).toBe("stack-sun-orb");
     expect(sq.get("backdrop")).toBe("ar-camera");
+  });
+
+  it("clears stale Gym params on non-Gym tab switches while preserving service, project, and study params", () => {
+    const dirtyGym =
+      "?service=http%3A%2F%2F127.0.0.1%3A8780&project=desk-magic&tab=gym&stack=sky-navigation&workbench=scope";
+
+    const homeSearch = buildStudioTabSearch(dirtyGym, "home");
+    const hq = new URLSearchParams(homeSearch);
+    expect(hq.get("tab")).toBeNull();
+    expect(hq.get("stack")).toBeNull();
+    expect(hq.get("workbench")).toBeNull();
+    expect(hq.get("service")).toBe("http://127.0.0.1:8780");
+    expect(hq.get("project")).toBe("desk-magic");
+
+    const trainSearch = buildStudioTabSearch(dirtyGym, "train");
+    const tq = new URLSearchParams(trainSearch);
+    expect(tq.get("tab")).toBe("train");
+    expect(tq.get("stack")).toBeNull();
+    expect(tq.get("project")).toBe("desk-magic");
+
+    const studiesSearch = buildStudioTabSearch(dirtyGym, "datasets");
+    expect(new URLSearchParams(studiesSearch).get("tab")).toBe("studies");
   });
 });

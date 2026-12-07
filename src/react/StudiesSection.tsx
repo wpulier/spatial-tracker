@@ -23,24 +23,24 @@ import {
 } from "./datasets/studies-api";
 
 const READINESS_STYLE: Record<StudyReadinessState, string> = {
-  "needs-context": "bg-rose-500/12 text-rose-300",
-  ready: "bg-emerald-500/12 text-emerald-300",
-  "needs-baseline": "bg-sky-500/12 text-sky-300",
-  "needs-gold": "bg-amber-500/12 text-amber-300",
-  empty: "bg-white/[0.06] text-white/55",
+  "needs-context": "border border-rose-400/35 bg-rose-500/12 text-rose-200",
+  ready: "border border-[#32b877]/40 bg-[#32b877]/12 text-[#7ce2ad]",
+  "needs-baseline": "border border-[#ff7a2c]/40 bg-[#23201e] text-[#ff7a2c]",
+  "needs-gold": "border border-amber-400/35 bg-amber-500/12 text-amber-200",
+  empty: "border border-[#333333] bg-[#202020] text-[#888888]",
 };
 
 const CHIP_STYLE: Record<StudyClipChip, string> = {
-  GOLD: "border-emerald-400/40 text-emerald-300",
-  LABELLING: "border-amber-400/40 text-amber-300",
-  RAW: "border-white/20 text-white/55",
+  GOLD: "border-[#32b877]/45 text-[#7ce2ad]",
+  LABELLING: "border-amber-400/40 text-amber-200",
+  RAW: "border-[#333333] text-[#888888]",
   INVALID: "border-rose-400/45 text-rose-300",
 };
 
 const inputCls =
-  "rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12.5px] text-white outline-none placeholder:text-white/30 focus:border-white/25";
+  "rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2.5 py-1.5 text-[12px] text-[#e8e8e8] outline-none placeholder:text-[#666666] focus:border-[#ff7a2c]";
 const buttonCls =
-  "inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-white/85 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1.5 text-[11.5px] font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function readinessOf(s: StudySummary): { state: StudyReadinessState; label: string } {
   if (s.readiness) return { state: s.readiness.state, label: s.readiness.label };
@@ -171,9 +171,9 @@ function NewStudyForm({
   };
 
   return (
-    <div className="space-y-2.5 rounded-[20px] border border-white/[0.08] bg-white/[0.025] p-4">
-      <div className="text-[13px] font-medium text-white">New study</div>
-      {defaults?.note && <div className="text-[11.5px] text-white/50">{defaults.note}</div>}
+    <div className="space-y-2.5 rounded-[6px] border border-[#333333] bg-[#202020] p-3.5">
+      <div className="text-[12.5px] font-semibold text-[#e8e8e8]">New study</div>
+      {defaults?.note && <div className="text-[11px] text-[#888888]">{defaults.note}</div>}
       <div className="grid gap-2 sm:grid-cols-2">
         <input aria-label="Study title" placeholder="Title, e.g. Two hands, one cursor" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
         <input aria-label="Screen" placeholder="Screen, e.g. motor" value={surface} onChange={(e) => setSurface(e.target.value)} className={inputCls} />
@@ -254,11 +254,11 @@ export function StudiesSection({
       </div>
 
       {!tracker.serviceConnected ? (
-        <div className="rounded-[20px] border border-white/[0.08] bg-white/[0.025] px-4 py-3.5 text-[12px] text-white/45">
+        <div className="rounded-[6px] border border-[#333333] bg-[#202020] px-3.5 py-3 text-[12px] text-[#888888]">
           Start the hub to see this project's studies.
         </div>
       ) : studies === "unsupported" ? (
-        <div className="rounded-[20px] border border-white/[0.08] bg-white/[0.025] px-4 py-3.5 text-[12px] text-white/45">
+        <div className="rounded-[6px] border border-[#333333] bg-[#202020] px-3.5 py-3 text-[12px] text-[#888888]">
           This hub predates QA studies. Restart it on a newer spatial-tracker build.
         </div>
       ) : (
@@ -276,10 +276,10 @@ export function StudiesSection({
               }}
             />
           )}
-          <div className="divide-y divide-white/[0.06] overflow-hidden rounded-[20px] border border-white/[0.08] bg-white/[0.025]">
-            {studies === null && <div className="px-4 py-3.5 text-[12px] text-white/40">Loading studies…</div>}
+          <div className="divide-y divide-[#2c2c2c] overflow-hidden rounded-[6px] border border-[#333333] bg-[#202020]">
+            {studies === null && <div className="px-3.5 py-3 text-[12px] text-[#777777]">Loading studies…</div>}
             {Array.isArray(studies) && list.length === 0 && (
-              <div className="px-4 py-3.5 text-[12px] text-white/45">No studies yet. Create one, or record into one from the app.</div>
+              <div className="px-3.5 py-3 text-[12px] text-[#888888]">No studies yet. Create one, or record into one from the app.</div>
             )}
             {list.map((s) => {
               const r = readinessOf(s);
@@ -288,80 +288,80 @@ export function StudiesSection({
               const isOpen = open === `${s.surface}/${s.id}`;
               return (
                 <div key={`${s.surface}/${s.id}`} data-testid={`study-row-${s.id}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                     <button
                       type="button"
                       onClick={() => setOpen(isOpen ? null : `${s.surface}/${s.id}`)}
                       className="min-w-0 flex-1 text-left"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13.5px] font-medium text-white">{s.title || s.id}</span>
-                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${READINESS_STYLE[r.state]}`}>{r.label}</span>
-                        <span className="text-[11px] text-white/35">{s.surface}</span>
+                        <span className="text-[13px] font-semibold text-[#e8e8e8]">{s.title || s.id}</span>
+                        <span className={`rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-medium ${READINESS_STYLE[r.state]}`}>{r.label}</span>
+                        <span className="font-mono text-[10px] text-[#777777]">{s.surface}</span>
                       </div>
-                      <div className="mt-0.5 line-clamp-2 text-[11.5px] text-white/45">{s.question}</div>
-                      <div className="mt-1 text-[11.5px] text-white/55">
+                      <div className="mt-0.5 line-clamp-2 text-[11.5px] text-[#888888]">{s.question}</div>
+                      <div className="mt-1 font-mono text-[10.5px] text-[#aaaaaa]">
                         {s.counts.VALID} gold · {raw} not gold yet{s.counts.INVALID ? ` · ${s.counts.INVALID} invalid` : ""}
                         {grades ? ` · ${grades}` : ""}
                         {s.openRequests.length ? ` · ${s.openRequests.length} footage request(s) open` : ""}
                       </div>
                     </button>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {rowExtra?.(s)}
                       <a
                         href={studyPageUrl(tracker.serviceUrl, s)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3.5 text-[12px] font-semibold text-[#07090F]"
+                        className="inline-flex h-7 items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 text-[11px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
                       >
-                        Open <ExternalLink size={12} />
+                        Open <ExternalLink size={11} />
                       </a>
                       <button
                         type="button"
                         aria-label={isOpen ? "Hide footage" : "Show footage"}
                         onClick={() => setOpen(isOpen ? null : `${s.surface}/${s.id}`)}
-                        className="rounded-full p-1.5 text-white/50 hover:bg-white/[0.06] hover:text-white"
+                        className="rounded-[4px] p-1 text-[#888888] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
                       >
                         <ChevronDown size={15} className={isOpen ? "rotate-180 transition" : "transition"} />
                       </button>
                     </div>
                   </div>
                   {isOpen && (
-                    <div className="space-y-3 px-4 pb-4">
-                      {s.readiness?.next && <div className="text-[11.5px] text-white/55">Next: {s.readiness.next}</div>}
+                    <div className="space-y-3 border-t border-[#2c2c2c] bg-[#1c1c1c] px-3.5 py-3">
+                      {s.readiness?.next && <div className="text-[11.5px] text-[#bbbbbb]">Next: {s.readiness.next}</div>}
                       {(s.arena || []).length > 0 && (
-                        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2" data-testid={`study-arena-${s.id}`}>
-                          <div className="mb-1 text-[11.5px] font-medium text-white/70">
+                        <div className="rounded-[4px] border border-[#333333] bg-[#202020] px-3 py-2" data-testid={`study-arena-${s.id}`}>
+                          <div className="mb-1 text-[11px] font-semibold text-[#dddddd]">
                             {s.readiness?.arenaReady ? "A good arena for QA" : "Not a good arena for QA yet"}
                           </div>
                           {(s.arena || []).map((i) => (
-                            <div key={i.id} className="flex gap-2 text-[11.5px]">
-                              <span className={i.ok ? "text-emerald-300" : i.required ? "text-rose-300" : "text-amber-300"}>{i.ok ? "✓" : i.required ? "✗" : "!"}</span>
-                              <span className={i.ok ? "text-white/55" : "text-white/80"}>
+                            <div key={i.id} className="flex gap-2 text-[11px]">
+                              <span className={i.ok ? "text-[#32b877]" : i.required ? "text-rose-300" : "text-amber-300"}>{i.ok ? "✓" : i.required ? "✗" : "!"}</span>
+                              <span className={i.ok ? "text-[#888888]" : "text-[#dddddd]"}>
                                 {i.label}
-                                {!i.ok && i.next ? <span className="text-white/45"> · {i.next}</span> : null}
+                                {!i.ok && i.next ? <span className="text-[#777777]"> · {i.next}</span> : null}
                               </span>
                             </div>
                           ))}
                         </div>
                       )}
                       <div className="space-y-1.5">
-                        {(s.clips || []).length === 0 && <div className="text-[11.5px] text-white/40">No footage in this study yet.</div>}
+                        {(s.clips || []).length === 0 && <div className="text-[11.5px] text-[#777777]">No footage in this study yet.</div>}
                         {(s.clips || []).map((c) => (
-                          <div key={c.id} className="flex flex-wrap items-center gap-2 text-[12px]">
-                            <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${CHIP_STYLE[c.chip]}`}>{c.chip}</span>
-                            <span className="min-w-0 truncate text-white/80">{c.title}</span>
-                            {c.asRecordedGrade && <span className="text-white/45">as recorded {c.asRecordedGrade}</span>}
+                          <div key={c.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                            <span className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${CHIP_STYLE[c.chip]}`}>{c.chip}</span>
+                            <span className="min-w-0 truncate text-[#dddddd]">{c.title}</span>
+                            {c.asRecordedGrade && <span className="font-mono text-[10.5px] text-[#888888]">as recorded {c.asRecordedGrade}</span>}
                             {(c.contextMissing || []).length > 0 && (
-                              <span className="text-[11px] text-rose-300/90">not said: {(c.contextMissing || []).map((k) => (k === "goal" ? "what you were trying" : "what felt wrong")).join(", ")}</span>
+                              <span className="text-[10.5px] text-rose-300/90">not said: {(c.contextMissing || []).map((k) => (k === "goal" ? "what you were trying" : "what felt wrong")).join(", ")}</span>
                             )}
-                            <span className="ml-auto flex gap-3 text-[11.5px]">
+                            <span className="ml-auto flex gap-3 font-mono text-[10.5px]">
                               {c.chip !== "GOLD" && c.chip !== "INVALID" && (
-                                <a className="text-sky-300/90 hover:text-sky-200" href={clipPageUrl(tracker.serviceUrl, c.id).replace(/\/page$/, "/label")} target="_blank" rel="noreferrer">
+                                <a className="text-[#ff7a2c] hover:underline" href={clipPageUrl(tracker.serviceUrl, c.id).replace(/\/page$/, "/label")} target="_blank" rel="noreferrer">
                                   Label
                                 </a>
                               )}
-                              <a className="text-white/55 hover:text-white" href={clipPageUrl(tracker.serviceUrl, c.id)} target="_blank" rel="noreferrer">
+                              <a className="text-[#aaaaaa] hover:text-[#e8e8e8]" href={clipPageUrl(tracker.serviceUrl, c.id)} target="_blank" rel="noreferrer">
                                 Review
                               </a>
                             </span>

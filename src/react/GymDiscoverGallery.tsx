@@ -409,11 +409,44 @@ export interface GymDiscoverGalleryProps {
   onClose: () => void;
 }
 
-interface ResolvedCardReadiness {
+export interface ResolvedCardReadiness {
   ready: boolean;
   badgeText: string;
   engineLabel: string;
   preferredModelId: string | null;
+}
+
+/** Curated 8 showstopper cards featured on the Home Launchpad ("Try Right Now"). */
+export const CURATED_HOME_CARD_IDS: readonly string[] = [
+  "discover-flow-particles",
+  "discover-ar-tabletop",
+  "discover-teach-object",
+  "discover-depth-relief",
+  "discover-spatial-recipe",
+  "discover-scope-osc",
+  "discover-sky-nav",
+  "discover-depth-poke",
+];
+
+/** Ordered playlist of live Gym toys cycled by "Next Toy →" in Focus Playground Mode. */
+export const CURATED_GYM_PLAYLIST_IDS: readonly string[] = [
+  "discover-flow-particles",
+  "discover-ar-tabletop",
+  "discover-depth-relief",
+  "discover-sky-nav",
+  "discover-depth-poke",
+  "discover-object-slider",
+  "discover-hands-chords",
+  "discover-head-steer",
+  "discover-pose-avatar",
+];
+
+export function findDiscoverCardById(cardId: string): DiscoverCardSpec | null {
+  for (const grp of DISCOVER_GROUPS) {
+    const found = grp.cards.find((c) => c.id === cardId);
+    if (found) return found;
+  }
+  return null;
 }
 
 function resolveSoloCardReadiness(
@@ -459,6 +492,53 @@ function resolveSoloCardReadiness(
   };
 }
 
+export function resolveDiscoverCardReadiness(
+  card: DiscoverCardSpec,
+  ctx: {
+    engines: readonly RouterEngineDescriptor[];
+    categoryDefaults: Partial<Record<CategoryId, string>>;
+    stacks: ReadonlyArray<{ id: string; categories: readonly CategoryId[] }>;
+    serviceConnected: boolean;
+  },
+): ResolvedCardReadiness {
+  if (card.target.kind === "workflow") {
+    const needsHub = card.target.workflow === "teach-object" || card.target.workflow === "train-model";
+    const ready = !needsHub || ctx.serviceConnected;
+    return {
+      ready,
+      badgeText: ready ? "Ready now" : "Needs Hub (:8770)",
+      engineLabel:
+        card.target.workflow === "spatial-recipe"
+          ? "Sandbox Recipe"
+          : card.target.workflow === "scope-osc"
+            ? "60Hz CHOP + OSC"
+            : card.target.workflow === "teach-object"
+              ? "YOLOE / Few-Shot"
+              : "Apple Silicon Trainer",
+      preferredModelId: null,
+    };
+  }
+  if (card.target.kind === "solo") {
+    return resolveSoloCardReadiness(
+      card.target,
+      ctx.engines,
+      ctx.categoryDefaults[card.target.categoryId],
+    );
+  }
+  const stackId = card.target.stackId;
+  const stack = ctx.stacks.find((s) => s.id === stackId);
+  const cats = stack?.categories ?? [];
+  const allReady =
+    cats.length > 0 &&
+    cats.every((catId) => getModelsForCategory(catId, ctx.engines).some((m) => m.available));
+  return {
+    ready: allReady,
+    badgeText: allReady ? "Ready now" : "Not live (:8770)",
+    engineLabel: stack ? `${stack.categories.length}-model Stack` : "Multi-model Stack",
+    preferredModelId: null,
+  };
+}
+
 function GroupIcon({ icon }: { icon: DiscoverGroupSpec["icon"] }) {
   switch (icon) {
     case "gpu":
@@ -485,44 +565,13 @@ export function GymDiscoverGallery({
   const tracker = useSpatialTracker();
   const [activeFilter, setActiveFilter] = useState<string>("all");
 
-  const resolveCard = (card: DiscoverCardSpec): ResolvedCardReadiness => {
-    if (card.target.kind === "workflow") {
-      const needsHub = card.target.workflow === "teach-object" || card.target.workflow === "train-model";
-      const ready = !needsHub || tracker.serviceConnected;
-      return {
-        ready,
-        badgeText: ready ? "Ready now" : "Needs Hub (:8770)",
-        engineLabel:
-          card.target.workflow === "spatial-recipe"
-            ? "Sandbox Recipe"
-            : card.target.workflow === "scope-osc"
-              ? "60Hz CHOP + OSC"
-              : card.target.workflow === "teach-object"
-                ? "YOLOE / Few-Shot"
-                : "Apple Silicon Trainer",
-        preferredModelId: null,
-      };
-    }
-    if (card.target.kind === "solo") {
-      return resolveSoloCardReadiness(
-        card.target,
-        tracker.engines,
-        tracker.defaults.categoryDefaults[card.target.categoryId],
-      );
-    }
-    const stackId = card.target.stackId;
-    const stack = tracker.defaults.stacks.find((s) => s.id === stackId);
-    const cats = stack?.categories ?? [];
-    const allReady =
-      cats.length > 0 &&
-      cats.every((catId) => getModelsForCategory(catId, tracker.engines).some((m) => m.available));
-    return {
-      ready: allReady,
-      badgeText: allReady ? "Ready now" : "Not live (:8770)",
-      engineLabel: stack ? `${stack.categories.length}-model Stack` : "Multi-model Stack",
-      preferredModelId: null,
-    };
-  };
+  const resolveCard = (card: DiscoverCardSpec): ResolvedCardReadiness =>
+    resolveDiscoverCardReadiness(card, {
+      engines: tracker.engines,
+      categoryDefaults: tracker.defaults.categoryDefaults,
+      stacks: tracker.defaults.stacks,
+      serviceConnected: tracker.serviceConnected,
+    });
 
   const launchCard = (card: DiscoverCardSpec) => {
     const status = resolveCard(card);

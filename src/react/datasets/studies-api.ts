@@ -200,6 +200,10 @@ export async function fetchStudyRecord(serviceUrl: string, ref: string): Promise
 export interface StudyRecord {
   study: { projectId: string; surface: string; id: string; title?: string; question: string; defaultsTarget?: Record<string, string> | null };
   feel?: { pains?: { id: string; text: string }[] } | null;
+  readiness?: StudyReadiness;
+  counts?: { VALID: number; INCOMPLETE: number; INVALID: number };
+  win?: { status?: string; plain?: string } | null;
+  experiments?: Array<{ id?: string; at?: string; summary?: string; withdrawn?: unknown }>;
   requests: (FootageRequest & { state: string })[];
   clips: { id: string; title: string; status: { status: string; goldBy?: string | null }; context?: { feelsWrong?: string | null } | null }[];
   loop?: LoopStep[];

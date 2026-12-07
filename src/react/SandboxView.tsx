@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cpu,
   Crosshair,
   FolderPlus,
   GitCompareArrows,
@@ -22,6 +23,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Waves,
+  X,
 } from "lucide-react";
 import {
   CATEGORY_GROUPS,
@@ -29,7 +31,7 @@ import {
   getModelsForCategory,
 } from "../core/registry";
 import { createEmptySpatialRecipe } from "../core/spatial-recipe";
-import type { CategoryId, SpatialLayerVisibility } from "../protocol";
+import type { CategoryId, CustomCategoryOutput, SpatialLayerVisibility } from "../protocol";
 import { findDownloadSpecForModel } from "../runtime/model-loading-presenter";
 import { ActiveGesturePill } from "./ActiveGesturePill";
 import type { ForkToProjectSeed } from "./ForkToProjectModal";
@@ -48,6 +50,7 @@ import { ServingTuneDrawer } from "./ServingTuneDrawer";
 import { SessionDirtyBar } from "./SessionDirtyBar";
 import { SignalOscilloscopePanel } from "./SignalOscilloscopePanel";
 import { SpatialOverlayCanvas, type SpatialOverlayCaptureRefs } from "./SpatialOverlayCanvas";
+import type { TrainGearTab } from "./TrainStudioPanel";
 import { ZoneDrawOverlay } from "./ZoneDrawOverlay";
 import { SessionRecordControl } from "./datasets/SessionRecordControl";
 
@@ -65,7 +68,7 @@ export interface SandboxViewProps {
   onOpenHardwareModal: () => void;
   onOpenDataset?: (datasetId: string) => void;
   onForkToProject?: (seed: ForkToProjectSeed) => void;
-  onOpenTrainingStudio?: () => void;
+  onOpenTrainingStudio?: (gear?: TrainGearTab) => void;
 }
 
 const LAYER_TOGGLES: ReadonlyArray<{ key: keyof SpatialLayerVisibility; label: string }> = [
@@ -237,6 +240,24 @@ export function SandboxView({
   ).length;
 
   const hasEnabled = (id: CategoryId) => Boolean(tracker.config.router[id]?.enabled);
+
+  // Active custom temporal sidecars (enabled via `custom-temporal:*` modelParams) + throttled live scores
+  const activeTemporalSidecars = Object.entries(tracker.config.calibration.modelParams ?? {})
+    .filter(([id, params]) => id.startsWith("custom-temporal:") && params?.enabled)
+    .map(([id]) => id);
+  const [liveCustomOutputs, setLiveCustomOutputs] = useState<
+    Record<string, CustomCategoryOutput>
+  >({});
+  useEffect(() => {
+    if (activeTemporalSidecars.length === 0) return;
+    let lastPaint = 0;
+    return tracker.channel.subscribe((frame) => {
+      const now = performance.now();
+      if (now - lastPaint < 120) return;
+      lastPaint = now;
+      if (frame.customOutputs) setLiveCustomOutputs(frame.customOutputs);
+    });
+  }, [activeTemporalSidecars.length, tracker.channel]);
 
   const handleRowActivate = (catId: CategoryId, currentlyEnabled: boolean) => {
     if (effectiveStackMode === "solo") {
@@ -638,6 +659,57 @@ export function SandboxView({
           )}
         </div>
 
+        {/* Active Custom Gestures (Temporal ONNX Sidecars) */}
+        {activeTemporalSidecars.length > 0 && (
+          <div
+            data-testid="sandbox-temporal-sidecars"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#ff7a2c]/35 bg-[#23201e] px-3 py-2 text-[11px]"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-[#ff7a2c]">
+                <Cpu size={11} />
+                Active Custom Gestures
+              </span>
+              {activeTemporalSidecars.map((modelId) => {
+                const live = liveCustomOutputs[modelId];
+                const shortName = modelId.split(":").slice(-1)[0] || modelId;
+                return (
+                  <span
+                    key={modelId}
+                    className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-0.5 font-mono text-[10px] text-[#e8e8e8]"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#32b877]" />
+                    <span>{shortName}</span>
+                    {live?.label && (
+                      <span className="text-[#7ce2ad]">
+                        · {live.label}
+                        {typeof live.scalar === "number" ? ` ${Math.round(live.scalar * 100)}%` : ""}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Disable ${shortName}`}
+                      onClick={() => tracker.updateSessionModelParams(modelId, { enabled: false })}
+                      className="ml-0.5 text-[#888888] hover:text-[#e8e8e8]"
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+            {onOpenTrainingStudio && (
+              <button
+                type="button"
+                onClick={() => onOpenTrainingStudio("gear1-temporal")}
+                className="font-mono text-[10px] text-[#ff7a2c] hover:underline"
+              >
+                Open Train →
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Declarative Spatial Recipe Collapsible Drawer (Collapsed by default, auto-opens on launch intent) */}
         <RecipeFlowPanel
           key={recipeDefaultOpen ? "recipe-open" : "recipe-closed"}
@@ -721,8 +793,11 @@ export function SandboxView({
                     cameraRunning={tracker.running}
                     teaching={teachingExemplar}
                     pack={exemplarPack}
+                    trainerEvent={tracker.latestTrainerEvent}
                     onPackChange={setExemplarPack}
-                    onOpenTrainingStudio={onOpenTrainingStudio}
+                    onOpenTrainingStudio={
+                      onOpenTrainingStudio ? () => onOpenTrainingStudio("gear2-fewshot") : undefined
+                    }
                     onToggleTeach={() => {
                       setDrawingZones(false);
                       if (!isOpenVocabModel && preferredYoloeId) {

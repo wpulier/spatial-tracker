@@ -9,6 +9,7 @@ import {
   Film,
   FlaskConical,
   GitCompareArrows,
+  Home,
   Play,
   Plug,
   QrCode,
@@ -26,7 +27,15 @@ import type { TrackerSourceKind } from "../protocol";
 import { BlackmagicConnectCard } from "./BlackmagicConnectCard";
 import { useSpatialTracker } from "./provider";
 
-export type StudioTabId = "gym" | "sandbox" | "compare" | "datasets" | "defaults" | "powering";
+export type StudioTabId =
+  | "home"
+  | "gym"
+  | "sandbox"
+  | "train"
+  | "compare"
+  | "datasets"
+  | "defaults"
+  | "powering";
 
 export interface StudioTopBarProps {
   activeTab: StudioTabId;
@@ -39,13 +48,22 @@ export interface StudioTopBarProps {
   onSelectProjectContext?: (projectId: string | null) => void;
 }
 
-const NAV_TABS: ReadonlyArray<{
+const PRIMARY_NAV_TABS: ReadonlyArray<{
   id: StudioTabId;
   label: string;
   icon: typeof Sparkles;
 }> = [
+  { id: "home", label: "Home", icon: Home },
   { id: "gym", label: "Gym", icon: Sparkles },
   { id: "sandbox", label: "Sandbox", icon: FlaskConical },
+  { id: "train", label: "Train", icon: Cpu },
+];
+
+const SECONDARY_NAV_TABS: ReadonlyArray<{
+  id: StudioTabId;
+  label: string;
+  icon: typeof Sparkles;
+}> = [
   { id: "compare", label: "Compare", icon: GitCompareArrows },
   { id: "datasets", label: "Studies", icon: Database },
   { id: "defaults", label: "Defaults", icon: Star },
@@ -156,12 +174,18 @@ export function StudioTopBar({
   return (
     <header className="sticky top-0 z-40 h-[48px] border-b border-[#2c2c2c] bg-[#1d1d1d]">
       <div className="mx-auto flex h-full max-w-[1680px] items-center justify-between gap-3 px-3">
-        {/* Left: Calm Brand + Project Context Switcher */}
+        {/* Left: Calm Brand (clicks Home) + Project Context Switcher */}
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex items-center gap-1.5 whitespace-nowrap text-[#e8e8e8]">
+          <button
+            type="button"
+            data-testid="studio-brand-home-btn"
+            onClick={() => onChangeTab("home")}
+            className="flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-1 py-0.5 text-[#e8e8e8] transition hover:text-[#ff7a2c]"
+            title="Go to Home Launchpad"
+          >
             <ScanLine size={13} className="shrink-0 text-[#aaaaaa]" />
             <span className="text-[12px] font-semibold tracking-tight">Spatial Tracker</span>
-          </div>
+          </button>
 
           {onSelectProjectContext && (
             <>
@@ -256,12 +280,42 @@ export function StudioTopBar({
           )}
         </div>
 
-        {/* Center: Clean Borderless Nav Tabs with Tangerine Active Underline */}
+        {/* Center: Clean Borderless Nav Tabs (Play & Build | Lab & Apps) */}
         <nav
           aria-label="Spatial Tracker workspace"
-          className="flex h-full items-stretch gap-1"
+          className="flex h-full items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {NAV_TABS.map((tab) => {
+          {PRIMARY_NAV_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => onChangeTab(tab.id)}
+                className={`relative inline-flex items-center gap-1.5 px-2.5 text-[11.5px] transition whitespace-nowrap ${
+                  active
+                    ? "font-semibold text-[#e8e8e8]"
+                    : "text-[#888888] hover:text-[#e8e8e8]"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute right-2 bottom-0 left-2 h-[2px] bg-[#ff7a2c] transition-opacity ${
+                    active ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              </button>
+            );
+          })}
+
+          <span
+            aria-hidden="true"
+            className="mx-1.5 h-4 w-px self-center bg-[#333333]"
+          />
+
+          {SECONDARY_NAV_TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button

@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Loader2,
   Play,
+  Plus,
   Rocket,
   ShieldCheck,
   Sparkles,
@@ -23,16 +24,18 @@ import type { TemporalFeatureProfile } from "../core/temporal-features";
 import type { ExemplarPackResponse } from "./ExemplarTeachOverlay";
 import { useSpatialTracker } from "./provider";
 
+export type TrainGearTab = "gear1-temporal" | "gear2-fewshot" | "gear3-detector";
+
 export interface TrainStudioPanelProps {
   serviceUrl: string;
   projectId: string;
-  surface: string;
-  studyId: string;
-  onTestInSandbox?: (modelId?: string, kind?: string) => void;
+  surface?: string | null;
+  studyId?: string | null;
+  initialGear?: TrainGearTab;
+  onCreateStudy?: () => void;
+  onTestInSandbox?: (modelId?: string, kind?: string, featureProfile?: string) => void;
   onOpenTeachInSandbox?: (projectId: string) => void;
 }
-
-type TrainGearTab = "gear1-temporal" | "gear2-fewshot" | "gear3-detector";
 
 interface SplitPreview {
   trainClipIds: string[];
@@ -91,6 +94,8 @@ interface TrainerJobSummary {
   error?: string | null;
   result?: {
     modelId?: string;
+    kind?: string;
+    featureProfile?: string;
     sizeBytes?: number;
     promotable?: boolean;
     metrics?: {
@@ -98,6 +103,7 @@ interface TrainerJobSummary {
       evalAccuracy?: number;
       map50?: number;
       msPerFrame?: number;
+      accuracy?: number;
       durationSec?: number;
     };
   } | null;
@@ -115,6 +121,8 @@ interface CustomModelRecord {
   classes?: string[];
   promotable?: boolean;
   promotableBlockers?: string[];
+  coremlPath?: string | null;
+  aneCoremlAvailable?: boolean;
   metrics?: {
     evalMacroF1?: number;
     evalAccuracy?: number;
@@ -177,21 +185,30 @@ function modelKindLabel(kind: string): string {
 export function TrainStudioPanel({
   serviceUrl,
   projectId,
-  surface,
-  studyId,
+  surface = null,
+  studyId = null,
+  initialGear,
+  onCreateStudy,
   onTestInSandbox,
   onOpenTeachInSandbox,
 }: TrainStudioPanelProps) {
   const tracker = useSpatialTracker();
   const base = serviceUrl.replace(/\/+$/, "");
+  const hasStudy = Boolean(surface && studyId);
 
-  const [gear, setGear] = useState<TrainGearTab>("gear1-temporal");
+  const [gear, setGear] = useState<TrainGearTab>(
+    () => initialGear ?? (hasStudy ? "gear1-temporal" : "gear2-fewshot"),
+  );
   const [split, setSplit] = useState<SplitPreview | null>(null);
   const [splitError, setSplitError] = useState<string | null>(null);
   const [boxesSummary, setBoxesSummary] = useState<BoxesSummaryResponse | null>(null);
   const [exemplarPack, setExemplarPack] = useState<ExemplarPackResponse | null>(null);
   const [engines, setEngines] = useState<DetectorEngineOption[]>([]);
-  const [modelName, setModelName] = useState(`${projectId}-${studyId}`);
+  const [coremlExportAvailable, setCoremlExportAvailable] = useState(false);
+  const [nativeAneWorkerReady, setNativeAneWorkerReady] = useState(false);
+  const [modelName, setModelName] = useState(
+    studyId ? `${projectId}-${studyId}` : `${projectId}-objects`,
+  );
   const [featureProfile, setFeatureProfile] = useState<TemporalFeatureProfile>("hand-v1");
   const [detectorEngine, setDetectorEngine] = useState("yolo26n");
   const [epochs, setEpochs] = useState(25);
@@ -210,42 +227,62 @@ export function TrainStudioPanel({
   const [importFile, setImportFile] = useState<File | null>(null);
   const [allowExploratoryPromote, setAllowExploratoryPromote] = useState(false);
 
-  const studyPath = `${encodeURIComponent(projectId)}/${encodeURIComponent(surface)}/${encodeURIComponent(studyId)}`;
+  const studyPath =
+    surface && studyId
+      ? `${encodeURIComponent(projectId)}/${encodeURIComponent(surface)}/${encodeURIComponent(studyId)}`
+      : null;
+
+  useEffect(() => {
+    if (initialGear) setGear(initialGear);
+  }, [initialGear]);
 
   const refreshData = useCallback(async () => {
     if (!tracker.serviceConnected) return;
     try {
       const [spRes, boxRes, exRes, engRes, modRes, jobsRes] = await Promise.all([
-        fetch(`${base}/api/trainer/studies/${studyPath}/split-preview`, { cache: "no-store" }),
-        fetch(`${base}/api/trainer/studies/${studyPath}/boxes-summary`, { cache: "no-store" }),
+        studyPath
+          ? fetch(`${base}/api/trainer/studies/${studyPath}/split-preview`, { cache: "no-store" })
+          : Promise.resolve(null),
+        studyPath
+          ? fetch(`${base}/api/trainer/studies/${studyPath}/boxes-summary`, { cache: "no-store" })
+          : Promise.resolve(null),
         fetch(`${base}/api/projects/${encodeURIComponent(projectId)}/exemplars`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/engines`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/models?projectId=${encodeURIComponent(projectId)}`, { cache: "no-store" }),
         fetch(`${base}/api/trainer/jobs`, { cache: "no-store" }),
       ]);
-      if (spRes.ok) {
-        const sp = (await spRes.json()) as { ok?: boolean; error?: string } & SplitPreview;
-        if (sp.ok) {
-          setSplit(sp);
-          setSplitError(null);
+      if (spRes) {
+        if (spRes.ok) {
+          const sp = (await spRes.json()) as { ok?: boolean; error?: string } & SplitPreview;
+          if (sp.ok) {
+            setSplit(sp);
+            setSplitError(null);
+          } else {
+            setSplit(null);
+            setSplitError(sp.error ?? null);
+          }
         } else {
+          let msg = `Split preview unavailable (HTTP ${spRes.status})`;
+          try {
+            const errDoc = (await spRes.json()) as { error?: string };
+            if (errDoc.error) msg = errDoc.error;
+          } catch {
+            // keep status message
+          }
           setSplit(null);
-          setSplitError(sp.error ?? null);
+          setSplitError(msg);
         }
       } else {
-        let msg = `Split preview unavailable (HTTP ${spRes.status})`;
-        try {
-          const errDoc = (await spRes.json()) as { error?: string };
-          if (errDoc.error) msg = errDoc.error;
-        } catch {
-          // keep status message
-        }
         setSplit(null);
-        setSplitError(msg);
+        setSplitError(null);
       }
-      if (boxRes.ok) {
-        const bx = (await boxRes.json()) as BoxesSummaryResponse;
-        setBoxesSummary(bx.ok ? bx : null);
+      if (boxRes) {
+        if (boxRes.ok) {
+          const bx = (await boxRes.json()) as BoxesSummaryResponse;
+          setBoxesSummary(bx.ok ? bx : null);
+        } else {
+          setBoxesSummary(null);
+        }
       } else {
         setBoxesSummary(null);
       }
@@ -256,14 +293,23 @@ export function TrainStudioPanel({
         setExemplarPack(null);
       }
       if (engRes.ok) {
-        const eg = (await engRes.json()) as { ok?: boolean; engines?: DetectorEngineOption[] };
-        if (eg.ok && eg.engines) {
-          setEngines(eg.engines);
-          setDetectorEngine((cur) => {
-            if (eg.engines!.some((e) => e.id === cur && e.available)) return cur;
-            const firstAvail = eg.engines!.find((e) => e.available);
-            return firstAvail ? firstAvail.id : cur;
-          });
+        const eg = (await engRes.json()) as {
+          ok?: boolean;
+          coremlExportAvailable?: boolean;
+          nativeAneWorkerReady?: boolean;
+          engines?: DetectorEngineOption[];
+        };
+        if (eg.ok) {
+          setCoremlExportAvailable(Boolean(eg.coremlExportAvailable));
+          setNativeAneWorkerReady(Boolean(eg.nativeAneWorkerReady));
+          if (eg.engines) {
+            setEngines(eg.engines);
+            setDetectorEngine((cur) => {
+              if (eg.engines!.some((e) => e.id === cur && e.available)) return cur;
+              const firstAvail = eg.engines!.find((e) => e.available);
+              return firstAvail ? firstAvail.id : cur;
+            });
+          }
         }
       }
       if (modRes.ok) {
@@ -281,13 +327,13 @@ export function TrainStudioPanel({
   }, [base, projectId, studyPath, tracker.serviceConnected]);
 
   useEffect(() => {
-    setModelName(`${projectId}-${studyId}`);
+    setModelName(studyId ? `${projectId}-${studyId}` : `${projectId}-objects`);
     setSplit(null);
     setSplitError(null);
     setBoxesSummary(null);
     setExemplarPack(null);
     void refreshData();
-  }, [projectId, studyId, refreshData]);
+  }, [projectId, surface, studyId, refreshData]);
 
   // Apply instant Hub WS/SSE `trainer.*` push events immediately (zero lag!)
   useEffect(() => {
@@ -393,6 +439,7 @@ export function TrainStudioPanel({
   }, [gear, fewShotReady, uniqueExemplarClasses.length, boxesSummary, split]);
 
   const handleStartTemporalTrain = async () => {
+    if (!surface || !studyId) return;
     setError(null);
     setNotice(null);
     setBusyAction("train");
@@ -452,6 +499,7 @@ export function TrainStudioPanel({
   };
 
   const handleStartDetectorTrain = async () => {
+    if (!surface || !studyId) return;
     setError(null);
     setNotice(null);
     setBusyAction("detector");
@@ -508,6 +556,7 @@ export function TrainStudioPanel({
   };
 
   const handleDownloadExportZip = async (fmt: "coco" | "yolo") => {
+    if (!studyPath) return;
     setError(null);
     setNotice(null);
     setBusyAction(`export:${fmt}`);
@@ -651,10 +700,22 @@ export function TrainStudioPanel({
     }
   };
 
+  const completedModel =
+    activeJob?.status === "completed" && activeJob.result?.modelId
+      ? (models.find((m) => m.id === activeJob.result?.modelId) ?? null)
+      : null;
+
+  const aneChipText =
+    coremlExportAvailable && nativeAneWorkerReady
+      ? "CoreML ANE + ONNX Ready"
+      : nativeAneWorkerReady
+        ? "ORT CoreML / WebGPU ONNX"
+        : "ONNX + WebGPU";
+
   return (
     <section
       data-testid="train-studio-panel"
-      className="mt-4 rounded-[6px] border border-[#333333] bg-[#242424] p-4 text-[#e8e8e8]"
+      className="rounded-[6px] border border-[#333333] bg-[#242424] p-4 text-[#e8e8e8]"
     >
       {/* Header + Honest Per-Mode Readiness Pill */}
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#2c2c2c] pb-3">
@@ -668,17 +729,37 @@ export function TrainStudioPanel({
           </p>
         </div>
 
-        <span
-          data-testid="train-readiness-badge"
-          className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] ${
-            readinessBadge.ready
-              ? "border-[#32b877]/40 bg-[#32b877]/12 text-[#7ce2ad]"
-              : "border-amber-400/35 bg-amber-500/10 text-amber-200"
-          }`}
-        >
-          {readinessBadge.ready ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
-          {readinessBadge.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {gear === "gear3-detector" && (
+            <span
+              data-testid="train-ane-chip"
+              title={
+                coremlExportAvailable && nativeAneWorkerReady
+                  ? "Trained box detectors export both portable ONNX and native Apple Neural Engine .mlpackage"
+                  : "Trained detectors run on ORT CoreML & WebGPU ONNX. Install `coremltools` in .venv-tracker to also export native Swift ANE .mlpackage."
+              }
+              className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] ${
+                coremlExportAvailable && nativeAneWorkerReady
+                  ? "border-[#32b877]/40 bg-[#32b877]/12 text-[#7ce2ad]"
+                  : "border-[#333333] bg-[#202020] text-[#aaaaaa]"
+              }`}
+            >
+              <Cpu size={10} />
+              {aneChipText}
+            </span>
+          )}
+          <span
+            data-testid="train-readiness-badge"
+            className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] ${
+              readinessBadge.ready
+                ? "border-[#32b877]/40 bg-[#32b877]/12 text-[#7ce2ad]"
+                : "border-amber-400/35 bg-amber-500/10 text-amber-200"
+            }`}
+          >
+            {readinessBadge.ready ? <ShieldCheck size={11} /> : <AlertTriangle size={11} />}
+            {readinessBadge.label}
+          </span>
+        </div>
       </div>
 
       {/* Intent-First 3-Card Mode Picker */}
@@ -740,6 +821,19 @@ export function TrainStudioPanel({
                   <div className="mt-1.5 rounded-[4px] border border-amber-400/25 bg-amber-500/10 px-2 py-1 font-sans text-[10px] text-amber-200/90">
                     {split.promotableBlockers[0]}
                   </div>
+                )}
+              </div>
+            ) : !hasStudy ? (
+              <div className="mt-2 space-y-2 rounded-[4px] border border-[#2c2c2c] bg-[#1a1a1a] px-2.5 py-2 text-[10.5px] text-[#888888]">
+                <p>Select a study on the left — or create one and record clips of your gesture.</p>
+                {onCreateStudy && (
+                  <button
+                    type="button"
+                    onClick={onCreateStudy}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10px] font-medium text-[#e8e8e8] hover:border-[#ff7a2c]"
+                  >
+                    <Plus size={10} /> Create Study
+                  </button>
                 )}
               </div>
             ) : (
@@ -992,8 +1086,21 @@ export function TrainStudioPanel({
                   </div>
                 ))}
                 {(boxesSummary?.clips ?? []).length === 0 && (
-                  <div className="rounded-[4px] border border-[#2c2c2c] bg-[#1a1a1a] px-2.5 py-2 text-[10.5px] text-[#888888]">
-                    Record study clips above first, then extract frames and draw boxes here.
+                  <div className="space-y-2 rounded-[4px] border border-[#2c2c2c] bg-[#1a1a1a] px-2.5 py-2 text-[10.5px] text-[#888888]">
+                    <p>
+                      {hasStudy
+                        ? "Record study clips above first, then extract frames and draw boxes here."
+                        : "Select or create a study to label clip frames — or import an external .onnx on the right."}
+                    </p>
+                    {!hasStudy && onCreateStudy && (
+                      <button
+                        type="button"
+                        onClick={onCreateStudy}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#242424] px-2 py-1 text-[10px] font-medium text-[#e8e8e8] hover:border-[#ff7a2c]"
+                      >
+                        <Plus size={10} /> Create Study
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1187,25 +1294,75 @@ export function TrainStudioPanel({
         </div>
       )}
 
-      {/* Live Job Progress Strip (Shared across all 3 modes) */}
+      {/* Live Job Progress & Completion Strip (Shared across all 3 modes) */}
       {activeJob && (
-        <div className="mt-3 space-y-1.5 rounded-[6px] border border-[#333333] bg-[#1a1a1a] px-3 py-2 font-mono text-[10px] text-[#bbbbbb]">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2c2c2c]">
+        <div
+          data-testid="train-job-strip"
+          className={`relative mt-3 overflow-hidden rounded-[6px] border px-3 py-2 font-mono text-[10px] ${
+            activeJob.status === "completed"
+              ? "border-[#32b877]/45 bg-[#1f2622] text-[#e8e8e8]"
+              : activeJob.status === "failed"
+                ? "border-rose-400/45 bg-[#261e20] text-rose-200"
+                : "border-[#ff7a2c]/45 bg-[#23201e] text-[#cccccc]"
+          }`}
+        >
+          {activeJob.status === "running" && (
             <div
-              className="h-full bg-[#ff7a2c] transition-all"
-              style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }}
-            />
-          </div>
-          <div className="flex flex-wrap justify-between gap-2">
-            <span>
-              {activeJob.kind} · {activeJob.status} · epoch {activeJob.epoch}/{activeJob.totalEpochs}
-            </span>
-            <span>
-              {activeJob.valF1 !== null ? `F1 ${(activeJob.valF1 * 100).toFixed(0)}%` : ""}
-              {activeJob.loss !== null ? ` · loss ${activeJob.loss.toFixed(3)}` : ""}
-              {activeJob.error ? ` · ${activeJob.error}` : ""}
-            </span>
-          </div>
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[#ff7a2c]/15"
+            >
+              <div className="st-shimmer-rail h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[#ff7a2c] to-transparent" />
+            </div>
+          )}
+          {activeJob.status === "completed" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <Check size={12} className="shrink-0 text-[#32b877]" />
+                Training complete
+                {activeJob.result?.modelId ? ` · ${activeJob.result.modelId}` : ""}
+                {activeJob.result?.metrics?.map50 !== undefined
+                  ? ` · mAP@50 ${(activeJob.result.metrics.map50 * 100).toFixed(1)}%`
+                  : activeJob.result?.metrics?.evalMacroF1 !== undefined
+                    ? ` · F1 ${(activeJob.result.metrics.evalMacroF1 * 100).toFixed(0)}%`
+                    : ""}
+              </span>
+              {onTestInSandbox && activeJob.result?.modelId && (
+                <button
+                  type="button"
+                  data-testid="train-complete-test-sandbox-btn"
+                  onClick={() =>
+                    onTestInSandbox(
+                      activeJob.result?.modelId,
+                      completedModel?.kind ?? activeJob.result?.kind ?? activeJob.kind,
+                      completedModel?.featureProfile ?? activeJob.result?.featureProfile,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-[4px] bg-[#ff7a2c] px-2.5 py-1 font-sans text-[10.5px] font-semibold text-[#1d1d1d] hover:opacity-90"
+                >
+                  Test Live in Sandbox <ArrowRight size={11} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2c2c2c]">
+                <div
+                  className="h-full bg-[#ff7a2c] transition-all"
+                  style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap justify-between gap-2">
+                <span>
+                  {activeJob.kind} · {activeJob.status} · epoch {activeJob.epoch}/{activeJob.totalEpochs}
+                </span>
+                <span>
+                  {activeJob.valF1 !== null ? `F1 ${(activeJob.valF1 * 100).toFixed(0)}%` : ""}
+                  {activeJob.loss !== null ? ` · loss ${activeJob.loss.toFixed(3)}` : ""}
+                  {activeJob.error ? ` · ${activeJob.error}` : ""}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1257,6 +1414,9 @@ export function TrainStudioPanel({
                     <span className="rounded-[3px] border border-[#333333] bg-[#272727] px-1.5 py-0.25 text-[9.5px] text-[#aaaaaa]">
                       {modelKindLabel(m.kind)}
                     </span>
+                    <span className="rounded-[3px] border border-[#333333] bg-[#242424] px-1.5 py-0.25 font-mono text-[9px] text-[#888888]">
+                      {m.aneCoremlAvailable || m.coremlPath ? "ANE + ONNX" : "ONNX + WebGPU"}
+                    </span>
                     {kb !== null && (
                       <span className="font-mono text-[9.5px] text-[#777777]">
                         {kb.toFixed(0)} KB
@@ -1278,7 +1438,7 @@ export function TrainStudioPanel({
                   {onTestInSandbox && (
                     <button
                       type="button"
-                      onClick={() => onTestInSandbox(m.id, m.kind)}
+                      onClick={() => onTestInSandbox(m.id, m.kind, m.featureProfile)}
                       className="rounded-[4px] border border-[#333333] bg-[#242424] px-2.5 py-1 text-[10.5px] font-medium text-[#e8e8e8] hover:border-[#ff7a2c]"
                     >
                       Test Live in Sandbox

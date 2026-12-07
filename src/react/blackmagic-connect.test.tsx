@@ -156,7 +156,7 @@ describe("Blackmagic SRT guided connection lifecycle in SpatialTrackerStudio", (
     await act(async () => {
       root.render(
         <SpatialTrackerProvider>
-          <SpatialTrackerStudio consumerName="/motor" />
+          <SpatialTrackerStudio consumerName="/motor" initialTab="gym" />
         </SpatialTrackerProvider>,
       );
     });
@@ -280,7 +280,7 @@ describe("Blackmagic SRT guided connection lifecycle in SpatialTrackerStudio", (
     await act(async () => {
       root.render(
         <SpatialTrackerProvider>
-          <SpatialTrackerStudio consumerName="/motor" />
+          <SpatialTrackerStudio consumerName="/motor" initialTab="gym" />
         </SpatialTrackerProvider>,
       );
     });
