@@ -7,32 +7,26 @@ export interface DiscoverCardFigureProps {
 }
 
 function FigureStage({ cardId, children }: { cardId: string; children: ReactNode }) {
-  const patId = `st-dots-${cardId}`;
   return (
     <div
       data-testid={`discover-figure-${cardId}`}
-      className="relative h-[108px] w-full overflow-hidden rounded-[4px] border border-[#2c2c2c] bg-[#161616]"
+      style={{
+        backgroundImage: "radial-gradient(#2c2c2c 0.85px, transparent 0.85px)",
+        backgroundSize: "14px 14px",
+      }}
+      className="relative flex h-[118px] w-full items-center justify-center overflow-hidden rounded-[4px] border border-[#2c2c2c] bg-[#161616] px-2 py-1.5"
     >
+      {/* Subtle viewport corner ticks spanning the full container */}
+      <span className="pointer-events-none absolute top-1.5 left-1.5 h-2 w-2 border-t border-l border-[#333333]" />
+      <span className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 border-t border-r border-[#333333]" />
+      <span className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 border-b border-l border-[#333333]" />
+      <span className="pointer-events-none absolute right-1.5 bottom-1.5 h-2 w-2 border-r border-b border-[#333333]" />
       <svg
         viewBox="0 0 280 112"
-        className="h-full w-full"
+        className="h-full w-full max-w-[340px]"
         aria-hidden="true"
-        preserveAspectRatio="xMidYMid slice"
+        preserveAspectRatio="xMidYMid meet"
       >
-        <defs>
-          <pattern id={patId} width="14" height="14" patternUnits="userSpaceOnUse">
-            <circle cx="2" cy="2" r="0.8" fill="#2b2b2b" />
-          </pattern>
-        </defs>
-        <rect width="280" height="112" fill="#161616" />
-        <rect width="280" height="112" fill={`url(#${patId})`} />
-        {/* Subtle viewport corner ticks */}
-        <path
-          d="M8 15 V8 H15 M272 15 V8 H265 M8 97 V104 H15 M272 97 V104 H265"
-          fill="none"
-          stroke="#2d2d2d"
-          strokeWidth="1"
-        />
         {children}
       </svg>
     </div>
