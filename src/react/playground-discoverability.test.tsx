@@ -88,23 +88,38 @@ describe("Discoverable TouchDesigner & Roboflow Playground UX", () => {
     expect(container.querySelector('[data-testid="stage-quick-zones"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="stage-quick-scope"]')).not.toBeNull();
 
-    // 2. Open Discover via quick pill -> GPU Shaders & Zones/AI showcase + category filter pills + Surprise Me
+    // 2. Open Discover via quick pill -> animated figures, New vs Core dividers, New filter & category filters
     await act(async () => {
       quickDiscover!.click();
     });
     expect(container.textContent).toContain("GPU Shaders & Live Signals");
+    expect(container.textContent).toContain("Training, Zones & Object Teaching");
+    expect(container.textContent).toContain("Core Perception Categories");
     expect(container.textContent).toContain("Flow Particle Field");
     expect(container.textContent).toContain("3D Depth Relief & .PLY");
     expect(container.textContent).toContain("60Hz Oscilloscope & OSC");
     expect(container.querySelector('[data-testid="discover-surprise-btn"]')).not.toBeNull();
+    // Every Discover card renders a dedicated animated SVG micro-figure
+    expect(container.querySelectorAll('[data-testid^="discover-figure-"]').length).toBe(24);
+
+    // Filter to "New (8)" -> shows both new groups (GPU & Training/Zones) and hides core perception groups
+    const newFilter = container.querySelector('[data-testid="discover-filter-new"]') as HTMLButtonElement;
+    await act(async () => {
+      newFilter.click();
+    });
+    expect(container.querySelectorAll('[data-testid^="discover-figure-"]').length).toBe(8);
+    expect(container.textContent).toContain("Flow Particle Field");
+    expect(container.textContent).toContain("Train Your Own AI Model");
+    expect(container.textContent).not.toContain("Hands-Free Control");
 
     // Filter to GPU & OSC only
     const gpuFilter = container.querySelector('[data-testid="discover-filter-gpu-live-signals"]') as HTMLButtonElement;
     await act(async () => {
       gpuFilter.click();
     });
+    expect(container.querySelectorAll('[data-testid^="discover-figure-"]').length).toBe(4);
     expect(container.textContent).toContain("Flow Particle Field");
-    expect(container.textContent).not.toContain("Hands-Free Control");
+    expect(container.textContent).not.toContain("Train Your Own AI Model");
 
     // Clicking "60Hz Oscilloscope & OSC" opens the live CHOP Scope dock directly!
     const oscCard = Array.from(container.querySelectorAll("button")).find((b) =>

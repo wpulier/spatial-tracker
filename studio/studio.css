@@ -89,4 +89,132 @@ pre,
     background: rgba(255, 122, 44, 0.72);
     animation: st-shimmer-pulse 1.6s ease-in-out infinite;
   }
+  .st-fig-dash,
+  .st-fig-float,
+  .st-fig-pulse,
+  .st-fig-slide-x,
+  .st-fig-nod,
+  .st-fig-ripple,
+  .st-fig-orbit,
+  .st-fig-eq {
+    animation: none !important;
+  }
+}
+
+/* Discover Card Animated Micro-Figures (GPU-composited, subtle at rest, lively on hover) */
+@keyframes st-fig-dash-flow {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes st-fig-float-y {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes st-fig-slide-lr {
+  0%,
+  100% {
+    transform: translateX(-14px);
+  }
+  50% {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes st-fig-nod-y {
+  0%,
+  100% {
+    transform: translateY(-3px);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+@keyframes st-fig-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes st-fig-ripple-out {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes st-fig-orbit-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes st-fig-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.st-fig-dash {
+  animation: st-fig-dash-flow 2.4s linear infinite;
+}
+
+.st-fig-float {
+  animation: st-fig-float-y 3.2s ease-in-out infinite;
+}
+
+.st-fig-slide-x {
+  animation: st-fig-slide-lr 3.2s ease-in-out infinite;
+}
+
+.st-fig-nod {
+  animation: st-fig-nod-y 2.2s ease-in-out infinite;
+}
+
+.st-fig-pulse {
+  animation: st-fig-pulse-soft 2.2s ease-in-out infinite;
+}
+
+.st-fig-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: st-fig-ripple-out 2.4s ease-out infinite;
+}
+
+.st-fig-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: st-fig-orbit-spin 10s linear infinite;
+}
+
+.st-fig-eq {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: st-fig-eq-bar 1.8s ease-in-out infinite;
 }
