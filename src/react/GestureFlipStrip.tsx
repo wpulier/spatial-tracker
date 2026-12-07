@@ -203,7 +203,7 @@ export function GestureFlipStrip({
             >
               Gestures
             </span>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
               {activeRows.map((row) => {
                 const isOpen = openActionId === row.action.id;
                 const isFiring =
@@ -212,12 +212,12 @@ export function GestureFlipStrip({
                 const inputLabel = row.primitive?.shortLabel ?? "Active";
 
                 return (
-                  <div key={row.action.id} className="relative">
+                  <div key={row.action.id} className="relative shrink-0">
                     <button
                       type="button"
                       title={`${inputLabel} → ${row.action.label} (click to change)`}
                       onClick={() => setOpenActionId(isOpen ? null : row.action.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] leading-tight transition ${
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] leading-tight transition ${
                         isOpen
                           ? "border-white/30 bg-white/[0.12] text-white"
                           : isFiring
@@ -227,12 +227,10 @@ export function GestureFlipStrip({
                               : "border-white/[0.07] bg-white/[0.03] text-white/80 hover:border-white/18 hover:bg-white/[0.07] hover:text-white"
                       }`}
                     >
-                      {isFiring && (
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: liveGesture.accentHex }}
-                        />
-                      )}
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors"
+                        style={{ backgroundColor: isFiring ? liveGesture.accentHex : "rgba(255,255,255,0.16)" }}
+                      />
                       <span className="font-medium text-white/95">{inputLabel}</span>
                       <span className="text-white/30">·</span>
                       <span className="text-white/50">{row.action.shortLabel}</span>
@@ -399,7 +397,7 @@ export function GestureFlipStrip({
 
       <div className="flex shrink-0 items-center gap-2">
         {activeRows.length > 0 && statusLine && (
-          <span className="hidden max-w-[240px] truncate font-mono text-[10px] text-white/45 xl:inline">
+          <span className="hidden w-[210px] truncate text-right font-mono text-[10px] tabular-nums text-white/45 xl:inline-block">
             {statusLine}
           </span>
         )}

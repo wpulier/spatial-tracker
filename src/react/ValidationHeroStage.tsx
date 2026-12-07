@@ -543,15 +543,15 @@ export function ValidationHeroStage({
 
   return (
     <div className="rounded-[6px] border border-[#333333] bg-[#1d1d1d]">
-      {/* SINGLE-ROW UNIFIED STAGE HEADER (View Tabs + Live Status on left | Canvas/AR + Stage Tools on right) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[5px] border-b border-[#2c2c2c] bg-[#242424] px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* SINGLE-ROW UNIFIED STAGE HEADER (locked single-row height — zero vertical bounce on gesture updates) */}
+      <div className="flex min-h-[42px] flex-nowrap items-center justify-between gap-2 rounded-t-[5px] border-b border-[#2c2c2c] bg-[#242424] px-3 py-1.5">
+        <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
           {viewTabs ? (
             viewTabs
           ) : (
-            <div className="flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px]">
+            <div className="flex shrink-0 items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 py-1 text-[11px]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#32b877]" />
-              <span className="font-semibold text-[#e8e8e8]">{plugin.shortTitle}</span>
+              <span className="whitespace-nowrap font-semibold text-[#e8e8e8]">{plugin.shortTitle}</span>
             </div>
           )}
 
@@ -561,7 +561,7 @@ export function ValidationHeroStage({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="flex items-center gap-0.5 rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5 text-[10px]">
             <button
               type="button"

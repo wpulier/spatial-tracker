@@ -769,10 +769,11 @@ export class SpatialGestureEngine {
         ? clamp((now - this.lastTimestampMs) / 1000, 0.004, 0.25)
         : 1 / 60;
     this.lastTimestampMs = now;
+    const stabilizeMotion = cal.stabilizeSkyMotion === true;
     this.pointerFilter.configure(
       cal.kinematicFilter ?? "one-euro",
-      cal.minCutoffHz,
-      cal.betaSpeed,
+      stabilizeMotion ? Math.min(cal.minCutoffHz, 0.72) : cal.minCutoffHz,
+      stabilizeMotion ? Math.min(cal.betaSpeed, 0.05) : cal.betaSpeed,
     );
 
     // Empirically calibrated physical skin-to-skin pinch thresholds (validated across 1,704f real video):
@@ -1624,10 +1625,14 @@ export class SpatialGestureEngine {
           const deltaUnits =
             (filteredSpan - this.twoHandAnchorSpan) / Math.max(0.05, this.twoHandAnchorUnit);
           const curveEval = evaluateZoomCurveLog(deltaUnits, shapers.zoom, cal.zoomGain);
-          const scaleDeltaLog = life.justRecovered
+          const rawZoomDelta = life.justRecovered
             ? 0
-            : clamp(curveEval.logMultiplier - this.twoHandPrevLogZoom, -2.5, 2.5);
-          this.twoHandPrevLogZoom = curveEval.logMultiplier;
+            : curveEval.logMultiplier - this.twoHandPrevLogZoom;
+          const maxZoomLogStep = stabilizeMotion ? Math.min(0.14, 2.8 * dtSec) : 2.5;
+          const scaleDeltaLog = clamp(rawZoomDelta, -maxZoomLogStep, maxZoomLogStep);
+          this.twoHandPrevLogZoom = stabilizeMotion
+            ? this.twoHandPrevLogZoom + scaleDeltaLog
+            : curveEval.logMultiplier;
           this.twoHandPrevSpan = filteredSpan;
           this.twoHandLastPtA = ptA;
           this.twoHandLastPtB = ptB;
@@ -1845,7 +1850,12 @@ export class SpatialGestureEngine {
         ) {
           const prevEntry = activeHands.find((it) => it.slot === this.activeSingleHandSlot);
           if (prevEntry) {
-            if (cal.ignoreUnboundFistHandSwitch === true && enabled.aim && bindings.aim === "index-ray") {
+            if (
+              !stabilizeMotion &&
+              cal.ignoreUnboundFistHandSwitch === true &&
+              enabled.aim &&
+              bindings.aim === "index-ray"
+            ) {
               const otherEntry = activeHands.find((it) => it.slot !== prevEntry.slot);
               const aimMinR = Math.max(thPick.enter + 0.03, 0.26);
               const isAimEntry = (e: typeof prevEntry, wasPt: boolean) => {
@@ -2469,7 +2479,10 @@ export class SpatialGestureEngine {
           }
           this.panAnchorViewport = { x: livePtr.x, y: livePtr.y };
           const resumingUnopenedDrag = usePalmDragClutch && this.prevDragPos !== null;
-          this.prevDragPos = { ...mappedHandPtr };
+          this.prevDragPos =
+            stabilizeMotion && !pinchWantedForGrab
+              ? { x: livePtr.x, y: livePtr.y }
+              : { ...mappedHandPtr };
           this.pinchConvertedToDrag = resumingUnopenedDrag;
           this.pinchGrabbingObject = pinchWantedForGrab;
           this.lastActivationLatencyMs = Math.round(elapsed);
@@ -2586,6 +2599,9 @@ export class SpatialGestureEngine {
           ? !openingToRelease &&
             (palmTravel > dragClutchDeadzone || slowDeliberateDrag || wristPivotDrag)
           : palmTravel > dragClutchDeadzone;
+        const dragTrackPos: Vec2 = stabilizeMotion
+          ? { x: livePtr.x, y: livePtr.y }
+          : mappedHandPtr;
         if (
           pinchWantedForPan &&
           this.pinchStartPtr &&
@@ -2598,7 +2614,7 @@ export class SpatialGestureEngine {
           this.heisenbergFreezeConsumed = true;
           this.heisenbergUnfreezeFrom = null;
           this.panAnchorViewport = { x: livePtr.x, y: livePtr.y };
-          this.prevDragPos = { ...mappedHandPtr };
+          this.prevDragPos = { ...dragTrackPos };
           this.lifecycle.step({ latched: true, satisfied: true, nowMs: now, channel: "pan" });
         }
 
@@ -2607,23 +2623,52 @@ export class SpatialGestureEngine {
           this.activeChannel = "pan";
           let dx = 0;
           let dy = 0;
+          const releasingDrag =
+            stabilizeMotion &&
+            anatomy.pinchClosingVel > 0.65 &&
+            anatomy.pinchRatio > primaryPinchTh.enter * 0.78;
           if (inGrace) {
             this.smoothPanX *= 0.6;
             this.smoothPanY *= 0.6;
           } else if (justRecovered) {
             // Zero-jump grace recovery: re-seed prevDragPos and emit delta = 0!
-            this.prevDragPos = { ...mappedHandPtr };
+            this.prevDragPos = { ...dragTrackPos };
+          } else if (releasingDrag) {
+            // Release-kick damping: lifting the index finger off the thumb to end a drag must not whip the sky.
+            this.prevDragPos = { ...dragTrackPos };
+            this.smoothPanX *= 0.5;
+            this.smoothPanY *= 0.5;
           } else {
-            const prev = this.prevDragPos ?? mappedHandPtr;
+            const prev = this.prevDragPos ?? dragTrackPos;
+            const panCfg = stabilizeMotion
+              ? {
+                  ...shapers.pan,
+                  accelStrength: Math.min(shapers.pan.accelStrength, 0.35),
+                  deadzone: Math.max(shapers.pan.deadzone, 0.0025),
+                }
+              : shapers.pan;
             const shaped = evaluatePanAcceleration(
-              { x: mappedHandPtr.x - prev.x, y: mappedHandPtr.y - prev.y },
+              { x: dragTrackPos.x - prev.x, y: dragTrackPos.y - prev.y },
               dtSec,
-              shapers.pan,
+              panCfg,
               cal.panGain,
             );
-            dx = shaped.x;
-            dy = shaped.y;
-            this.prevDragPos = { ...mappedHandPtr };
+            if (stabilizeMotion) {
+              const mag = Math.hypot(shaped.x, shaped.y);
+              const maxStep = Math.min(0.085, 1.9 * dtSec);
+              if (mag > maxStep && mag > 1e-6) {
+                const s = maxStep / mag;
+                dx = shaped.x * s;
+                dy = shaped.y * s;
+              } else {
+                dx = shaped.x;
+                dy = shaped.y;
+              }
+            } else {
+              dx = shaped.x;
+              dy = shaped.y;
+            }
+            this.prevDragPos = { ...dragTrackPos };
             this.smoothPanX = clamp((dx / Math.max(0.012, dtSec)) * 0.45, -1, 1);
             this.smoothPanY = clamp((dy / Math.max(0.012, dtSec)) * 0.45, -1, 1);
           }
@@ -3282,7 +3327,17 @@ export class SpatialGestureEngine {
       this.dwellSinceMs = null;
     }
 
-    const showPointer = gesture !== "idle" || useNonHandAim || (canAimNow && (!inCooldown || allowAimInCooldown));
+    const closingAimCursorHold =
+      stabilizeMotion &&
+      enabled.aim &&
+      !rawIsFist &&
+      !rawIsPinch &&
+      anatomy.fingerCurls.index <= 0.5;
+    const showPointer =
+      gesture !== "idle" ||
+      useNonHandAim ||
+      closingAimCursorHold ||
+      (canAimNow && (!inCooldown || allowAimInCooldown));
     this.lastPointer = showPointer ? outPtr : this.lastPointer;
 
     // Emit ambient physical connection hints when approaching a Pinch, Depth Poke, Dwell, or Palm Hold!

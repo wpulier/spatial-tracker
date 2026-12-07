@@ -414,14 +414,16 @@ export function ActiveGesturePill({
         ? "border-[#333333] bg-[#151515]/82 text-[#dddddd]"
         : "border-[#333333] bg-[#202020] text-[#bbbbbb]";
 
+  const isFixedInline = variant === "inline" && !showTelemetry && !contextLabel;
+
   return (
     <div
       data-testid="active-gesture-pill"
       data-gesture-channel={live.channel ?? "idle"}
       data-gesture-phase={isRunning ? (perceptionOnly ? "perception" : live.phase) : "standby"}
-      className={`inline-flex max-w-full items-center gap-2 font-mono text-[10.5px] leading-tight transition-colors duration-150 ${baseStyles} ${surfaceStyles} ${
-        isGrace ? "opacity-80" : ""
-      } ${className}`}
+      className={`relative inline-flex max-w-full items-center gap-2 overflow-hidden font-mono text-[10.5px] leading-tight transition-colors duration-150 ${
+        isFixedInline ? "w-[164px] shrink-0" : ""
+      } ${baseStyles} ${surfaceStyles} ${isGrace ? "opacity-80" : ""} ${className}`}
     >
       <span
         className={`h-2 w-2 shrink-0 rounded-full transition-colors duration-150 ${
@@ -439,24 +441,27 @@ export function ActiveGesturePill({
         </span>
       )}
 
-      <span className="truncate font-semibold tabular-nums">{displayLabel}</span>
-
-      {isRunning && !perceptionOnly && live.progress !== null && (
-        <span className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-white/15">
-          <span
-            className="block h-full rounded-full transition-[width] duration-75"
-            style={{
-              width: `${Math.round(live.progress * 100)}%`,
-              backgroundColor: dotColor,
-            }}
-          />
-        </span>
-      )}
+      <span className="min-w-0 flex-1 truncate font-semibold tabular-nums">{displayLabel}</span>
 
       {showTelemetry && isRunning && (
         <span className="ml-0.5 shrink-0 border-l border-white/12 pl-2 text-[9.5px] text-white/55 tabular-nums">
           {tracker.summary.fps} FPS
           {!perceptionOnly ? ` · ${live.handsCount}H` : ""}
+        </span>
+      )}
+
+      {isRunning && !perceptionOnly && live.progress !== null && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/10"
+        >
+          <span
+            className="block h-full transition-[width] duration-75"
+            style={{
+              width: `${Math.round(live.progress * 100)}%`,
+              backgroundColor: dotColor,
+            }}
+          />
         </span>
       )}
     </div>
