@@ -1974,6 +1974,14 @@ export interface SpatialCalibrationConfig {
    * for 150–500 ms. Gesture engine only (tape-replayable).
    */
   allowMovingPinchEntry?: boolean;
+  /**
+   * Sky & cursor anti-jitter stabilization: smooth low-speed pointer cutoff, keep two-hand single
+   * aim focus glued to the active hand while closing into a pinch (eliminating 1-frame cursor
+   * teleports to an idle opposite hand), drive pinch-drag pan from the filtered pointer with
+   * release-kick damping and per-frame whip caps, and rate-smooth 2-hand zoom steps. Off (default)
+   * preserves exact replay of legacy tapes. Gesture engine only (tape-replayable).
+   */
+  stabilizeSkyMotion?: boolean;
 }
 
 export interface SpatialTrackerConfig {

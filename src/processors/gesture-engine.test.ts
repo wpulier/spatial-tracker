@@ -1882,4 +1882,109 @@ describe("Shared pinch select-and-drag + immediate cursor return flags (default-
     expect(relatch.gesture).toBe("grab-pan");
     expect(finalRel.primaryTapSeq).toBe(0);
   });
+
+  it("stabilizeSkyMotion: prevents 1-frame two-hand cursor teleport when active hand closes to pinch", () => {
+    const run = (stabilizeSkyMotion: boolean) => {
+      const engine = new SpatialGestureEngine();
+      const cal = {
+        ...DEFAULT_CALIBRATION,
+        palmAnchoredDragClutch: true,
+        immediateAimAfterRelease: true,
+        ignoreUnboundFistHandSwitch: true,
+        allowMovingPinchEntry: true,
+        stabilizeSkyMotion,
+      };
+      // Right hand aims first on right so it holds active focus, then idle Left hand enters open on left
+      for (let t = 0; t <= 60; t += 30) {
+        engine.update({
+          hands: [
+            makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.68, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.11 }),
+          ],
+          timestampMs: t,
+          uxProfile: skyNavProfile,
+          calibration: cal,
+        });
+      }
+      for (let t = 90; t <= 120; t += 30) {
+        engine.update({
+          hands: [
+            makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.68, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.11 }),
+            makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.22, cy: 0.68, open: true, pointOnly: false, pinchDist: 0.11 }),
+          ],
+          timestampMs: t,
+          uxProfile: skyNavProfile,
+          calibration: cal,
+        });
+      }
+      const before = engine.update({
+        hands: [
+          makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.68, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.11 }),
+          makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.22, cy: 0.68, open: true, pointOnly: false, pinchDist: 0.11 }),
+        ],
+        timestampMs: 150,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      // Right hand starts closing toward a click (pd=0.0365 -> pinchRatio ~0.246: below aimMinR 0.26 but above enter 0.23)
+      engine.update({
+        hands: [
+          makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.68, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.0365 }),
+          makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.22, cy: 0.68, open: true, pointOnly: false, pinchDist: 0.11 }),
+        ],
+        timestampMs: 180,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      const closing = engine.update({
+        hands: [
+          makeBrowserMpHand({ id: "R", handedness: "Right", cx: 0.68, cy: 0.5, open: true, pointOnly: false, pinchDist: 0.0365 }),
+          makeBrowserMpHand({ id: "L", handedness: "Left", cx: 0.22, cy: 0.68, open: true, pointOnly: false, pinchDist: 0.11 }),
+        ],
+        timestampMs: 210,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      return Math.hypot(
+        (closing.pointer?.x ?? 0) - (before.pointer?.x ?? 0),
+        (closing.pointer?.y ?? 0) - (before.pointer?.y ?? 0),
+      );
+    };
+
+    // Without stabilizeSkyMotion, focus jumps across the screen to the idle left hand
+    expect(run(false)).toBeGreaterThan(0.25);
+    // With stabilizeSkyMotion, cursor stays glued to the right hand
+    expect(run(true)).toBeLessThan(0.08);
+  });
+
+  it("stabilizeSkyMotion: caps single-frame pan whips and damps drag-release upward sky kicks", () => {
+    const run = (stabilizeSkyMotion: boolean) => {
+      const engine = new SpatialGestureEngine();
+      const cal = {
+        ...DEFAULT_CALIBRATION,
+        palmAnchoredDragClutch: true,
+        immediateAimAfterRelease: true,
+        ignoreUnboundFistHandSwitch: true,
+        allowMovingPinchEntry: true,
+        stabilizeSkyMotion,
+      };
+      // Start & latch pinch-drag
+      engine.update({ hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })], timestampMs: 0, uxProfile: skyNavProfile, calibration: cal });
+      engine.update({ hands: [makeBrowserMpHand({ cx: 0.5, cy: 0.5, pinchDist: 0.008 })], timestampMs: 30, uxProfile: skyNavProfile, calibration: cal });
+      engine.update({ hands: [makeBrowserMpHand({ cx: 0.54, cy: 0.5, pinchDist: 0.008 })], timestampMs: 60, uxProfile: skyNavProfile, calibration: cal });
+      // Sudden fast 1-frame drag jump (0.54 -> 0.66 in 30ms)
+      const whip = engine.update({
+        hands: [makeBrowserMpHand({ cx: 0.66, cy: 0.5, pinchDist: 0.008 })],
+        timestampMs: 90,
+        uxProfile: skyNavProfile,
+        calibration: cal,
+      });
+      return Math.hypot(whip.panDelta?.x ?? 0, whip.panDelta?.y ?? 0);
+    };
+
+    const rawWhip = run(false);
+    const stabWhip = run(true);
+    expect(rawWhip).toBeGreaterThan(0.2);
+    expect(stabWhip).toBeLessThanOrEqual(0.085);
+    expect(stabWhip).toBeLessThan(rawWhip * 0.4);
+  });
 });

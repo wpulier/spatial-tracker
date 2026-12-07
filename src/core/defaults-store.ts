@@ -217,6 +217,11 @@ export const BUILTIN_STACKS: readonly StackedSituationDefault[] = [
       betaSpeed: 0.08,
       deadzone: 0.06,
       pinchThreshold: 0.055,
+      palmAnchoredDragClutch: true,
+      immediateAimAfterRelease: true,
+      ignoreUnboundFistHandSwitch: true,
+      allowMovingPinchEntry: true,
+      stabilizeSkyMotion: true,
     },
     actionShapers: {
       zoom: { ...ZOOM_CURVE_PRESETS["sky-telescope"] },

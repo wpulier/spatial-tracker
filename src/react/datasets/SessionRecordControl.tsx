@@ -420,7 +420,7 @@ export function SessionRecordControl({
                 ? `Recording into ${activeStudy?.title || activeStudy?.id} (${selectedRequest.id}: ${selectedRequest.ask})`
                 : `Recording into ${activeStudy?.title || activeStudy?.id}`
             }
-            className="inline-flex h-[28px] max-w-[235px] items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2.5 text-[11px] font-medium text-[#e8e8e8] transition hover:border-[#444444] hover:bg-[#2e2e2e]"
+            className="inline-flex h-[28px] max-w-[175px] items-center gap-1.5 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2.5 text-[11px] font-medium text-[#e8e8e8] transition hover:border-[#444444] hover:bg-[#2e2e2e] xl:max-w-[225px]"
           >
             <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-[#ff7a2c]" aria-hidden="true" />
             <span className="truncate">{targetTitle}</span>
@@ -564,55 +564,75 @@ export function SessionRecordControl({
         Record
       </button>
 
-      {savedToast && (
-        <button
-          type="button"
-          onClick={() => {
-            onOpenDataset?.(savedToast.id);
-            setSavedToast(null);
-          }}
-          className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#3fb950]/40 bg-[#3fb950]/12 px-2.5 text-[11px] font-medium text-[#7ce2ad] hover:bg-[#3fb950]/20"
-        >
-          <Check size={11} />
-          Saved · {savedToast.frames}f
-          <FolderOpen size={10} />
-        </button>
-      )}
-
-      {savedToast?.study && (
-        <a
-          href={studyPageUrl(tracker.serviceUrl, {
-            projectId: savedToast.study.projectId,
-            surface: savedToast.study.surface,
-            id: savedToast.study.study,
-          })}
-          target="_blank"
-          rel="noreferrer"
-          title="Open study page"
-          className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2 text-[11px] text-[#aaaaaa] hover:text-[#e8e8e8]"
-        >
-          Study <ExternalLink size={10} />
-        </a>
-      )}
-
-      {ask && ask.state !== "skipped" && (
+      {(savedToast || (ask && ask.state !== "skipped")) && (
         <div
           data-testid="gym-context-ask"
           className="absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] space-y-2.5 rounded-[10px] border border-[#333333] bg-[#242424] p-3 text-[11.5px] text-[#e8e8e8] shadow-[0_14px_36px_rgba(0,0,0,0.55)]"
         >
-          {ask.state === "saved" ? (
+          {savedToast && (
             <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenDataset?.(savedToast.id);
+                  setSavedToast(null);
+                  setAsk(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#3fb950]/40 bg-[#3fb950]/12 px-2 py-1 text-[11px] font-medium text-[#7ce2ad] hover:bg-[#3fb950]/20"
+              >
+                <Check size={11} />
+                Saved · {savedToast.frames}f
+                <FolderOpen size={10} />
+              </button>
+              <div className="flex items-center gap-1.5">
+                {savedToast.study && (
+                  <a
+                    href={studyPageUrl(tracker.serviceUrl, {
+                      projectId: savedToast.study.projectId,
+                      surface: savedToast.study.surface,
+                      id: savedToast.study.study,
+                    })}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open study page"
+                    className="inline-flex items-center gap-1 rounded-[6px] border border-[#333333] bg-[#2a2a2a] px-2 py-1 text-[11px] text-[#aaaaaa] hover:text-[#e8e8e8]"
+                  >
+                    Study <ExternalLink size={10} />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedToast(null);
+                    setAsk(null);
+                  }}
+                  className="rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#888888] hover:text-[#e8e8e8]"
+                  aria-label="Dismiss saved notice"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
+
+          {ask && ask.state === "saved" && (
+            <div className="flex items-center justify-between gap-2 border-t border-[#303030] pt-2">
               <span className="text-[#7ce2ad]">Saved note with clip.</span>
               <button
                 type="button"
                 className="text-[#888888] hover:text-[#e8e8e8]"
-                onClick={() => setAsk(null)}
+                onClick={() => {
+                  setAsk(null);
+                  setSavedToast(null);
+                }}
               >
                 Close
               </button>
             </div>
-          ) : (
-            <>
+          )}
+
+          {ask && (ask.state === "open" || ask.state === "saving") && (
+            <div className={savedToast ? "space-y-2 border-t border-[#303030] pt-2.5" : "space-y-2"}>
               <div className="text-[12px] font-medium text-[#e8e8e8]">Quick note (optional)</div>
               <label className="block space-y-1">
                 <span className="text-[11px] text-[#888888]">What were you trying?</span>
@@ -661,7 +681,7 @@ export function SessionRecordControl({
                   Save
                 </button>
               </div>
-            </>
+            </div>
           )}
         </div>
       )}
