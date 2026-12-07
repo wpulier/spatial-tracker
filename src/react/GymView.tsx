@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,6 +14,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Maximize2,
   Plus,
   RotateCcw,
   Save,
@@ -51,7 +54,13 @@ import { getUnavailablePresentation } from "../runtime/model-switch-controller";
 import type { ForkToProjectSeed } from "./ForkToProjectModal";
 import { GestureFlipStrip } from "./GestureFlipStrip";
 import { resolveStudioGpuStageKind } from "./GpuScenarioStage";
-import { DISCOVER_GROUPS, GymDiscoverGallery, type DiscoverWorkflowId } from "./GymDiscoverGallery";
+import {
+  CURATED_GYM_PLAYLIST_IDS,
+  DISCOVER_GROUPS,
+  findDiscoverCardById,
+  GymDiscoverGallery,
+  type DiscoverWorkflowId,
+} from "./GymDiscoverGallery";
 import { GymInspectorPanel } from "./GymInspectorPanel";
 import { GymQuickJump } from "./GymQuickJump";
 import { GymStudiesZone } from "./GymStudiesZone";
@@ -81,6 +90,10 @@ export interface GymViewProps {
   initialScenarioId?: string | null;
   /** Open directly into the Discover gallery (`?discover=1`). */
   initialDiscoverOpen?: boolean;
+  /** Open in distraction-free Focus Playground Mode (hides 20-item sidebar & engineering model bar until expanded). */
+  initialFocusStage?: boolean;
+  /** Optional callback to return straight to the Home Launchpad. */
+  onBackToHome?: () => void;
   /** Optional stage backdrop override (`?backdrop=ar-camera|canvas-pip`). */
   initialBackdrop?: StageBackdropMode | null;
   /** Optional workbench dock tab to open on load (`?workbench=tune|xray|scope|grade`). */
@@ -292,6 +305,8 @@ export function GymView({
   initialStackId,
   initialScenarioId,
   initialDiscoverOpen,
+  initialFocusStage,
+  onBackToHome,
   initialBackdrop,
   initialWorkbenchTab,
   syncUrl = true,
@@ -301,6 +316,7 @@ export function GymView({
   const actions = useSpatialTrackerActions();
 
   const [discoverOpen, setDiscoverOpen] = useState(Boolean(initialDiscoverOpen));
+  const [focusStage, setFocusStage] = useState(Boolean(initialFocusStage && !initialDiscoverOpen));
   const [railTab, setRailTab] = useState<"solo" | "stacks">(() =>
     initialMode ?? (tracker.session.mode === "gym-stack" ? "stacks" : "solo"),
   );
@@ -612,15 +628,61 @@ export function GymView({
     [],
   );
 
+  const playlistCards = useMemo(
+    () =>
+      CURATED_GYM_PLAYLIST_IDS.map((id) => findDiscoverCardById(id)).filter(
+        (c): c is NonNullable<typeof c> => c !== null && c.target.kind !== "workflow",
+      ),
+    [],
+  );
+
+  const currentPlaylistIndex = useMemo(
+    () =>
+      playlistCards.findIndex((c) => {
+        if (c.target.kind === "solo") {
+          return railTab === "solo" && activeScenarioId === c.target.scenarioId;
+        }
+        if (c.target.kind === "stack") {
+          return railTab === "stacks" && selectedStackId === c.target.stackId;
+        }
+        return false;
+      }),
+    [playlistCards, railTab, activeScenarioId, selectedStackId],
+  );
+
+  const nextPlaylistCard =
+    playlistCards.length > 0
+      ? playlistCards[(currentPlaylistIndex + 1 + playlistCards.length) % playlistCards.length]
+      : null;
+
+  const handleNextToy = () => {
+    if (!nextPlaylistCard) return;
+    if (nextPlaylistCard.target.kind === "solo") {
+      handleLaunchFromDiscoverSolo(
+        nextPlaylistCard.target.categoryId,
+        nextPlaylistCard.target.scenarioId,
+      );
+    } else if (nextPlaylistCard.target.kind === "stack") {
+      handleLaunchFromDiscoverStack(nextPlaylistCard.target.stackId);
+    }
+  };
+
+  const isFocusedPlayground = focusStage && !discoverOpen;
+
   return (
     <div
       className={
-        workbenchOpen && !discoverOpen
-          ? "grid grid-cols-1 gap-3 lg:grid-cols-[216px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_364px]"
-          : "grid grid-cols-1 gap-3 lg:grid-cols-[228px_minmax(0,1fr)]"
+        isFocusedPlayground
+          ? workbenchOpen
+            ? "mx-auto grid max-w-[1520px] grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_364px]"
+            : "mx-auto flex max-w-[1260px] flex-col gap-2.5"
+          : workbenchOpen && !discoverOpen
+            ? "grid grid-cols-1 gap-3 lg:grid-cols-[216px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)_364px]"
+            : "grid grid-cols-1 gap-3 lg:grid-cols-[228px_minmax(0,1fr)]"
       }
     >
       {/* LEFT CALM RAIL: Quick-Jump + Discover + Solo Categories | Stacked Situations */}
+      {!isFocusedPlayground && (
       <aside className="flex flex-col gap-2.5 rounded-[6px] border border-[#333333] bg-[#272727] p-2.5 lg:sticky lg:top-[60px] lg:max-h-[calc(100svh-72px)]">
         <GymQuickJump
           onSelectDimension={(catId, scenId) => handleSelectSoloCategory(catId, scenId)}
@@ -863,8 +925,9 @@ export function GymView({
           </div>
         )}
       </aside>
+      )}
 
-      {/* RIGHT MAIN STAGE COLUMN: Discover Gallery OR Model Bar + Unified Interactive Playground */}
+      {/* RIGHT MAIN STAGE COLUMN: Discover Gallery OR Focus Header / Model Bar + Unified Interactive Playground */}
       <div className="flex min-w-0 flex-col gap-2.5">
         {discoverOpen ? (
           <GymDiscoverGallery
@@ -883,8 +946,92 @@ export function GymView({
           />
         ) : (
           <>
-            {/* TOP MODEL BAR (Constant-height monochrome card — Row 1: Models, Row 2: Unlocks OR inline Save/Reset) */}
-            {railTab === "solo" ? (
+            {/* FOCUS PLAYGROUND HEADER (Calm 40px strip when launched from Home) */}
+            {isFocusedPlayground ? (
+              <div
+                data-testid="gym-focus-bar"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-1.5"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  {onBackToHome && (
+                    <button
+                      type="button"
+                      data-testid="gym-focus-back-home-btn"
+                      onClick={onBackToHome}
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 text-[11px] font-medium text-[#dddddd] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                    >
+                      <ArrowLeft size={11} />
+                      Home
+                    </button>
+                  )}
+                  <span className="truncate text-[13px] font-semibold text-[#e8e8e8]">
+                    {activePlugin.title}
+                  </span>
+                  {resolveStudioGpuStageKind(activeScenarioId) && (
+                    <span className="rounded-[3px] border border-[#ff7a2c]/45 bg-[#23201e] px-1.5 py-0.25 font-mono text-[9px] font-semibold text-[#ff7a2c]">
+                      GPU
+                    </span>
+                  )}
+                  <span className="hidden truncate text-[11px] text-[#888888] md:inline">
+                    · {activePlugin.tagline}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {nextPlaylistCard && (
+                    <button
+                      type="button"
+                      data-testid="gym-focus-next-toy-btn"
+                      onClick={handleNextToy}
+                      title={`Next toy: ${nextPlaylistCard.title}`}
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#ff7a2c]/55 bg-[#23201e] px-2.5 text-[11px] font-medium text-[#ff7a2c] transition hover:bg-[#ff7a2c] hover:text-[#1d1d1d]"
+                    >
+                      Next Toy
+                      <ArrowRight size={11} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="gym-scope-osc-btn"
+                    aria-pressed={workbenchOpen && workbenchTab === "scope"}
+                    onClick={() => toggleWorkbench("scope")}
+                    className={`inline-flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                      workbenchOpen && workbenchTab === "scope"
+                        ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                        : "border-transparent text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                    }`}
+                  >
+                    <Waves size={11} />
+                    Scope / OSC
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gym-copy-link-btn"
+                    title="Copy direct link to this Gym view"
+                    onClick={handleCopyDeepLink}
+                    className={`inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium transition ${
+                      linkCopied
+                        ? "text-[#7ce2ad]"
+                        : "text-[#aaaaaa] hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                    }`}
+                  >
+                    {linkCopied ? <Check size={11} /> : <Link2 size={11} />}
+                    {linkCopied ? "Copied" : "Link"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gym-focus-expand-controls-btn"
+                    onClick={() => setFocusStage(false)}
+                    className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2.5 text-[11px] font-medium text-[#dddddd] transition hover:border-[#555555] hover:text-[#e8e8e8]"
+                  >
+                    <SlidersHorizontal size={11} />
+                    Models &amp; Tune
+                  </button>
+                </div>
+              </div>
+            ) : (
+            /* TOP MODEL BAR (Constant-height monochrome card — Row 1: Models, Row 2: Unlocks OR inline Save/Reset) */
+            railTab === "solo" ? (
               <div className="rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-2">
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="relative flex min-w-0 flex-1 items-center">
@@ -995,6 +1142,16 @@ export function GymView({
                     >
                       {linkCopied ? <Check size={11} /> : <Link2 size={11} />}
                       {linkCopied ? "Copied" : "Link"}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="gym-enter-focus-btn"
+                      title="Collapse sidebar & model bar into Focus Playground Mode"
+                      onClick={() => setFocusStage(true)}
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                    >
+                      <Maximize2 size={11} />
+                      Focus
                     </button>
                     {onForkToProject && (
                       <button
@@ -1204,6 +1361,16 @@ export function GymView({
                       {linkCopied ? <Check size={11} /> : <Link2 size={11} />}
                       {linkCopied ? "Copied" : "Link"}
                     </button>
+                    <button
+                      type="button"
+                      data-testid="gym-enter-focus-btn"
+                      title="Collapse sidebar & model bar into Focus Playground Mode"
+                      onClick={() => setFocusStage(true)}
+                      className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-transparent px-2 text-[11px] font-medium text-[#aaaaaa] transition hover:bg-[#2c2c2c] hover:text-[#e8e8e8]"
+                    >
+                      <Maximize2 size={11} />
+                      Focus
+                    </button>
                     {onForkToProject && (
                       <button
                         type="button"
@@ -1348,6 +1515,7 @@ export function GymView({
                   )}
                 </div>
               </div>
+            )
             )}
 
             {/* ZONE 2: ONE UNIFIED 60FPS PLAYGROUND CARD (Experiment Pills in header · Hero Canvas · Gestures in footer) */}
@@ -1524,7 +1692,9 @@ export function GymView({
               }
             />
             {/* The Gym's QA zone: this scenario's studies, worked to a promoted result. */}
-            <GymStudiesZone scenarioId={activeScenarioId} contextTitle={activeContextTitle} />
+            {!isFocusedPlayground && (
+              <GymStudiesZone scenarioId={activeScenarioId} contextTitle={activeContextTitle} />
+            )}
           </>
         )}
       </div>

@@ -764,15 +764,15 @@ export function ValidationHeroStage({
                   setExemplarMode(true);
                 }
               }}
-              title="Click on an object on stage to lock a YOLOE-26 visual exemplar"
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+              title="Click any object on stage for a quick temporary YOLOE lock (use Sandbox → Teach Object to save to a project pack)"
+              className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[10px] font-semibold transition ${
                 exemplarMode
-                  ? "border-orange-400/50 bg-orange-500/20 text-orange-100"
-                  : "border-white/12 bg-white/[0.05] text-white/75 hover:text-white"
+                  ? "border-[#ff7a2c] bg-[#23201e] text-[#ff7a2c]"
+                  : "border-[#333333] bg-[#202020] text-[#cccccc] hover:border-[#555555] hover:text-[#e8e8e8]"
               }`}
             >
               <SquareDashed size={10} />
-              {exemplarMode ? "Pick Exemplar (Click)" : "Visual Prompt"}
+              {exemplarMode ? "Click Object on Stage" : "Pick Object"}
             </button>
           )}
 
@@ -1408,34 +1408,54 @@ export function ValidationHeroStage({
 
         {/* Standby Start Overlay */}
         {!tracker.running && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#141414]/82 p-6 text-center backdrop-blur-md">
-            <h2 className="text-base font-semibold text-white">Start a Camera to Enter the Gym</h2>
-            <p className="mt-1 max-w-md text-xs text-white/60">{plugin.tagline}</p>
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#141414]/84 p-6 text-center backdrop-blur-md">
+            <h2 className="text-[16px] font-semibold tracking-tight text-[#e8e8e8]">
+              {plugin.title}
+            </h2>
+            <p className="mt-1 max-w-md text-[12px] text-[#aaaaaa]">{plugin.tagline}</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
-                onClick={() => void tracker.start("webcam")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#ff7a2c] px-4 py-2 text-xs font-semibold text-[#1d1d1d] hover:opacity-90"
+                data-testid="stage-standby-start-btn"
+                onClick={() => void tracker.smartStart()}
+                className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-4 py-2 text-[12px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
               >
-                <Video size={14} /> Start Webcam
+                <Video size={14} /> Start Camera
+              </button>
+              <button
+                type="button"
+                data-testid="stage-standby-demo-btn"
+                onClick={() => void tracker.selectRecordedScenario(plugin.recommendedClip)}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#242424] px-4 py-2 text-[12px] font-medium text-[#e8e8e8] transition hover:border-[#ff7a2c] hover:bg-[#23201e]"
+              >
+                <Film size={13} /> Try Demo Clip
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-wrap justify-center gap-1.5 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() => void tracker.start("webcam")}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] px-2.5 py-1 text-[#aaaaaa] transition hover:border-[#555555] hover:text-[#e8e8e8]"
+              >
+                <Video size={11} /> Webcam
               </button>
               <button
                 type="button"
                 onClick={() => void tracker.start("native-ane")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-100 hover:bg-sky-500/25"
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] px-2.5 py-1 text-[#aaaaaa] transition hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
               >
-                <Play size={14} /> ANE 60fps (:8770)
+                <Play size={11} /> ANE 60fps (:8770)
               </button>
               <button
                 type="button"
                 onClick={() => void tracker.start("blackmagic")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-medium text-white hover:bg-white/12"
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[#2c2c2c] bg-[#1d1d1d] px-2.5 py-1 text-[#aaaaaa] transition hover:border-[#555555] hover:text-[#e8e8e8]"
               >
-                <Radio size={14} /> Blackmagic :8770
+                <Radio size={11} /> Blackmagic :8770
               </button>
             </div>
             {standbyQuickActions && (
-              <div className="mt-5 flex max-w-xl flex-wrap items-center justify-center gap-1.5 border-t border-white/[0.08] pt-4">
+              <div className="mt-4 flex max-w-xl flex-wrap items-center justify-center gap-1.5 border-t border-[#2c2c2c] pt-3.5">
                 {standbyQuickActions}
               </div>
             )}

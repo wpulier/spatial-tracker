@@ -76,7 +76,7 @@ describe("Discoverable TouchDesigner & Roboflow Playground UX", () => {
     await act(async () => {
       root.render(
         <SpatialTrackerProvider>
-          <SpatialTrackerStudio />
+          <SpatialTrackerStudio initialTab="gym" />
         </SpatialTrackerProvider>,
       );
     });

@@ -259,3 +259,25 @@ export function buildGymDeepLinkUrl(
   url.search = buildGymDeepLinkSearch(url.search, state, stacks);
   return url.toString();
 }
+
+/**
+ * Build a clean query string when navigating to any non-Gym Studio tab.
+ * Clears stale Gym-only params (`stack`, `category`, `scenario`, `discover`, `workbench`, etc.)
+ * while preserving `service`, `project`, `study`, `request`, and `simDataset`.
+ * Calling with `"home"` omits `tab` so `/studio/` remains clean.
+ */
+export function buildStudioTabSearch(currentSearch: string, tab: string): string {
+  const q = new URLSearchParams(currentSearch);
+  for (const key of GYM_URL_KEYS) {
+    q.delete(key);
+  }
+  if (tab === "home") {
+    q.delete("tab");
+  } else if (tab === "datasets") {
+    q.set("tab", "studies");
+  } else {
+    q.set("tab", tab);
+  }
+  const str = q.toString();
+  return str ? `?${str}` : "";
+}

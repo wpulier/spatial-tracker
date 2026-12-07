@@ -397,6 +397,13 @@ export interface ExemplarPackStripProps {
   cameraRunning?: boolean;
   teaching: boolean;
   pack: ExemplarPackResponse | null;
+  trainerEvent?: {
+    type?: string;
+    jobId?: string;
+    kind?: string;
+    progress?: number;
+    error?: string | null;
+  } | null;
   onPackChange: (pack: ExemplarPackResponse | null) => void;
   onToggleTeach: () => void;
   onOpenTrainingStudio?: () => void;
@@ -412,12 +419,14 @@ export function ExemplarPackStrip({
   cameraRunning = true,
   teaching,
   pack,
+  trainerEvent = null,
   onPackChange,
   onToggleTeach,
   onOpenTrainingStudio,
 }: ExemplarPackStripProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fewShotMsg, setFewShotMsg] = useState<string | null>(null);
+  const [fewShotJobId, setFewShotJobId] = useState<string | null>(null);
   const thresholdTimersRef = useRef<Map<string, number>>(new Map());
   const base = serviceUrl.replace(/\/$/, "");
 
@@ -543,7 +552,8 @@ export function ExemplarPackStrip({
         setFewShotMsg(json.error || "Few-shot job failed to start");
       } else {
         const jid = json.jobId ?? json.job?.id ?? "running";
-        setFewShotMsg(`Training portable ONNX classifier (${jid}) — check Studies → Train.`);
+        setFewShotJobId(jid);
+        setFewShotMsg(`Baking portable ONNX classifier (${jid})…`);
       }
     } catch (err) {
       setFewShotMsg(err instanceof Error ? err.message : "Few-shot request failed");
@@ -621,7 +631,28 @@ export function ExemplarPackStrip({
         </div>
       </div>
 
-      {fewShotMsg && <div className="text-[10.5px] text-[#dddddd]">{fewShotMsg}</div>}
+      {(fewShotMsg || (fewShotJobId && trainerEvent?.jobId === fewShotJobId)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[10.5px] text-[#dddddd]">
+          <span>
+            {fewShotJobId && trainerEvent?.jobId === fewShotJobId
+              ? trainerEvent.type === "trainer.completed"
+                ? "✓ Portable Few-Shot ONNX ready — open Training Studio to test or ship."
+                : trainerEvent.type === "trainer.failed"
+                  ? `Training failed: ${trainerEvent.error || "check Training Studio"}`
+                  : `Baking portable Few-Shot ONNX… ${Math.round((trainerEvent.progress ?? 0) * 100)}%`
+              : fewShotMsg}
+          </span>
+          {onOpenTrainingStudio && (
+            <button
+              type="button"
+              onClick={onOpenTrainingStudio}
+              className="shrink-0 font-mono text-[10px] font-medium text-[#ff7a2c] hover:underline"
+            >
+              Open Train →
+            </button>
+          )}
+        </div>
+      )}
 
       {items.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-0.5">

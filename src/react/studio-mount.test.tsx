@@ -107,8 +107,24 @@ describe("SpatialTrackerStudio full React 19 mount & zero-console-error smoke te
       );
     });
 
-    // 1. Gym Solo categories + Discover gallery + Experiment pills + ActiveGesturePill + GestureFlipStrip + Stacks
+    // 0. Default Home Launchpad mounts cleanly with zero 20-item sidebar + Train tab is 1 click away
     expect(container.textContent).toContain("Spatial Tracker");
+    expect(container.querySelector('[data-testid="home-launchpad-view"]')).not.toBeNull();
+    expect(container.textContent).toContain("Play with your camera");
+    expect(container.querySelectorAll('[data-testid^="discover-figure-"]').length).toBeGreaterThanOrEqual(8);
+
+    const headerNav = container.querySelector("header nav")!;
+    await clickButton((t) => t === "Train", headerNav);
+    const trainDeadline = Date.now() + 2500;
+    while (Date.now() < trainDeadline && !container.textContent?.includes("Teach & Train Custom AI")) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 25));
+      });
+    }
+    expect(container.textContent).toContain("Teach & Train Custom AI");
+
+    // 1. Gym Solo categories + Discover gallery + Experiment pills + ActiveGesturePill + GestureFlipStrip + Stacks
+    await clickButton((t) => t === "Gym", headerNav);
     expect(container.textContent).toContain("Tracks");
     expect(container.textContent).toContain("Experiment");
     expect(container.querySelector('[data-testid="active-gesture-pill"]')).not.toBeNull();

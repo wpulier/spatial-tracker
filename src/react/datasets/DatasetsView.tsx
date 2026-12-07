@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Columns2,
   Copy,
+  Cpu,
   Database,
   ExternalLink,
   Eye,
@@ -17,6 +18,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -26,10 +28,10 @@ import {
   Zap,
 } from "lucide-react";
 import { useSpatialTracker } from "../provider";
-import { TrainStudioPanel } from "../TrainStudioPanel";
+import { TrainStudioPanel, type TrainGearTab } from "../TrainStudioPanel";
 import { StudiesTree } from "./StudiesTree";
 import { StudyPanel } from "./StudyPanel";
-import { fetchAllStudies, studyRef, type StudySummary } from "./studies-api";
+import { createStudy, fetchAllStudies, studyRef, toStudyId, type StudySummary } from "./studies-api";
 import {
   datasetFileUrl,
   deleteDataset,
@@ -50,10 +52,23 @@ import {
 
 export interface DatasetsViewProps {
   initialDatasetId?: string | null;
+  initialStudyRef?: string | null;
+  activeProjectId?: string | null;
+  initialWorkbenchMode?: "study" | "train";
+  initialTrainGear?: TrainGearTab;
   onLoadIntoGym?: (videoUrl: string, title: string) => void;
   onLoadIntoSandbox?: (videoUrl: string, title: string) => void;
-  onTestCustomModelInSandbox?: (projectId: string, modelId?: string, kind?: string) => void;
+  onTestCustomModelInSandbox?: (
+    projectId: string,
+    modelId?: string,
+    kind?: string,
+    featureProfile?: string,
+  ) => void;
   onOpenTeachInSandbox?: (projectId: string) => void;
+  onOpenTrainTab?: (
+    study?: { projectId: string; surface: string; studyId: string } | null,
+    gear?: TrainGearTab,
+  ) => void;
   onUntaggedCountChange?: (count: number) => void;
 }
 
@@ -110,14 +125,35 @@ function fmtTc(sec: number): string {
 
 export function DatasetsView({
   initialDatasetId = null,
+  initialStudyRef = null,
+  activeProjectId = null,
+  initialWorkbenchMode = "study",
+  initialTrainGear,
   onLoadIntoGym,
   onLoadIntoSandbox,
   onTestCustomModelInSandbox,
   onOpenTeachInSandbox,
+  onOpenTrainTab,
   onUntaggedCountChange,
 }: DatasetsViewProps) {
   const tracker = useSpatialTracker();
   const serviceUrl = tracker.serviceUrl;
+
+  const [workbenchMode, setWorkbenchMode] = useState<"study" | "train">(initialWorkbenchMode);
+  const [trainGearOverride, setTrainGearOverride] = useState<TrainGearTab | undefined>(initialTrainGear);
+  const [newStudyOpen, setNewStudyOpen] = useState(false);
+  const [newStudyTitle, setNewStudyTitle] = useState("");
+  const [newStudyQuestion, setNewStudyQuestion] = useState("");
+  const [newStudyBusy, setNewStudyBusy] = useState(false);
+  const [newStudyError, setNewStudyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWorkbenchMode(initialWorkbenchMode);
+  }, [initialWorkbenchMode]);
+
+  useEffect(() => {
+    if (initialTrainGear) setTrainGearOverride(initialTrainGear);
+  }, [initialTrainGear]);
 
   const [catalog, setCatalog] = useState<DatasetCatalog | null>(null);
   const [loadingCat, setLoadingCat] = useState(true);
@@ -126,7 +162,10 @@ export function DatasetsView({
   const [selectedId, setSelectedId] = useState<string | null>(initialDatasetId);
   // Studies first (docs/QA_STUDIES.md): the Gym and each project, their studies, each study's videos.
   const [studies, setStudies] = useState<StudySummary[]>([]);
-  const [selectedStudy, setSelectedStudy] = useState<string | null>(null);
+  const [selectedStudy, setSelectedStudy] = useState<string | null>(initialStudyRef);
+  useEffect(() => {
+    if (initialStudyRef) setSelectedStudy(initialStudyRef);
+  }, [initialStudyRef]);
   const [detail, setDetail] = useState<DatasetDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -699,34 +738,120 @@ export function DatasetsView({
     ? "Blind gold pass: the live overlay and live-trace scores stay hidden until a person confirms these labels."
     : null;
 
+  const handleCreateQuickStudy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = toStudyId(newStudyTitle);
+    if (!id || newStudyQuestion.trim().length < 8) return;
+    setNewStudyBusy(true);
+    setNewStudyError(null);
+    const targetProject = activeProjectId ?? "studio";
+    const res = await createStudy(serviceUrl, {
+      projectId: targetProject,
+      surface: "sandbox",
+      id,
+      title: newStudyTitle.trim(),
+      question: newStudyQuestion.trim(),
+      labels: { mode: "event_windows", kinds: ["trigger", "negative"] },
+      by: "Studio",
+    });
+    setNewStudyBusy(false);
+    if (!res.ok) {
+      setNewStudyError(res.error || "Could not create study");
+      return;
+    }
+    setNewStudyOpen(false);
+    setNewStudyTitle("");
+    setNewStudyQuestion("");
+    const ref = `${targetProject}/sandbox/${id}`;
+    setSelectedStudy(ref);
+    setSelectedId(null);
+    await refreshCatalog();
+    flashNotice(`Created study "${id}" in ${targetProject}`);
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
       {/* LEFT VAULT RAIL */}
       <aside className="flex flex-col gap-3">
-        <div className="rounded-[6px] border border-[#333333] bg-[#242424] p-3">
+        <div className="rounded-[6px] border border-[#333333] bg-[#272727] p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Database size={14} className="text-[#ff7a2c]" />
+              <Database size={13} className="text-[#ff7a2c]" />
               <span className="text-[12.5px] font-semibold text-[#e8e8e8]">Studies</span>
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setImportOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-[4px] border border-[#333333] bg-[#202020] px-2 py-1 text-[10.5px] font-medium text-[#dddddd] hover:border-[#ff7a2c] hover:text-[#e8e8e8]"
+                data-testid="studies-new-btn"
+                onClick={() => {
+                  setNewStudyOpen((v) => !v);
+                  setImportOpen(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[10.5px] font-medium transition ${
+                  newStudyOpen
+                    ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                    : "border-[#333333] bg-[#202020] text-[#dddddd] hover:border-[#ff7a2c]"
+                }`}
+              >
+                <Plus size={11} /> New
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportOpen((v) => !v);
+                  setNewStudyOpen(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[10.5px] font-medium transition ${
+                  importOpen
+                    ? "border-[#ff7a2c] bg-[#23201e] text-[#e8e8e8]"
+                    : "border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
+                }`}
               >
                 <Upload size={11} /> Import
               </button>
               <button
                 type="button"
                 onClick={() => void refreshCatalog()}
-                title="Refresh Vault"
-                className="grid h-6 w-6 place-items-center rounded-[4px] border border-[#333333] bg-[#202020] text-[#aaaaaa] hover:text-[#e8e8e8]"
+                title="Refresh Studies"
+                className="grid h-6 w-6 place-items-center rounded-[4px] border border-[#333333] bg-[#202020] text-[#aaaaaa] hover:border-[#555555] hover:text-[#e8e8e8]"
               >
                 <RefreshCw size={11} />
               </button>
             </div>
           </div>
+
+          {newStudyOpen && (
+            <form
+              onSubmit={(e) => void handleCreateQuickStudy(e)}
+              className="mt-2.5 space-y-2 rounded-[6px] border border-[#333333] bg-[#202020] p-2.5 text-[11px]"
+            >
+              <div className="font-semibold text-[#e8e8e8]">
+                New Study ({activeProjectId ?? "studio"})
+              </div>
+              <input
+                type="text"
+                value={newStudyTitle}
+                onChange={(e) => setNewStudyTitle(e.target.value)}
+                placeholder="Title (e.g. Desk Snap Gesture)…"
+                className="w-full rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+              />
+              <input
+                type="text"
+                value={newStudyQuestion}
+                onChange={(e) => setNewStudyQuestion(e.target.value)}
+                placeholder="Goal / question (min 8 chars)…"
+                className="w-full rounded-[4px] border border-[#333333] bg-[#1c1c1c] px-2 py-1 text-[#e8e8e8] outline-none focus:border-[#ff7a2c]"
+              />
+              {newStudyError && <div className="text-[10.5px] text-rose-300">{newStudyError}</div>}
+              <button
+                type="submit"
+                disabled={newStudyBusy || !toStudyId(newStudyTitle) || newStudyQuestion.trim().length < 8}
+                className="w-full rounded-[4px] bg-[#ff7a2c] py-1.5 text-[11px] font-semibold text-[#1d1d1d] hover:opacity-90 disabled:opacity-40"
+              >
+                {newStudyBusy ? "Creating…" : "Create Study"}
+              </button>
+            </form>
+          )}
 
 
           {importOpen && (
@@ -812,51 +937,143 @@ export function DatasetsView({
 
       {/* RIGHT WORKBENCH */}
       <section className="flex min-w-0 flex-col gap-3">
+        {/* Clean Mode Switch: Study & Experiments | Train Custom Model */}
+        {!selectedId && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#333333] bg-[#242424] px-3 py-2">
+            <div
+              role="tablist"
+              aria-label="Studies workspace mode"
+              className="inline-flex rounded-[4px] border border-[#333333] bg-[#1c1c1c] p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                role="tab"
+                data-testid="studies-mode-study"
+                aria-selected={workbenchMode === "study"}
+                onClick={() => setWorkbenchMode("study")}
+                className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-medium transition ${
+                  workbenchMode === "study"
+                    ? "bg-[#333333] text-[#e8e8e8]"
+                    : "text-[#888888] hover:text-[#e8e8e8]"
+                }`}
+              >
+                <FlaskConical size={11} />
+                Study &amp; Experiments
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="studies-mode-train"
+                aria-selected={workbenchMode === "train"}
+                onClick={() => setWorkbenchMode("train")}
+                className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-1 font-medium transition ${
+                  workbenchMode === "train"
+                    ? "bg-[#333333] text-[#e8e8e8]"
+                    : "text-[#888888] hover:text-[#e8e8e8]"
+                }`}
+              >
+                <Cpu size={11} className={workbenchMode === "train" ? "text-[#ff7a2c]" : ""} />
+                Train Custom Model
+              </button>
+            </div>
+            <span className="font-mono text-[10px] text-[#777777]">
+              {selectedStudy
+                ? selectedStudy
+                : `Project: ${activeProjectId ?? "studio"} · Teach Objects & ONNX ready`}
+            </span>
+          </div>
+        )}
+
         {actionNotice && (
-          <div className="flex items-center justify-between rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3.5 py-2 text-[12px] text-emerald-100">
+          <div className="flex items-center justify-between rounded-[6px] border border-[#32b877]/40 bg-[#1f2622] px-3.5 py-2 text-[12px] text-[#7ce2ad]">
             <span>{actionNotice}</span>
-            <button type="button" onClick={() => setActionNotice(null)} className="text-emerald-200/70 hover:text-white">
+            <button type="button" onClick={() => setActionNotice(null)} className="text-[#aaaaaa] hover:text-[#e8e8e8]">
               ✕
             </button>
           </div>
         )}
 
-        {selectedStudy && !selectedId && (() => {
-          const [projId, surfId, stId] = selectedStudy.split("/");
+        {!selectedId && workbenchMode === "train" && (() => {
+          const [projId, surfId, stId] = selectedStudy ? selectedStudy.split("/") : [];
+          const resolvedProject = projId || activeProjectId || "studio";
           return (
-            <>
-              <StudyPanel serviceUrl={serviceUrl} studyRef={selectedStudy} onSelectVideo={(id) => setSelectedId(id)} />
-              {projId && surfId && stId && (
-                <TrainStudioPanel
-                  serviceUrl={serviceUrl}
-                  projectId={projId}
-                  surface={surfId}
-                  studyId={stId}
-                  onTestInSandbox={
-                    onTestCustomModelInSandbox
-                      ? (modelId, kind) => onTestCustomModelInSandbox(projId, modelId, kind)
-                      : undefined
-                  }
-                  onOpenTeachInSandbox={onOpenTeachInSandbox}
-                />
-              )}
-            </>
+            <TrainStudioPanel
+              serviceUrl={serviceUrl}
+              projectId={resolvedProject}
+              surface={surfId || null}
+              studyId={stId || null}
+              initialGear={trainGearOverride}
+              onCreateStudy={() => setNewStudyOpen(true)}
+              onTestInSandbox={
+                onTestCustomModelInSandbox
+                  ? (modelId, kind, featureProfile) =>
+                      onTestCustomModelInSandbox(resolvedProject, modelId, kind, featureProfile)
+                  : undefined
+              }
+              onOpenTeachInSandbox={onOpenTeachInSandbox}
+            />
           );
         })()}
+
+        {!selectedId && workbenchMode === "study" && selectedStudy && (
+          <StudyPanel
+            serviceUrl={serviceUrl}
+            studyRef={selectedStudy}
+            onSelectVideo={(id) => setSelectedId(id)}
+            onOpenTrain={() => {
+              if (onOpenTrainTab) {
+                const [projId, surfId, stId] = selectedStudy.split("/");
+                onOpenTrainTab(
+                  projId && surfId && stId
+                    ? { projectId: projId, surface: surfId, studyId: stId }
+                    : null,
+                  "gear1-temporal",
+                );
+              } else {
+                setWorkbenchMode("train");
+              }
+            }}
+          />
+        )}
+
         {selectedStudy && selectedId && (
-          <button type="button" onClick={() => setSelectedId(null)} className="self-start text-[11.5px] text-sky-300 hover:text-sky-200">
-            ‹ Back to the study
+          <button type="button" onClick={() => setSelectedId(null)} className="self-start font-mono text-[11px] text-[#ff7a2c] hover:underline">
+            ‹ Back to study
           </button>
         )}
 
-        {!selectedStudy && !detail && !loadingDetail && (
-          <div className="grid min-h-[420px] place-items-center rounded-2xl border border-white/[0.09] bg-[#242424] p-8 text-center">
-            <div className="max-w-md space-y-2">
-              <Database size={26} className="mx-auto text-emerald-300" />
-              <h2 className="text-sm font-semibold text-white">Select or Record a Ground-Truth Test Set</h2>
-              <p className="text-xs text-white/60">
-                Record any live Gym or Sandbox session (Raw + Overlay + Trace), run the A→Z Forge to extract 1:1 native-FPS frames and 3.5× microscope audit sheets, then compare Vision accuracy frame-for-frame.
+        {!selectedStudy && !detail && !loadingDetail && workbenchMode === "study" && (
+          <div className="grid min-h-[380px] place-items-center rounded-[6px] border border-[#333333] bg-[#242424] p-8 text-center">
+            <div className="max-w-md space-y-3">
+              <Database size={24} className="mx-auto text-[#ff7a2c]" />
+              <h2 className="text-[14px] font-semibold text-[#e8e8e8]">Studies &amp; Custom Model Training</h2>
+              <p className="text-[12px] leading-relaxed text-[#888888]">
+                Create a study to measure and improve gestures on real footage — or switch straight to{" "}
+                <strong className="font-medium text-[#dddddd]">Train Custom Model</strong> to bake taught Sandbox objects or import an .onnx detector.
               </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setNewStudyOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#333333] bg-[#202020] px-3 py-1.5 text-[11.5px] font-medium text-[#e8e8e8] transition hover:border-[#ff7a2c]"
+                >
+                  <Plus size={12} /> Create First Study
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenTrainTab) {
+                      onOpenTrainTab(null, "gear2-fewshot");
+                    } else {
+                      setTrainGearOverride("gear2-fewshot");
+                      setWorkbenchMode("train");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#ff7a2c] px-3 py-1.5 text-[11.5px] font-semibold text-[#1d1d1d] transition hover:opacity-90"
+                >
+                  <Cpu size={12} /> Open Custom Trainer
+                </button>
+              </div>
             </div>
           </div>
         )}

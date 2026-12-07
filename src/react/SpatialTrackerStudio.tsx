@@ -10,19 +10,26 @@ import { ForkToProjectModal, type ForkToProjectSeed } from "./ForkToProjectModal
 import type { DiscoverWorkflowId } from "./GymDiscoverGallery";
 import { GymView } from "./GymView";
 import type { GymWorkbenchTab } from "./GymWorkbenchDock";
-import { parseGymDeepLink } from "./gym-deep-link";
+import { buildStudioTabSearch, parseGymDeepLink, type GymDeepLink } from "./gym-deep-link";
+import { HomeLaunchpadView } from "./HomeLaunchpadView";
 import { ModelsHardwareModal } from "./ModelsHardwareModal";
 import { PoweringView } from "./PoweringView";
 import { ProjectContextBar } from "./ProjectContextBar";
 import { useSpatialTracker, useSpatialTrackerActions } from "./provider";
 import { SandboxView, type SandboxLaunchIntent } from "./SandboxView";
 import { StudioTopBar, type StudioTabId } from "./StudioTopBar";
+import type { TrainGearTab } from "./TrainStudioPanel";
+import type { TrainStudyTarget } from "./TrainWorkbenchView";
 import { fetchDatasetCatalog } from "./datasets/dataset-api";
 import { GymSimLiveRunner, readGymSimLiveRequest } from "./datasets/GymSimLiveRunner";
 import { readStudyLink } from "./datasets/studies-api";
 
 const LazyDatasetsView = lazy(() =>
   import("./datasets/DatasetsView").then((m) => ({ default: m.DatasetsView })),
+);
+
+const LazyTrainWorkbenchView = lazy(() =>
+  import("./TrainWorkbenchView").then((m) => ({ default: m.TrainWorkbenchView })),
 );
 
 export interface SpatialTrackerStudioProps {
@@ -37,15 +44,21 @@ export interface SpatialTrackerStudioProps {
 }
 
 const VALID_TABS: ReadonlySet<StudioTabId> = new Set([
+  "home",
   "gym",
   "sandbox",
+  "train",
   "compare",
   "datasets",
   "defaults",
   "powering",
 ]);
 
-function resolveInitialTab(propTab?: StudioTabId): StudioTabId {
+function resolveInitialTab(
+  propTab?: StudioTabId,
+  initialGymLink?: GymDeepLink | null,
+  hasStudyOrSim?: boolean,
+): StudioTabId {
   if (propTab && VALID_TABS.has(propTab)) return propTab;
   if (typeof window !== "undefined") {
     const raw = new URLSearchParams(window.location.search).get("tab");
@@ -53,7 +66,8 @@ function resolveInitialTab(propTab?: StudioTabId): StudioTabId {
     const q = (raw === "studies" ? "datasets" : raw) as StudioTabId | null;
     if (q && VALID_TABS.has(q)) return q;
   }
-  return "gym";
+  if (initialGymLink || hasStudyOrSim) return "gym";
+  return "home";
 }
 
 function resolveInitialProjectId(propProjectId?: string): string | undefined {
@@ -82,7 +96,14 @@ export function SpatialTrackerStudio({
   const [initialGymLink] = useState(() =>
     typeof window !== "undefined" ? parseGymDeepLink(window.location.search, tracker.defaults.stacks) : null,
   );
-  const [activeTab, setActiveTab] = useState<StudioTabId>(() => resolveInitialTab(initialTab));
+  // ?simDataset=<clip>: play a Gym study clip through the Gym as if live and store it as a run.
+  const [simRequest] = useState(() => (typeof window !== "undefined" ? readGymSimLiveRequest(window.location.search) : null));
+  // ?study=<project>/<surface>/<study>&request=<id> (the study page's "Open Studio"): open exactly the test it
+  // wants recorded: the Gym on the study's scenario or stack, the camera on. Rec Test picks up the request.
+  const [studyLink] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search) : null));
+  const [activeTab, setActiveTab] = useState<StudioTabId>(() =>
+    resolveInitialTab(initialTab, initialGymLink, Boolean(studyLink || simRequest)),
+  );
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(() => {
     const init = resolveInitialProjectId(initialProjectId);
     return init ? init.trim().toLowerCase() : null;
@@ -105,6 +126,9 @@ export function SpatialTrackerStudio({
     targetId: string;
   }>({ kind: "solo", targetId: "hands" });
   const [focusedDatasetId, setFocusedDatasetId] = useState<string | null>(null);
+  const [focusedStudyRef, setFocusedStudyRef] = useState<string | null>(null);
+  const [trainInitialGear, setTrainInitialGear] = useState<TrainGearTab | undefined>(undefined);
+  const [trainStudyTarget, setTrainStudyTarget] = useState<TrainStudyTarget | null>(null);
   const [untaggedDatasetsCount, setUntaggedDatasetsCount] = useState(0);
   const [hardwareModalOpen, setHardwareModalOpen] = useState(false);
   const [forkModalSeed, setForkModalSeed] = useState<ForkToProjectSeed | null>(null);
@@ -114,18 +138,18 @@ export function SpatialTrackerStudio({
     setForkModalSeed(seed ?? null);
     setForkModalOpen(true);
   };
-  // ?simDataset=<clip>: play a Gym study clip through the Gym as if live and store it as a run.
-  const [simRequest] = useState(() => (typeof window !== "undefined" ? readGymSimLiveRequest(window.location.search) : null));
   const [gymMount, setGymMount] = useState<{
     key: number;
     scenarioId: string | null;
     discoverOpen: boolean;
+    focusStage: boolean;
     backdrop: StageBackdropMode | null;
     workbenchTab: GymWorkbenchTab | null;
   }>(() => ({
     key: 0,
     scenarioId: initialGymLink?.scenarioId ?? null,
     discoverOpen: Boolean(initialGymLink?.discover),
+    focusStage: false,
     backdrop: initialGymLink?.backdrop ?? null,
     workbenchTab: initialGymLink?.workbench ?? null,
   }));
@@ -143,6 +167,7 @@ export function SpatialTrackerStudio({
         key: m.key + 1,
         scenarioId: t.scenarioId || null,
         discoverOpen: false,
+        focusStage: false,
         backdrop: null,
         workbenchTab: null,
       }));
@@ -151,9 +176,6 @@ export function SpatialTrackerStudio({
     [],
   );
 
-  // ?study=<project>/<surface>/<study>&request=<id> (the study page's "Open Studio"): open exactly the test it
-  // wants recorded: the Gym on the study's scenario or stack, the camera on. Rec Test picks up the request.
-  const [studyLink] = useState(() => (typeof window !== "undefined" ? readStudyLink(window.location.search) : null));
   // Synchronously pre-bind the Gym's "Record into" study target when both a Gym deep link and ?study= are present.
   const [studyTargetPrebound] = useState(() => {
     if (!studyLink || !initialGymLink) return false;
@@ -219,6 +241,7 @@ export function SpatialTrackerStudio({
         key: m.key + 1,
         scenarioId: resolved.scenarioId ?? null,
         discoverOpen: Boolean(resolved.discover),
+        focusStage: false,
         backdrop: resolved.backdrop ?? null,
         workbenchTab: resolved.workbench ?? null,
       }));
@@ -263,10 +286,31 @@ export function SpatialTrackerStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sync URL cleanly for non-Gym tabs without racing GymView's own syncUrl mount effect
+  const syncNonGymTabUrl = (tab: StudioTabId) => {
+    if (tab === "gym" || simRequest || typeof window === "undefined") return;
+    try {
+      const nextSearch = buildStudioTabSearch(window.location.search, tab);
+      if (nextSearch !== window.location.search) {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${window.location.pathname}${nextSearch}${window.location.hash}`,
+        );
+      }
+    } catch {
+      // ignore URL update failures in restricted environments
+    }
+  };
+
   const handleTabChange = (tab: StudioTabId) => {
     setSandboxLaunchIntent(null);
     setActiveTab(tab);
     if (tab === "gym") {
+      setGymMount((m) => ({
+        ...m,
+        focusStage: false,
+      }));
       if (gymTarget.mode === "solo") {
         tracker.enterSoloGym(gymTarget.categoryId);
       } else if (gymTarget.stackId === null) {
@@ -274,7 +318,10 @@ export function SpatialTrackerStudio({
       } else {
         tracker.enterStackGym(gymTarget.stackId);
       }
-    } else if (tab === "sandbox") {
+      return;
+    }
+    syncNonGymTabUrl(tab);
+    if (tab === "sandbox") {
       if (focusedProjectId) {
         tracker.enterProjectSandbox(focusedProjectId);
       } else {
@@ -290,17 +337,34 @@ export function SpatialTrackerStudio({
   const handleJumpToCompare = (kind: "solo" | "stacked", targetId: string) => {
     setCompareTarget({ kind, targetId });
     setActiveTab("compare");
+    syncNonGymTabUrl("compare");
     tracker.selectDynamicCompareSuite(kind, targetId);
   };
 
   const handleTestSoloInGym = (categoryId: CategoryId) => {
     setGymTarget((prev) => ({ ...prev, mode: "solo", categoryId }));
+    setGymMount((m) => ({
+      key: m.key + 1,
+      scenarioId: null,
+      discoverOpen: false,
+      focusStage: false,
+      backdrop: null,
+      workbenchTab: null,
+    }));
     tracker.enterSoloGym(categoryId);
     setActiveTab("gym");
   };
 
   const handleTestStackInGym = (stackId: string | null) => {
     setGymTarget((prev) => ({ ...prev, mode: "stacks", stackId }));
+    setGymMount((m) => ({
+      key: m.key + 1,
+      scenarioId: null,
+      discoverOpen: false,
+      focusStage: false,
+      backdrop: null,
+      workbenchTab: null,
+    }));
     if (stackId === null) {
       tracker.handoffSandboxToGym();
     } else {
@@ -312,9 +376,15 @@ export function SpatialTrackerStudio({
   const handleOpenStackInSandbox = (stackId: string) => {
     tracker.enterSandbox(stackId);
     setActiveTab("sandbox");
+    syncNonGymTabUrl("sandbox");
   };
 
-  const handleTestCustomModelInSandbox = (projectId: string, modelId?: string, kind?: string) => {
+  const handleTestCustomModelInSandbox = (
+    projectId: string,
+    modelId?: string,
+    kind?: string,
+    featureProfile?: string,
+  ) => {
     if (projectId && projectId !== "studio") {
       setFocusedProjectId(projectId);
       tracker.enterProjectSandbox(projectId);
@@ -326,10 +396,22 @@ export function SpatialTrackerStudio({
         tracker.toggleSessionCategory("objects", true);
         tracker.switchSessionModel("objects", modelId);
       } else if (kind === "custom-temporal") {
+        const profile = (featureProfile || "hand-v1").toLowerCase();
+        if (profile.includes("face")) {
+          tracker.toggleSessionCategory("face", true);
+        } else if (profile.includes("hand+pose")) {
+          tracker.toggleSessionCategory("hands", true);
+          tracker.toggleSessionCategory("pose", true);
+        } else if (profile.includes("pose")) {
+          tracker.toggleSessionCategory("pose", true);
+        } else {
+          tracker.toggleSessionCategory("hands", true);
+        }
         tracker.updateSessionModelParams(modelId, { enabled: true });
       }
     }
     setActiveTab("sandbox");
+    syncNonGymTabUrl("sandbox");
   };
 
   const handleOpenTeachInSandbox = (projectId?: string) => {
@@ -351,12 +433,54 @@ export function SpatialTrackerStudio({
     }
     setSandboxLaunchIntent((prev) => ({ kind: "teach-object", seq: (prev?.seq ?? 0) + 1 }));
     setActiveTab("sandbox");
+    syncNonGymTabUrl("sandbox");
   };
 
-  const handleLaunchDiscoverWorkflow = (workflow: DiscoverWorkflowId) => {
+  const handleOpenTrainTab = (study?: TrainStudyTarget | null, gear?: TrainGearTab) => {
+    if (study !== undefined) setTrainStudyTarget(study);
+    if (gear) setTrainInitialGear(gear);
+    setActiveTab("train");
+    syncNonGymTabUrl("train");
+  };
+
+  const handleLaunchHomeToySolo = (
+    categoryId: CategoryId,
+    scenarioId: string,
+    preferredModelId?: string | null,
+  ) => {
+    setGymTarget((prev) => ({ ...prev, mode: "solo", categoryId }));
+    tracker.enterSoloGym(categoryId);
+    if (preferredModelId) {
+      actions.switchSessionModel(categoryId, preferredModelId);
+    }
+    setGymMount((m) => ({
+      key: m.key + 1,
+      scenarioId,
+      discoverOpen: false,
+      focusStage: true,
+      backdrop: null,
+      workbenchTab: null,
+    }));
+    setActiveTab("gym");
+  };
+
+  const handleLaunchHomeToyStack = (stackId: string) => {
+    setGymTarget((prev) => ({ ...prev, mode: "stacks", stackId }));
+    tracker.enterStackGym(stackId);
+    setGymMount((m) => ({
+      key: m.key + 1,
+      scenarioId: null,
+      discoverOpen: false,
+      focusStage: true,
+      backdrop: null,
+      workbenchTab: null,
+    }));
+    setActiveTab("gym");
+  };
+
+  const handleLaunchDiscoverWorkflow = (workflow: DiscoverWorkflowId, fromHome = false) => {
     if (workflow === "train-model") {
-      setFocusedDatasetId(null);
-      setActiveTab("datasets");
+      handleOpenTrainTab(null);
       return;
     }
     if (workflow === "teach-object") {
@@ -364,6 +488,14 @@ export function SpatialTrackerStudio({
       return;
     }
     if (workflow === "scope-osc") {
+      setGymMount((m) => ({
+        key: m.key + 1,
+        scenarioId: m.scenarioId,
+        discoverOpen: false,
+        focusStage: fromHome,
+        backdrop: null,
+        workbenchTab: "scope",
+      }));
       setActiveTab("gym");
       return;
     }
@@ -374,11 +506,13 @@ export function SpatialTrackerStudio({
     }
     setSandboxLaunchIntent((prev) => ({ kind: "spatial-recipe", seq: (prev?.seq ?? 0) + 1 }));
     setActiveTab("sandbox");
+    syncNonGymTabUrl("sandbox");
   };
 
   const handleOpenDataset = (datasetId: string) => {
     setFocusedDatasetId(datasetId);
     setActiveTab("datasets");
+    syncNonGymTabUrl("datasets");
   };
 
   const handleLoadDatasetInGym = (videoUrl: string, title: string) => {
@@ -443,11 +577,52 @@ export function SpatialTrackerStudio({
             onExitContext={() => handleSelectProjectContext(null)}
           />
         )}
+        {activeTab === "home" && (
+          <HomeLaunchpadView
+            activeProjectId={activeContextProject?.id ?? null}
+            activeProjectName={activeContextProject?.name ?? null}
+            onOpenGym={(opts) => {
+              setGymMount((m) => ({
+                key: m.key + 1,
+                scenarioId: null,
+                discoverOpen: Boolean(opts?.discover),
+                focusStage: false,
+                backdrop: null,
+                workbenchTab: null,
+              }));
+              if (gymTarget.mode === "solo") {
+                tracker.enterSoloGym(gymTarget.categoryId);
+              } else if (gymTarget.stackId === null) {
+                tracker.handoffSandboxToGym();
+              } else {
+                tracker.enterStackGym(gymTarget.stackId);
+              }
+              setActiveTab("gym");
+            }}
+            onOpenTrain={() => handleOpenTrainTab(null)}
+            onOpenSandbox={() => handleTabChange("sandbox")}
+            onLaunchToySolo={handleLaunchHomeToySolo}
+            onLaunchToyStack={handleLaunchHomeToyStack}
+            onLaunchWorkflow={(wf) => handleLaunchDiscoverWorkflow(wf, true)}
+            onTestCustomModel={(pid, mid, kind, profile) =>
+              handleTestCustomModelInSandbox(pid, mid, kind, profile)
+            }
+            onOpenProjectSandbox={(pid) => {
+              handleSelectProjectContext(pid);
+              tracker.enterProjectSandbox(pid);
+              setActiveTab("sandbox");
+              syncNonGymTabUrl("sandbox");
+            }}
+          />
+        )}
+
         {activeTab === "gym" && (
           <GymView
             key={gymMount.key}
             initialScenarioId={gymMount.scenarioId}
             initialDiscoverOpen={gymMount.discoverOpen}
+            initialFocusStage={gymMount.focusStage}
+            onBackToHome={() => handleTabChange("home")}
             initialBackdrop={gymMount.backdrop}
             initialWorkbenchTab={gymMount.workbenchTab}
             syncUrl={!simRequest}
@@ -460,7 +635,7 @@ export function SpatialTrackerStudio({
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
             onForkToProject={openForkModal}
-            onLaunchDiscoverWorkflow={handleLaunchDiscoverWorkflow}
+            onLaunchDiscoverWorkflow={(wf) => handleLaunchDiscoverWorkflow(wf, false)}
           />
         )}
 
@@ -475,17 +650,47 @@ export function SpatialTrackerStudio({
                 mode: "stacks",
                 stackId: null,
               }));
+              setGymMount((m) => ({
+                key: m.key + 1,
+                scenarioId: null,
+                discoverOpen: false,
+                focusStage: false,
+                backdrop: null,
+                workbenchTab: null,
+              }));
               setActiveTab("gym");
             }}
             onCompareStack={() => handleJumpToCompare("stacked", "__sandbox__")}
             onOpenHardwareModal={() => setHardwareModalOpen(true)}
             onOpenDataset={handleOpenDataset}
             onForkToProject={openForkModal}
-            onOpenTrainingStudio={() => {
-              setFocusedDatasetId(null);
-              setActiveTab("datasets");
-            }}
+            onOpenTrainingStudio={(gear) => handleOpenTrainTab(null, gear)}
           />
+        )}
+
+        {activeTab === "train" && (
+          <Suspense
+            fallback={
+              <div className="grid min-h-[320px] place-items-center rounded-[6px] border border-[#333333] bg-[#242424] text-xs text-[#888888]">
+                Loading Custom AI Training Workbench…
+              </div>
+            }
+          >
+            <LazyTrainWorkbenchView
+              activeProjectId={activeContextProject?.id ?? null}
+              activeProjectName={activeContextProject?.name ?? null}
+              initialGear={trainInitialGear}
+              initialStudy={trainStudyTarget}
+              onTestCustomModelInSandbox={handleTestCustomModelInSandbox}
+              onOpenTeachInSandbox={handleOpenTeachInSandbox}
+              onOpenStudies={(studyRefStr) => {
+                setFocusedDatasetId(null);
+                setFocusedStudyRef(studyRefStr ?? null);
+                setActiveTab("datasets");
+                syncNonGymTabUrl("datasets");
+              }}
+            />
+          </Suspense>
         )}
 
         {activeTab === "compare" && (
@@ -506,10 +711,13 @@ export function SpatialTrackerStudio({
           >
             <LazyDatasetsView
               initialDatasetId={focusedDatasetId}
+              initialStudyRef={focusedStudyRef}
+              activeProjectId={activeContextProject?.id ?? null}
               onLoadIntoGym={handleLoadDatasetInGym}
               onLoadIntoSandbox={handleLoadDatasetInSandbox}
               onTestCustomModelInSandbox={handleTestCustomModelInSandbox}
               onOpenTeachInSandbox={handleOpenTeachInSandbox}
+              onOpenTrainTab={handleOpenTrainTab}
               onUntaggedCountChange={setUntaggedDatasetsCount}
             />
           </Suspense>
