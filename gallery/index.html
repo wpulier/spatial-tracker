@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Spatial Tracker — Camera controls for the web</title>
+    <meta
+      name="description"
+      content="Add camera controls to a web app. Experiment with interactive recipes, bring your own model and test the result."
+    />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./"><img src="./mark.svg" width="32" height="32" alt="" /> Spatial Tracker</a>
+      <nav>
+        <a href="#recipes">Recipes</a
+        ><a href="https://github.com/wpulier/spatial-tracker/tree/main/web">Docs ↗</a
+        ><a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <section class="intro">
+        <div class="pitch">
+          <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; Apache 2.0</div>
+          <h1>Give your app<br />computer vision<span>.</span></h1>
+          <p>
+            Turn hands, faces and movement into controls for any web app. Try a recipe or describe your own to
+            a coding agent.
+          </p>
+          <div class="prompt">
+            <label for="idea">What do you want to build?</label>
+            <textarea id="idea" rows="2" maxlength="1500" placeholder="Describe any interaction…"></textarea>
+            <button class="main" id="copy">Copy agent prompt <span>⧉</span></button>
+          </div>
+          <div class="install">
+            <button id="install" aria-label="Copy installation command">
+              <code>npm install spatial-tracker@1.0.0</code> <span>⧉</span></button
+            ><a href="https://github.com/wpulier/spatial-tracker/tree/main/skills/spatial-tracker"
+              >Get the skill ↗</a
+            >
+          </div>
+          <output id="notice" aria-live="polite"></output>
+        </div>
+        <aside aria-label="Recipe preview">
+          <div class="stage">
+            <canvas role="img" aria-label="Animated demonstration of the selected recipe"></canvas>
+            <div class="stage-top">
+              <span id="mode">Synthetic demo</span><button id="pause" aria-label="Pause demo">Ⅱ</button>
+            </div>
+            <div class="readout"><span id="readout">Tracking</span><span id="counter"></span></div>
+          </div>
+          <div class="toolbar">
+            <h2 id="title">Air Cursor</h2>
+            <button id="camera">Try my camera</button>
+          </div>
+          <div id="cue" role="status"></div>
+          <label class="setting"
+            ><span id="setting"></span
+            ><input type="range" min="10" max="90" aria-labelledby="setting" /><output id="value"></output
+          ></label>
+        </aside>
+      </section>
+      <section id="recipes">
+        <div class="row">
+          <h2>Explore recipes</h2>
+          <span class="mono"></span>
+        </div>
+        <div id="list" role="group" aria-label="Choose a recipe"></div>
+        <div class="info">
+          <div>
+            <h3 id="check-title"></h3>
+            <p id="limitation"></p>
+            <p id="requirements"></p>
+          </div>
+          <div class="tools">
+            <a id="source" href="https://github.com/wpulier/spatial-tracker/blob/main/web/recipes/library.mjs"
+              >View source ↗</a
+            ><button id="snippet">Copy JS</button><button id="test">Run tests</button>
+          </div>
+        </div>
+        <output id="results" aria-live="polite"></output>
+      </section>
+      <section class="build">
+        <h2>Make it yours<span>.</span></h2>
+        <article>
+          <h3>Start in your app</h3>
+          <p>
+            Paste the prompt into Codex or Claude Code. Your agent connects the recipe to your existing UI and
+            adds a test.
+          </p>
+          <a href="https://github.com/wpulier/spatial-tracker/tree/main/examples">See example apps ↗</a>
+        </article>
+        <article>
+          <h3>Bring a plugin</h3>
+          <p>
+            Connect a browser model, write a gesture, or add an evaluator. Share a recipe through a pull
+            request.
+          </p>
+          <a href="https://github.com/wpulier/spatial-tracker/blob/main/CONTRIBUTING.md">Contribute ↗</a>
+        </article>
+      </section>
+    </main>
+    <footer>
+      <strong>Spatial Tracker</strong
+      ><span>Camera frames stay in this browser. Model files download on first use.</span
+      ><a href="./THIRD_PARTY.md">Notices</a>
+    </footer>
+    <dialog>
+      <form method="dialog">
+        <label for="manual">Copy this text</label><textarea id="manual" readonly rows="10"></textarea
+        ><button>Close</button>
+      </form>
+    </dialog>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

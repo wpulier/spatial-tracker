@@ -1,0 +1,17 @@
+{
+  "name": "spatial-tracker",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Add local camera controls to a web app. Compose gestures, plug in browser models and test interactions without a webcam.",
+  "license": "Apache-2.0",
+  "repository": "github:wpulier/spatial-tracker",
+  "homepage": "https://wpulier.github.io/spatial-tracker/",
+  "keywords": ["hand-tracking", "computer-vision", "gestures", "mediapipe", "agent-skills"],
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./recipes": { "types": "./recipes/index.d.mts", "default": "./recipes/index.mjs" },
+    "./eval": { "types": "./eval.d.ts", "default": "./eval.js" }
+  },
+  "bin": { "spatial-tracker": "./cli.mjs" },
+  "dependencies": { "@mediapipe/tasks-vision": "0.10.17" }
+}
