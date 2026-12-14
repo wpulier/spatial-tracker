@@ -53,3 +53,7 @@ Pass `useHubSignaling` to `<SpatialTrackerProvider />` and `showCameraControls` 
 Every spawned repo includes:
 - `npm run sdk:local` — links sibling `file:../spatial-tracker` for instant local iteration.
 - `npm run sdk:github` — pins `github:wpulier/spatial-tracker#main` for CI, GitHub Actions, and Vercel deploys.
+
+## 5. Deploying to the Web
+
+To ship a project as a public website that runs entirely in the browser (no hub), follow **[DEPLOYING_A_PROJECT.md](./DEPLOYING_A_PROJECT.md)**: the two-runtime switch, which categories can run on-device, self-hosted model files, hub-only UI to hide, and the Cloudflare recipe.
