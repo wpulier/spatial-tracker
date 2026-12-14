@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sample } from "../../gallery/draw.js";
+import { createInteraction } from "../../web/dist/index.js";
 import { getRecipe } from "../../web/dist/recipes/index.mjs";
 import { library, tests } from "../../web/dist/recipes/library.mjs";
 import { evaluate } from "../../web/dist/eval.js";
@@ -17,6 +19,13 @@ for (const item of library) {
   }
   assert.ok(item.initial >= 10 && item.initial <= 90);
   for (const setting of [10, item.initial, 90]) {
+    // Verify the animation itself crosses the threshold and resets, even at slider extremes.
+    const step = createInteraction(getRecipe(item.id, setting));
+    let triggered = 0;
+    for (let t = 1800; t < 11800; t += 40) {
+      if (step(sample(item.id, t)).some(event => event.action === item.action)) triggered++;
+    }
+    assert.ok(triggered >= 2, item.id + " preview failed to retrigger at " + setting);
     const cases = tests(item, setting);
     assert.ok(cases.some((c) => c.expected.length) && cases.some((c) => !c.expected.length));
     for (const c of cases)

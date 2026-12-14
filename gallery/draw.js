@@ -23,7 +23,8 @@ const skeleton = [
 // A procedural frame stream keeps every example playable before camera permission.
 export function sample(id, t) {
   const p = t * 0.001;
-  const x = 0.5 + 0.26 * Math.sin(p * 1.25),
+  const reach = id === "interactive-zones" ? 0.42 : 0.26;
+  const x = 0.5 + reach * Math.sin(p * 1.25),
     y = 0.39 + 0.12 * Math.cos(p * 2.5);
   const pinch = clamp(0.5 + 1.8 * Math.sin(p * 2.5));
   const frame = {
@@ -31,7 +32,7 @@ export function sample(id, t) {
     controls: { pointer: { x, y }, pinchStrength: pinch, primaryTapSeq: 0, dismissSeq: 0 },
     hands: [],
   };
-  if (id === "head-controller") frame.face = { yawDeg: 32 * Math.sin(p * 1.6) };
+  if (id === "head-controller") frame.face = { yawDeg: 36 * Math.sin(p * 1.6) };
   else if (id === "motion-mirror") {
     const joints = Array.from({ length: 29 }, () => ({ x: 0.5, y: 0.25 }));
     for (const side of [0, 1]) {
@@ -40,7 +41,7 @@ export function sample(id, t) {
       for (const [i, w, h] of [
         [11, 0.095, 0.37],
         [13, 0.18, 0.4 + wave * 0.1],
-        [15, 0.26, 0.37 + wave * 0.22],
+        [15, 0.26, 0.37 + wave * 0.29],
         [23, 0.07, 0.61],
         [25, 0.1, 0.78],
         [27, 0.13, 0.98],
@@ -77,7 +78,7 @@ export function sample(id, t) {
     ];
     const hands =
       id === "infinite-canvas"
-        ? [0.5 - (0.2 + 0.105 * Math.cos(2 * p)), 0.5 + (0.2 + 0.105 * Math.cos(2 * p))]
+        ? [0.5 - (0.2 + 0.135 * Math.cos(2 * p)), 0.5 + (0.2 + 0.135 * Math.cos(2 * p))]
         : [x];
     for (const [i, cx] of hands.entries()) {
       const scale = hands.length === 1 ? 1 : 0.72;

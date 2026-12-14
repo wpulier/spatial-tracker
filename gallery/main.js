@@ -28,7 +28,7 @@ function refresh() {
 function display(frame) {
   current = frame;
   const events = step(frame);
-  state.count += events.length;
+  state.count += events.filter((event) => event.action === item.action).length;
   draw(stage, item, frame, settings, state);
   const route = frame.routingStatus?.[item.capability];
   $("#mode").dataset.state = route?.state ?? "";
