@@ -4,9 +4,17 @@
 
 [Try the gallery](https://wpulier.github.io/spatial-tracker/) · [Browser API](web/README.md) · [Example apps](examples/) · [Full SDK and Studio](docs/FULL_SDK.md) · [Contribute](CONTRIBUTING.md)
 
-## Try it from this checkout
+## Try it in your browser
 
-The browser package is a release candidate. The public gallery, GitHub release and npm commands below are launch destinations. Until publication, use Node 24 and run these commands from this repository.
+[Open the gallery](https://wpulier.github.io/spatial-tracker/) or try [raising a hand to change slides](https://wpulier.github.io/spatial-tracker/?stack=motion-mirror&level=35&effect=slide). The demo starts with synthetic input. No install, API key or camera permission is needed to explore.
+
+1. **Build a stack.** Choose a gesture and an action. Tune the slider, run the synthetic tests or try your camera.
+2. **Share a working link.** Copy stack link restores the same controls and threshold. Use **Submit to community** to open a prefilled GitHub issue. Add your use case and click **Create** to post. Keep the stack link and the `[Stack]` title prefix.
+3. **Remix and reuse.** Open [Community](https://wpulier.github.io/spatial-tracker/#community) to load public experiments. Choose **Use in my app** for JavaScript and a coding agent prompt. [Contribute a new model, gesture or evaluator](CONTRIBUTING.md) through a pull request.
+
+## Run the gallery locally
+
+The hosted gallery serves a preview archive. The npm and tagged GitHub releases are pending. To build from source, use Node 24 and run these commands from this repository.
 
 ```sh
 npm ci
@@ -18,9 +26,9 @@ Open the printed localhost URL. Pick a recipe, change its sensitivity and run it
 
 ## Describe what you want
 
-Paste a request like this into Codex or Claude Code once v1 is published. You can change the interaction or start with your own.
+Use **Copy agent prompt** in the gallery for an instruction that includes the current package URL. Or paste a request like this into Codex or Claude Code.
 
-> Use Spatial Tracker (spatial-tracker@1.0.0) to advance slides in this app when I open my palm. Trigger once until I close it. Keep arrow keys working, add Start and Stop camera controls, and run positive and idle tests with spatial-tracker eval. Follow the installed README and recipes.
+> Use Spatial Tracker (install https://wpulier.github.io/spatial-tracker/spatial-tracker-1.0.0.tgz) to advance slides in this app when I open my palm. Trigger once until I close it. Keep arrow keys working, add Start and Stop camera controls, and run positive and idle tests with spatial-tracker eval. Follow the installed README and recipes.
 
 The optional [agent skill](skills/spatial-tracker/SKILL.md) also handles custom models, debugging and evaluation.
 
@@ -32,7 +40,7 @@ Use `$spatial-tracker` in Codex or `/spatial-tracker` in Claude Code, followed b
 
 ## Add it yourself
 
-After publication run `npm install spatial-tracker@1.0.0`. For a local build run `npm install /path/to/spatial-tracker-1.0.0.tgz`. The same package will be attached to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0).
+For the preview run `npm install https://wpulier.github.io/spatial-tracker/spatial-tracker-1.0.0.tgz`. After publication run `npm install spatial-tracker@1.0.0`. For a local build run `npm install /path/to/spatial-tracker-1.0.0.tgz`. The same package will be attached to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0).
 
 ```js
 import { createTracker } from "spatial-tracker";

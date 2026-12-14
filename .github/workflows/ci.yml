@@ -57,6 +57,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run web:verify
         env:
+          VITE_SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
           VITE_NPM_RELEASE: ${{ vars.SPATIAL_NPM_RELEASE }}
       - name: Record the synthetic walkthrough
         run: |
@@ -64,6 +65,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           npm run gallery:demo
           cp output/playwright/spatial-tracker.mp4 gallery/dist/
+          cp output/playwright/poster.png gallery/dist/preview.png
           cd gallery/dist
           sha256sum spatial-tracker-*.tgz > SHA256SUMS
       - uses: actions/upload-artifact@v4

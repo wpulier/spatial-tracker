@@ -26,7 +26,6 @@ footer,
 .tools,
 .setting,
 .toolbar,
-.install,
 .stage-top,
 .readout {
   display: flex;
@@ -93,7 +92,7 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: clamp(48px, 5.14vw, 73px);
+  font-size: clamp(44px, 4.65vw, 67px);
   line-height: 1;
   letter-spacing: -0.055em;
   font-weight: 500;
@@ -125,7 +124,7 @@ p,
 }
 .intro {
   display: grid;
-  grid-template-columns: 0.94fr 1.16fr;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.16fr);
   gap: 7%;
   align-items: center;
   padding: clamp(36px, 5vw, 72px) 0;
@@ -155,13 +154,7 @@ p,
   background: var(--accent);
   border-radius: 50%;
 }
-.prompt {
-  margin: 32px 0 12px;
-  display: grid;
-  gap: 10px;
-}
 label,
-.install,
 .tools,
 #cue,
 .setting,
@@ -171,8 +164,7 @@ footer,
 #results {
   font-size: 14px;
 }
-label,
-.install a {
+label {
   font-weight: 550;
 }
 textarea {
@@ -195,6 +187,7 @@ textarea {
 .main {
   padding: 14px 18px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
   background: var(--accent);
 }
@@ -202,29 +195,6 @@ textarea {
 #camera:hover,
 #test:hover {
   background: #202eb4;
-}
-.install button {
-  padding: 5px 0;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  border: 0;
-}
-.install button {
-  min-width: 0;
-}
-.install code {
-  font: 14px monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.install span {
-  color: var(--gray);
-}
-#notice {
-  position: absolute;
-  color: var(--accent);
 }
 .stage {
   position: relative;
@@ -342,8 +312,8 @@ footer {
 }
 .build {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 7%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5%;
   margin: 46px 0;
   padding-top: 42px;
 }
@@ -376,15 +346,11 @@ dialog textarea {
   .intro {
     gap: 4%;
   }
-  .install {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
   .stage {
     aspect-ratio: 1.2;
   }
   h1 {
-    font-size: 5.65vw;
+    font-size: 5.1vw;
   }
 }
 @media (max-width: 780px) {
@@ -398,10 +364,7 @@ dialog textarea {
     max-width: none;
   }
   h1 {
-    font-size: min(10.8vw, 66px);
-  }
-  .prompt {
-    margin-top: 19px;
+    font-size: min(10.2vw, 66px);
   }
   .stage {
     aspect-ratio: 1.4;
@@ -446,9 +409,6 @@ dialog textarea {
   #list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .install code {
-    font-size: 12px;
-  }
   .label,
   .readout,
   #mode {
@@ -473,5 +433,280 @@ dialog textarea {
   }
   #camera {
     white-space: nowrap;
+  }
+  nav a:nth-child(3) {
+    display: none;
+  }
+}
+[hidden] {
+  display: none !important;
+}
+.composer,
+.actions,
+.links {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.composer {
+  margin: 28px 0 18px;
+  align-items: end;
+}
+.composer label {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.composer span {
+  font-size: 22px;
+  line-height: 48px;
+  color: var(--accent);
+}
+select {
+  width: 100%;
+  min-width: 0;
+  background: white;
+  border: 1px solid #c6cad4;
+  border-radius: 8px;
+  padding: 0 10px;
+  height: 48px;
+  font:
+    500 16px "Helvetica Neue",
+    Arial,
+    sans-serif;
+  color: var(--ink);
+  cursor: pointer;
+}
+.actions button {
+  flex: 1;
+  font-weight: 500;
+  padding: 13px 8px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.actions .main {
+  justify-content: center;
+  gap: 12px;
+}
+.links {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.links a,
+.build a,
+#community a,
+summary {
+  color: var(--accent);
+  font-weight: 500;
+}
+.links button {
+  border: none;
+  padding: 4px;
+  color: var(--gray);
+  font-size: 14px;
+}
+.links button:hover {
+  text-decoration: underline;
+}
+#notice:not(:empty) {
+  pointer-events: none;
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 20px;
+  z-index: 3;
+  max-width: 94%;
+  width: max-content;
+  text-align: center;
+  background: var(--ink);
+  color: white;
+  border-radius: 12px;
+  box-shadow: 0 8px 20px #16171a25;
+}
+.build,
+.build article,
+.build > div {
+  min-width: 0;
+}
+.build .label,
+#community .label {
+  margin-bottom: 12px;
+}
+.build textarea {
+  margin: 9px 0 6px;
+}
+.build article label {
+  display: block;
+  margin: 9px 0 0;
+  color: var(--gray);
+  font-weight: 400;
+  font-size: 16px;
+}
+#copy {
+  width: 100%;
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+#snippet,
+#post {
+  background: var(--ink);
+  color: white;
+}
+#snippet:hover,
+#post:hover {
+  background: var(--accent);
+}
+details {
+  margin-top: 14px;
+  font-size: 14px;
+}
+summary {
+  cursor: pointer;
+}
+pre {
+  overflow: auto;
+  padding: 16px;
+  border-radius: 8px;
+  background: #efefec;
+  font-size: 13px;
+}
+#community {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8%;
+  margin: 46px 0;
+  border-top: 1px solid var(--rule);
+  padding-top: 42px;
+}
+#community p {
+  margin: 12px 0 20px;
+  max-width: 520px;
+}
+#community button,
+#community a {
+  font-size: 15px;
+}
+#status {
+  display: block;
+  font-size: 15px;
+  margin: 14px 0;
+  color: var(--gray);
+}
+#shared > div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+#shared a {
+  white-space: nowrap;
+}
+#submission h2 {
+  margin: 16px 0;
+}
+#submission p {
+  margin: 12px 0;
+}
+#submission .tools {
+  justify-content: flex-end;
+  gap: 16px;
+  margin-top: 24px;
+}
+#issue {
+  border-radius: 8px;
+  color: white;
+  text-decoration: none;
+  padding: 11px 15px;
+}
+#title {
+  font-size: clamp(20px, 2vw, 28px);
+}
+@media (min-width: 781px) and (max-width: 1000px) {
+  .actions button,
+  select {
+    font-size: 13px;
+  }
+  .composer,
+  .actions {
+    gap: 6px;
+  }
+  .actions .main span {
+    display: none;
+  }
+  .build .tools {
+    justify-content: start;
+    gap: 6px;
+  }
+  .build .tools button {
+    font-size: 13px;
+    padding: 9px 8px;
+  }
+}
+@media (max-width: 780px) {
+  .intro {
+    padding: 32px 0;
+    gap: 24px;
+  }
+  .composer {
+    margin: 20px 0 14px;
+  }
+  #community {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  #community,
+  .build {
+    margin: 32px 0;
+    padding-top: 28px;
+  }
+  .tools {
+    justify-content: start;
+    gap: 14px;
+  }
+  #cue {
+    min-height: auto;
+    margin-bottom: 12px;
+  }
+  footer {
+    height: auto;
+  }
+}
+@media (max-width: 460px) {
+  .composer,
+  .actions {
+    gap: 6px;
+  }
+  .actions button {
+    font-size: 14px;
+  }
+  .actions .main {
+    gap: 6px;
+  }
+  select {
+    font-size: 15px;
+    padding: 0 4px;
+  }
+  nav {
+    gap: 12px;
+  }
+  .stage .readout {
+    letter-spacing: 0;
+    font-size: 10px;
+  }
+}
+@media (max-width: 370px) {
+  nav a:last-child,
+  .actions .main span {
+    display: none;
+  }
+  .actions button {
+    font-size: 13px;
+    padding: 12px 4px;
+  }
+  select {
+    font-size: 14px;
   }
 }

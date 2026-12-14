@@ -6,7 +6,7 @@
 
 ## Run the pilot before publishing
 
-Recruit five developers who did not build this repository. Include all three example stacks, both agent clients if available, and at least one original request outside the gallery. A developer should bring an existing app with conventional controls. Give them the running local gallery or the extracted CI artifact served on localhost. Provide the page and one task, with no live maintainer guidance.
+Use the [public browser preview](https://wpulier.github.io/spatial-tracker/) for onboarding. Recruit five developers who did not build this repository. Include all three example stacks, both agent clients if available, and at least one original request outside the gallery. A developer should bring an existing app with conventional controls. Give them the gallery link. An extracted CI artifact served on localhost also works. Provide the page and one task, with no live maintainer guidance.
 
 > Add one camera-driven control to your own app. Keep the normal control working. Show what happens when you do the gesture, hold it, and do nothing. Show how to stop the camera.
 
@@ -22,11 +22,15 @@ Start the clock at the gallery. Stop once the developer has demonstrated a worki
 
 **Release threshold** — Four of five independent developers finish in under ten minutes without intervention. If fewer finish, fix the most frequent blocker and repeat with fresh participants. Record the evidence privately and share only aggregate results. This is an onboarding check. For any tracking accuracy claim, follow [the QA studies process](QA_STUDIES.md).
 
+## GitHub Pages preview
+
+The pilot site uses the root of the dedicated `gh-pages` branch, with a `.nojekyll` marker. It is separate from the npm and tagged release. Update it from the successful CI run for a reviewed source revision. Download the `spatial-tracker-web` artifact, verify SHA256SUMS and publish only its contents plus the marker in a new commit on that branch. The build pins source links to the commit it tested. Preserve previous commits for rollback. Check both a shared stack URL and the local archive install from the live site.
+
 ## Release checklist
 
 1. Review the [license](../LICENSE), [asset terms](../THIRD_PARTY.md), [security policy](../SECURITY.md) and package contents. Verify rights to all contributions and assets, including prior work. Confirm the account controls the intended npm name before directing people to install it.
 2. From a clean checkout use Node 24, Chromium and FFmpeg. Run the commands below. Test the gallery on a real camera, including permission denial, stop, restart and tracking loss. Run the pilot. Keep the clip labeled synthetic.
-3. Review the PR and merge only after CI passes. Enable GitHub Pages using GitHub Actions. Check the new main CI run and download its **spatial-tracker-web** artifact. It includes the gallery, the archive, SHA256SUMS and a 15-second MP4. Preview the artifact at the /spatial-tracker/ path. Confirm the archive installs outside this checkout.
+3. Review the PR and merge only after CI passes. Switch Pages from branch publishing to GitHub Actions when ready to replace the preview with a tagged release. Check the new main CI run and download its **spatial-tracker-web** artifact. It includes the gallery, the archive, SHA256SUMS and a 15-second MP4. Preview the artifact at the /spatial-tracker/ path. Confirm the archive installs outside this checkout.
 4. After owner approval, run **Release web package and gallery** on main with that successful main run ID and the approval box checked. The workflow checks the commit, workflow, event and CI result before creating the GitHub release and deploying Pages. If deployment fails after a successful release, re-run only the failed Pages job. Leave published versions immutable.
 5. The site and local gallery install their own tested archive by default. For npm, authenticate as the package owner, extract that same CI artifact, verify the checksum and run the commands below from the extracted directory. If npm is delayed, keep the archive path and direct users to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0). For a later site build, switch to the registry only after verifying that version and setting the repository variable SPATIAL_NPM_RELEASE to the verified version. Update all version references, package metadata, example dependencies, docs, skill and site together for each new version.
 6. Check the published links, install, skill discovery and a clean end-to-end app. Change the README's candidate status and install instructions to match availability. Send announcements only after the owner approves the channel and copy.

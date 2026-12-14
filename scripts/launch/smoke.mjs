@@ -57,6 +57,48 @@ try {
     requests.every((url) => url.startsWith(origin + base) || url.startsWith("data:")),
     requests.join(" "),
   );
+  // The link and the submission carry only the chosen controls. No camera or private prompt.
+  await page.selectOption("#trigger", "motion-mirror");
+  await page.selectOption("#effect", "slide");
+  await page.fill(".setting input", "64");
+  await page.click("#share");
+  const sharedURL = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(sharedURL, origin + base + "?stack=motion-mirror&level=64&effect=slide");
+  await page.click("#submit");
+  const issue = new URL(await page.locator("#issue").getAttribute("href"));
+  assert.equal(issue.origin + issue.pathname, "https://github.com/wpulier/spatial-tracker/issues/new");
+  const body = issue.searchParams.get("body");
+  assert.ok(
+    body.includes("https://wpulier.github.io/spatial-tracker/?stack=motion-mirror&level=64&effect=slide"),
+  );
+  assert.ok(!body.includes("Turn pages with my head"));
+  assert.match(body, /Raise height: 64%/);
+  await page.keyboard.press("Escape");
+  await page.goto(sharedURL);
+  assert.equal(await page.inputValue("#trigger"), "motion-mirror");
+  assert.equal(await page.inputValue("#effect"), "slide");
+  assert.equal(await page.inputValue(".setting input"), "64");
+  assert.equal(await page.textContent("#mode"), "Synthetic demo");
+  assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true);
+  await page.click("#reset");
+  await page.route("https://api.github.com/search/issues**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { number: 12, title: issue.searchParams.get("title"), body },
+          { number: 13, title: "[Stack] bad", body: body.replace("effect=slide", "effect=code") },
+        ],
+      },
+    }),
+  );
+  await page.click("#load");
+  await page.locator("#shared button").click();
+  assert.equal(await page.inputValue("#effect"), "slide");
+  assert.equal(await page.inputValue(".setting input"), "64");
+  assert.equal(await page.locator("#shared button").count(), 1);
+  await page.click("#snippet");
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /next-slide/);
+
   // Load the actual distributable in a neutral page, independent of the gallery.
   await page.route(origin + "/check", (route) =>
     route.fulfill({ contentType: "text/html", body: "<title>consumer</title>" }),

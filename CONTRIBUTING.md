@@ -2,6 +2,14 @@
 
 Start with a small reproducible behavior. A failing test for a false click is useful on its own. Open a pull request from a branch, describe the use case, and include a sample that works without access to your hardware.
 
+## Share a stack without a checkout
+
+Open the [gallery](https://wpulier.github.io/spatial-tracker/), choose a gesture and action, and adjust the threshold. **Copy stack link** shares exactly those three settings. Anyone with the link can test or remix them. The receiving browser starts in synthetic mode.
+
+**Submit to community** runs the held and idle checks and prepares a public GitHub issue. Review the draft, describe what worked, and click **Create** on GitHub. Leave the `[Stack]` title prefix and the generated gallery link intact. Keep the issue open to make it discoverable. The community browser reads recent open submissions on demand. Search indexing can take time. The gallery accepts only built-in settings and never runs code from an issue. Do not post footage or private application data.
+
+To add a new underlying gesture, model or evaluator, use a code PR. Maintainers review code and tests before including new recipes.
+
 ## Run locally
 
 Use Node 24. Run `npm ci`, `npm run web:pack`, then `npm run gallery`. Repack after changing the SDK. The package comes from web/dist. Changes to the legacy SDK follow [AGENTS.md](AGENTS.md) and [the architecture guide](ARCHITECTURE.md).

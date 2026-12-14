@@ -116,8 +116,18 @@ export function draw(canvas, item, f, setting, state, thumbnail = false) {
     H = (W * h) / w;
   ctx.setTransform((scale * w) / W, 0, 0, (scale * w) / W, 0, 0);
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, "#263cd9");
-  bg.addColorStop(1, "#455dfe");
+  const colors =
+    state.effect === "color"
+      ? [
+          ["#263cd9", "#455dfe"],
+          ["#026251", "#08997a"],
+          ["#8c225d", "#ca4686"],
+        ][state.count % 3]
+      : state.effect === "light" && state.count % 2 === 0
+        ? ["#0a1027", "#182442"]
+        : ["#263cd9", "#455dfe"];
+  bg.addColorStop(0, colors[0]);
+  bg.addColorStop(1, colors[1]);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const dot = (x, y, r, color = ink) => {
@@ -159,14 +169,14 @@ export function draw(canvas, item, f, setting, state, thumbnail = false) {
       dot(x, y, thumbnail ? 8 : 4.8, ink);
     }
   };
-  const z = item.id === "infinite-canvas" ? 1 + span(f) * (setting / 35) : 1;
+  const z = !state.effect && item.id === "infinite-canvas" ? 1 + span(f) * (setting / 35) : 1;
   const step = 32 * z;
-  const pan = item.id === "infinite-canvas" && focus;
+  const pan = !state.effect && item.id === "infinite-canvas" && focus;
   const dx = pan ? focus.x * W : 0,
     dy = pan ? focus.y * H : 0;
   for (let x = dx % step; x < W; x += step)
     for (let y = dy % step; y < H; y += step) dot(x, y, 1.22, "#ffffff54");
-  if (item.id === "infinite-canvas") {
+  if (!state.effect && item.id === "infinite-canvas") {
     const px = focus ? focus.x * W : W / 2,
       py = focus ? focus.y * H : H / 2;
     ctx.save();
@@ -228,7 +238,7 @@ export function draw(canvas, item, f, setting, state, thumbnail = false) {
     }
     skeletonDraw(f.pose.landmarks, skeleton);
   }
-  if (item.id === "custom-gesture") {
+  if (state.effect === "slide" || (!state.effect && item.id === "custom-gesture")) {
     ctx.save();
     ctx.translate(W * 0.22, H * 0.5);
     for (let i = 0; i < 4; i++) {
@@ -245,7 +255,7 @@ export function draw(canvas, item, f, setting, state, thumbnail = false) {
     ctx.fillText(String(state.count % 100).padStart(2, "0"), 0, 19);
     ctx.restore();
   }
-  if (item.id === "air-cursor") {
+  if (!state.effect && item.id === "air-cursor") {
     const down = item.gesture(f, setting / 100);
     if (focus && down) state.target = focus;
     const [x, y] = point(state.target ?? { x: 0.69, y: 0.36 });

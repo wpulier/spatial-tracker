@@ -3,11 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Spatial Tracker — Camera controls for the web</title>
+    <title>Spatial Tracker — Build and share camera controls</title>
     <meta
       name="description"
-      content="Add camera controls to a web app. Experiment with interactive recipes, bring your own model and test the result."
+      content="Turn gestures into controls for your web app. Mix a gesture and an action, test in your browser and share a working experiment. No installation required."
     />
+    <meta property="og:title" content="Spatial Tracker — Build and share camera controls" />
+    <meta
+      property="og:description"
+      content="Try six interactive recipes, build your own gesture controls and share a live link. No setup or camera required."
+    />
+    <meta property="og:image" content="https://wpulier.github.io/spatial-tracker/preview.png" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./style.css" />
   </head>
@@ -15,37 +21,38 @@
     <header>
       <a class="brand" href="./"><img src="./mark.svg" width="32" height="32" alt="" /> Spatial Tracker</a>
       <nav>
-        <a href="#recipes">Recipes</a
-        ><a href="https://github.com/wpulier/spatial-tracker/tree/main/web">Docs ↗</a
-        ><a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
+        <a href="#recipes">Recipes</a>
+        <a href="#community">Community</a>
+        <a data-path="tree/web">Docs ↗</a>
+        <a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
       </nav>
     </header>
     <main>
-      <section class="intro">
+      <section class="intro" id="builder">
         <div class="pitch">
-          <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; Apache 2.0</div>
-          <h1>Give your app<br />computer vision<span>.</span></h1>
+          <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; No install</div>
+          <h1>Turn gestures into<br />app controls<span>.</span></h1>
           <p>
-            Turn hands, faces and movement into controls for any web app. Try a recipe or describe your own to
-            a coding agent.
+            Pick a gesture and an action. Test your stack in the browser, share a working link or copy the
+            JavaScript into your app.
           </p>
-          <div class="prompt">
-            <label for="idea">What do you want to build?</label>
-            <textarea id="idea" rows="2" maxlength="1500" placeholder="Describe any interaction…"></textarea>
-            <button class="main" id="copy">Copy agent prompt <span>⧉</span></button>
+          <div class="composer">
+            <label>Gesture<select id="trigger"></select></label>
+            <span aria-hidden="true">→</span>
+            <label>Action<select id="effect"></select></label>
           </div>
-          <div class="install">
-            <button id="install" aria-label="Copy installation command">
-              <code>npm install spatial-tracker@1.0.0</code> <span>⧉</span></button
-            ><a href="https://github.com/wpulier/spatial-tracker/tree/main/skills/spatial-tracker"
-              >Get the skill ↗</a
-            >
+          <div class="actions">
+            <button class="main" id="share">Copy stack link <span aria-hidden="true">⧉</span></button>
+            <button id="submit">Submit to community</button>
           </div>
-          <output id="notice" aria-live="polite"></output>
+          <div class="links">
+            <a href="#integrate">Use in my app ↓</a>
+            <button id="reset">Reset stack</button>
+          </div>
         </div>
-        <aside aria-label="Recipe preview">
+        <aside aria-label="Stack preview">
           <div class="stage">
-            <canvas role="img" aria-label="Animated demonstration of the selected recipe"></canvas>
+            <canvas role="img" aria-label="Animated demonstration of the selected interaction"></canvas>
             <div class="stage-top">
               <span id="mode">Synthetic demo</span><button id="pause" aria-label="Pause demo">Ⅱ</button>
             </div>
@@ -64,7 +71,7 @@
       </section>
       <section id="recipes">
         <div class="row">
-          <h2>Explore recipes</h2>
+          <h2>Remix a recipe</h2>
           <span class="mono"></span>
         </div>
         <div id="list" role="group" aria-label="Choose a recipe"></div>
@@ -72,45 +79,99 @@
           <div>
             <h3 id="check-title"></h3>
             <p id="limitation"></p>
-            <p id="requirements"></p>
+            <p>Live tracking uses your webcam and WebGL in desktop Chrome. No inference fee.</p>
           </div>
           <div class="tools">
-            <a id="source" href="https://github.com/wpulier/spatial-tracker/blob/main/web/recipes/library.mjs"
-              >View source ↗</a
-            ><button id="snippet">Copy JS</button><button id="test">Run tests</button>
+            <a id="source">View source ↗</a>
+            <button id="test">Run tests</button>
           </div>
         </div>
         <output id="results" aria-live="polite"></output>
       </section>
-      <section class="build">
-        <h2>Make it yours<span>.</span></h2>
+      <section class="build" id="integrate">
+        <div>
+          <div class="label">Developer tools</div>
+          <h2>Use this stack in your app<span>.</span></h2>
+          <p>Keep your UI. Connect the gesture to an existing button, keyboard shortcut or app command.</p>
+          <a data-path="tree/examples">Vanilla JS, React &amp; Next.js ↗</a>
+        </div>
         <article>
-          <h3>Start in your app</h3>
+          <h3>Copy the JavaScript</h3>
           <p>
-            Paste the prompt into Codex or Claude Code. Your agent connects the recipe to your existing UI and
-            adds a test.
+            Install the browser SDK, then paste your stack and wire up Start and Stop buttons. The snippet
+            includes your current setting.
           </p>
-          <a href="https://github.com/wpulier/spatial-tracker/tree/main/examples">See example apps ↗</a>
+          <div class="tools">
+            <button id="install" aria-label="Copy installation command">Copy install</button>
+            <button id="snippet">Copy JS</button>
+          </div>
+          <details>
+            <summary>View code</summary>
+            <pre id="code"></pre>
+          </details>
         </article>
         <article>
-          <h3>Bring a plugin</h3>
-          <p>
-            Connect a browser model, write a gesture, or add an evaluator. Share a recipe through a pull
-            request.
-          </p>
-          <a href="https://github.com/wpulier/spatial-tracker/blob/main/CONTRIBUTING.md">Contribute ↗</a>
+          <h3>Ask a coding agent</h3>
+          <label for="idea">Describe what your app should do.</label>
+          <textarea id="idea" rows="3" maxlength="1500" placeholder="Describe your interaction…"></textarea>
+          <button class="main" id="copy">Copy agent prompt <span>⧉</span></button>
+          <a data-path="tree/skills/spatial-tracker">Get the skill ↗</a>
         </article>
+      </section>
+      <section id="community">
+        <div>
+          <div class="label">Community</div>
+          <h2>Share your experiment<span>.</span></h2>
+          <p>
+            Change a gesture, action or threshold above. Submit your stack to open a prefilled GitHub issue.
+            Add what you built and post it so others can run and remix it.
+          </p>
+          <div class="tools">
+            <button id="post">Submit my stack</button><a id="browse">Browse submissions ↗</a>
+          </div>
+        </div>
+        <div>
+          <h3>Try a community stack</h3>
+          <p>Load public submissions from GitHub. Pick one to open its settings in the builder.</p>
+          <button id="load">Load shared stacks</button>
+          <output id="status" aria-live="polite"></output>
+          <div id="shared"></div>
+          <p>
+            Built a new model, gesture or evaluator?
+            <a data-path="blob/CONTRIBUTING.md">Contribute code ↗</a>
+          </p>
+        </div>
       </section>
     </main>
     <footer>
-      <strong>Spatial Tracker</strong
-      ><span>Camera frames stay in this browser. Model files download on first use.</span
-      ><a href="./THIRD_PARTY.md">Notices</a>
+      <strong>Spatial Tracker</strong>
+      <span>Camera frames stay in your browser. Model files load when you start the camera.</span>
+      <a href="./THIRD_PARTY.md">Notices</a>
     </footer>
-    <dialog>
+    <output id="notice" aria-live="polite"></output>
+    <dialog id="clipboard">
       <form method="dialog">
         <label for="manual">Copy this text</label><textarea id="manual" readonly rows="10"></textarea
         ><button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="submission" aria-labelledby="submit-title">
+      <form method="dialog">
+        <div class="label">Community submission</div>
+        <h2 id="submit-title">Share your stack</h2>
+        <strong id="summary"></strong>
+        <p id="checks"></p>
+        <p>
+          GitHub will open a draft with a playable link, settings and test results. Add your use case, then
+          click <b>Create</b> to post publicly. A GitHub account is required.
+        </p>
+        <p>
+          Your video and agent prompt stay private. Maintainers review submissions for the recipe gallery.
+        </p>
+        <div class="tools">
+          <button>Cancel</button
+          ><a class="main" id="issue" target="_blank" rel="noopener noreferrer">Continue to GitHub ↗</a>
+        </div>
       </form>
     </dialog>
     <script type="module" src="./main.js"></script>
