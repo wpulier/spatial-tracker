@@ -1,3 +1,7 @@
+import labHTML from "./lab.html?raw";
+import { mountLab } from "./lab.js";
+import { experimentURL, communityExperiment } from "./experiment-data.js";
+import "./lab.css";
 import { createTracker, createInteraction } from "../web/dist/index.js";
 import { evaluate } from "../web/dist/eval.js";
 import { library } from "../web/recipes/library.mjs";
@@ -20,6 +24,14 @@ import librarySource from "../web/recipes/library.mjs?raw";
 import guide from "../skills/spatial-tracker/references/integration.md?raw";
 
 const $ = (selector) => document.querySelector(selector);
+const params = new URL(location.href).searchParams;
+const classic =
+  params.get("mode") === "recipes" ||
+  params.has("stack") ||
+  location.hash === "#recipes" ||
+  library.some((entry) => location.hash === "#" + entry.id);
+$("#classic").hidden = !classic;
+if (!classic) $("#experiments").innerHTML = labHTML;
 const stage = $(".stage canvas"),
   range = $(".setting input"),
   idea = $("#idea");
@@ -32,7 +44,8 @@ for (const a of document.querySelectorAll("[data-path]")) {
 }
 let stack, step, tracker, paused, current, time, last, state, previousPrompt;
 const thumbnails = [];
-const archive = new URL("spatial-tracker-1.0.0.tgz", location.href).href;
+const hosted = location.hostname === "wpulier.github.io" && /^[0-9a-f]{40}$/.test(ref);
+const archive = new URL((hosted ? "sdk/" + ref + "/" : "") + "spatial-tracker-1.0.0.tgz", location.href).href;
 const registry = import.meta.env.VITE_NPM_RELEASE === "1.0.0" && location.hostname === "wpulier.github.io";
 const install = registry ? "spatial-tracker@1.0.0" : archive;
 $(".row .mono").textContent = "01 — " + String(library.length).padStart(2, "0");
@@ -142,10 +155,12 @@ function readLink() {
   if (!stack || next.item !== stack.item || next.effect !== stack.effect || next.level !== stack.level)
     select(next);
 }
-readLink();
-addEventListener("popstate", readLink);
-new ResizeObserver(resize).observe($("body"));
-resize();
+if (classic) {
+  readLink();
+  addEventListener("popstate", readLink);
+  new ResizeObserver(resize).observe($("body"));
+  resize();
+}
 function tick(t) {
   if (!tracker && !paused && !document.hidden && t - last >= 1000 / 30) {
     time += Math.min(60, t - last);
@@ -154,7 +169,7 @@ function tick(t) {
   } else if (!last || tracker || paused) last = t;
   requestAnimationFrame(tick);
 }
-requestAnimationFrame(tick);
+if (classic) requestAnimationFrame(tick);
 $("#pause").onclick = () => setPause(!paused);
 trigger.onchange = () => {
   const item = library.find((entry) => entry.id === trigger.value);
@@ -266,6 +281,7 @@ $("#submit").onclick = $("#post").onclick = () => {
   if (passed) $("#issue").href = submissionURL(stack);
   $("#submission").showModal();
 };
+const remixExperiment = classic ? null : mountLab({ copy, install });
 $("#browse").href = browseURL;
 $("#load").onclick = async () => {
   const button = $("#load"),
@@ -280,14 +296,25 @@ $("#load").onclick = async () => {
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error("GitHub unavailable");
-    const entries = (await response.json()).items.map(fromSubmission).filter(Boolean);
+    const entries = (await response.json()).items
+      .map((issue) => communityExperiment(issue) || fromSubmission(issue))
+      .filter(Boolean);
     list.replaceChildren();
-    for (const { stack: shared, number } of entries) {
+    for (const { stack: shared, experiment, number } of entries) {
       const row = document.createElement("div"),
         remix = document.createElement("button"),
         issue = document.createElement("a");
-      remix.textContent = describe(shared).title + " · " + shared.level + "%";
-      remix.onclick = () => openStack(shared);
+      if (experiment) {
+        remix.textContent = experiment.name + " · " + experiment.models.join(" + ");
+        remix.onclick = () =>
+          remixExperiment
+            ? remixExperiment(experiment)
+            : location.assign(experimentURL(experiment, location.href));
+      } else {
+        remix.textContent = describe(shared).title + " · " + shared.level + "%";
+        remix.onclick = () =>
+          classic ? openStack(shared) : location.assign(stackURL(shared, location.href));
+      }
       issue.textContent = "#" + number + " ↗";
       issue.href = github + "/issues/" + number;
       row.append(remix, issue);

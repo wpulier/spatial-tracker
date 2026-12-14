@@ -1,3 +1,4 @@
+import { checkExperiments } from "./experiment-smoke.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -24,7 +25,7 @@ try {
     requests = [];
   page.on("pageerror", (err) => errors.push(err.message));
   page.on("request", (req) => requests.push(req.url()));
-  await page.goto(origin + base);
+  await page.goto(origin + base + "?mode=recipes");
   for (const recipe of library) {
     await page.getByRole("button", { name: new RegExp(recipe.title) }).click();
     assert.equal(await page.locator("#title").textContent(), recipe.title);
@@ -145,7 +146,7 @@ try {
     page.on("response", (res) => {
       if (res.status() >= 400) console.log(res.url(), res.status());
     });
-    await page.goto(origin + base);
+    await page.goto(origin + base + "?mode=recipes");
     for (const recipe of library) {
       await page.getByRole("button", { name: new RegExp(recipe.title) }).click();
       await page.locator("#camera").click();
@@ -164,6 +165,9 @@ try {
       console.log("Camera model passed", recipe.id);
     }
   }
+  const lab = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
+  lab.on("pageerror", (err) => errors.push(err.message));
+  await checkExperiments(lab, origin + base, Boolean(process.env.SPATIAL_MODEL_SMOKE));
   assert.deepEqual(errors, []);
   console.log("Gallery, six recipes, plugin execution, camera release and standalone network checks passed");
 } finally {

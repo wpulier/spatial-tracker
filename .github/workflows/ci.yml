@@ -67,6 +67,9 @@ jobs:
           cp output/playwright/spatial-tracker.mp4 gallery/dist/
           cp output/playwright/poster.png gallery/dist/preview.png
           cd gallery/dist
+          revision="${{ github.event.pull_request.head.sha || github.sha }}"
+          mkdir -p "sdk/$revision"
+          cp spatial-tracker-*.tgz "sdk/$revision/"
           sha256sum spatial-tracker-*.tgz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

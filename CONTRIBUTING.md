@@ -4,9 +4,11 @@ Start with a small reproducible behavior. A failing test for a false click is us
 
 ## Share a stack without a checkout
 
-Open the [gallery](https://wpulier.github.io/spatial-tracker/), choose a gesture and action, and adjust the threshold. **Copy stack link** shares exactly those three settings. Anyone with the link can test or remix them. The receiving browser starts in synthetic mode.
+Open the [builder](https://wpulier.github.io/spatial-tracker/), choose models, combine signals in a rule, and name an event. Give it a useful name and include a test that should fire and another that should stay idle. Add steps to reproduce timing problems. A copied experiment link includes every configured test input. Use only synthetic data. Recipients start in synthetic mode and can run, edit and re-share the experiment.
 
-**Submit to community** runs the held and idle checks and prepares a public GitHub issue. Review the draft, describe what worked, and click **Create** on GitHub. Leave the `[Stack]` title prefix and the generated gallery link intact. Keep the issue open to make it discoverable. The community browser reads recent open submissions on demand. Search indexing can take time. The gallery accepts only built-in settings and never runs code from an issue. Do not post footage or private application data.
+The original [recipe builder](https://wpulier.github.io/spatial-tracker/?mode=recipes) still shares just the gesture, action and threshold.
+
+**Submit to community** runs your synthetic checks and prepares a public GitHub issue. Review the draft, describe what worked, and click **Create** on GitHub. Leave the `[Stack]` title prefix and the generated gallery link intact. Keep the issue open to make it discoverable. The community browser reads recent open submissions on demand. Search indexing can take time. The gallery accepts only built-in settings and never runs code from an issue. Do not post footage or private application data.
 
 To add a new underlying gesture, model or evaluator, use a code PR. Maintainers review code and tests before including new recipes.
 

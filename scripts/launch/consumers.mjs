@@ -28,6 +28,10 @@ try {
         import { createTracker, type SpatialFrame } from "spatial-tracker";
         import { evaluate } from "spatial-tracker/eval";
         import { getRecipe } from "spatial-tracker/recipes";
+        import { experimentOptions, parseExperiment, testExperiment } from "spatial-tracker/experiments";
+        const experiment=parseExperiment(JSON.parse("{}"));
+        createTracker(experimentOptions(experiment));
+        testExperiment(experiment);
         const tracker = createTracker(getRecipe("air-cursor", 60));
         tracker.subscribe((f:SpatialFrame) => console.log(f.controls.pointer));
         evaluate({name:"empty", frames:[{timestampMs:0}], expected:[]});

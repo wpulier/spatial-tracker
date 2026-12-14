@@ -24,7 +24,7 @@ Start the clock at the gallery. Stop once the developer has demonstrated a worki
 
 ## GitHub Pages preview
 
-The pilot site uses the root of the dedicated `gh-pages` branch, with a `.nojekyll` marker. It is separate from the npm and tagged release. Update it from the successful CI run for a reviewed source revision. Download the `spatial-tracker-web` artifact, verify SHA256SUMS and publish only its contents plus the marker in a new commit on that branch. The build pins source links to the commit it tested. Preserve previous commits for rollback. Check both a shared stack URL and the local archive install from the live site.
+The pilot site uses the root of the dedicated `gh-pages` branch, with a `.nojekyll` marker. It is separate from the npm and tagged release. Update it from the successful CI run for a reviewed source revision. Download the `spatial-tracker-web` artifact, verify SHA256SUMS and publish the site assets and the new sdk/<commit>/ archive plus the marker in a new commit on that branch. Preserve prior versioned archives and the original root pilot archive so existing npm lockfiles keep working. Keep the preview checksum file aligned with those paths. The build pins source links to the commit it tested. Preserve previous commits for rollback. Check both a shared stack URL and the local archive install from the live site.
 
 ## Release checklist
 

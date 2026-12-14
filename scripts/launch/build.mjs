@@ -7,7 +7,11 @@ import { copyFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
 const outdir = "web/dist";
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
-const entryPoints = { index: "src/web/index.ts", eval: "src/web/eval.ts" };
+const entryPoints = {
+  index: "src/web/index.ts",
+  eval: "src/web/eval.ts",
+  experiments: "src/web/experiments.ts",
+};
 const result = await build({
   entryPoints,
   outdir,

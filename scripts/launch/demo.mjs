@@ -20,7 +20,7 @@ try {
   await page.clock.pauseAt(new Date(+start + 1000));
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   // Exercise the Pages path without making requests to the public site.
-  await page.route("https://wpulier.github.io/**", async route => {
+  await page.route("https://wpulier.github.io/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const response = await page.request.get(origin + path);
     await route.fulfill({ response });
@@ -55,16 +55,15 @@ try {
   const done = once(ffmpeg, "close");
   try {
     for (let i = 0; i < 300; i++) {
-      if (i === 48) await page.locator(".setting input").fill("75");
-      if (i === 70 || i === 188) await page.evaluate(() => window.scrollTo(0, 492));
-      if (i === 82) await page.locator("#test").evaluate((b) => b.click());
-      if (i === 112 || i === 197) {
-        const title = i === 112 ? "Infinite Canvas" : "Motion Mirror";
-        await page.getByRole("button", { name: new RegExp(title) }).evaluate((b) => b.click());
-        await page.evaluate(() => window.scrollTo(0, 0));
+      if (i === 50) await page.fill("#rule", "hands.pinch > 0.95 && abs(face.yaw) < 18");
+      if (i === 77 || i === 160) {
+        if (i === 160) await page.fill("#rule", "hands.pinch > 0.7 && abs(face.yaw) < 18");
+        await page.locator("#run-cases").evaluate((b) => b.click());
+        await page.locator("#test-lab").evaluate((el) => el.scrollIntoView());
       }
-      if (i === 243) await page.fill("#idea", "Advance my slides when I raise my hand. Keep the arrow keys.");
-      if (i === 255) await page.locator("#copy").evaluate((b) => b.click());
+      if (i === 119 || i === 205) await page.evaluate(() => window.scrollTo(0, 0));
+      if (i === 233) await page.locator("#experiment-share").evaluate((b) => b.click());
+      if (i === 267) await page.locator("#experiment-submit").evaluate((b) => b.click());
       await page.clock.runFor(50);
       if (i === 12) await page.screenshot({ path: dir + "/poster.png" });
       const frame = await page.screenshot({ type: "jpeg", quality: 94 });

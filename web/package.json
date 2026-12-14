@@ -10,6 +10,7 @@
   "exports": {
     ".": { "types": "./index.d.ts", "default": "./index.js" },
     "./recipes": { "types": "./recipes/index.d.mts", "default": "./recipes/index.mjs" },
+    "./experiments": { "types": "./experiments.d.ts", "default": "./experiments.js" },
     "./eval": { "types": "./eval.d.ts", "default": "./eval.js" }
   },
   "bin": { "spatial-tracker": "./cli.mjs" },

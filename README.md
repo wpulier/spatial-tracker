@@ -1,16 +1,21 @@
 # Spatial Tracker
 
-**Add camera controls to an existing web app.** Use a pinch to select, turn your head to steer, or define your own gesture. Test what happens when someone holds a gesture, lets go, or leaves the frame.
+**Build, test and share computer vision experiments in a browser.** Combine hand tracking, face angles, body pose, light and line detection. Write your own trigger rule and use the same experiment in a JavaScript app or CI.
 
 [Try the gallery](https://wpulier.github.io/spatial-tracker/) · [Browser API](web/README.md) · [Example apps](examples/) · [Full SDK and Studio](docs/FULL_SDK.md) · [Contribute](CONTRIBUTING.md)
 
-## Try it in your browser
+## Build a stack in your browser
 
-[Open the gallery](https://wpulier.github.io/spatial-tracker/) or try [raising a hand to change slides](https://wpulier.github.io/spatial-tracker/?stack=motion-mirror&level=35&effect=slide). The demo starts with synthetic input. No install, API key or camera permission is needed to explore.
+[Open the experiment builder](https://wpulier.github.io/spatial-tracker/) without installing anything. The first example advances a slide when someone faces the screen and pinches for 200 ms.
 
-1. **Build a stack.** Choose a gesture and an action. Tune the slider, run the synthetic tests or try your camera.
-2. **Share a working link.** Copy stack link restores the same controls and threshold. Use **Submit to community** to open a prefilled GitHub issue. Add your use case and click **Create** to post. Keep the stack link and the `[Stack]` title prefix.
-3. **Remix and reuse.** Open [Community](https://wpulier.github.io/spatial-tracker/#community) to load public experiments. Choose **Use in my app** for JavaScript and a coding agent prompt. [Contribute a new model, gesture or evaluator](CONTRIBUTING.md) through a pull request.
+```text
+hands.pinch > 0.7 && abs(face.yaw) < 18
+```
+
+1. **Combine models.** Select one or more models. Add a signal with **Add condition** or edit the rule directly. Name the app event, tune hold and cooldown, then watch the signals or try your camera.
+2. **Test a change.** Raise the pinch threshold to 0.95 and run the tests. The forward-facing example fails because its pinch value is 0.9. Restore the threshold, then add your own inputs and expected event counts.
+3. **Share the entire experiment.** Copy a link or export JSON with the model selection, rule, timing, event, preview and synthetic test sequences. **Submit to community** checks for passing positive and idle tests, then opens a GitHub draft. Review it and choose **Create** to post publicly.
+4. **Remix or integrate.** Load community experiments from [Community](https://wpulier.github.io/spatial-tracker/#community), or use the [SDK and CLI](web/README.md) with the exported JSON. Use [Recipes](https://wpulier.github.io/spatial-tracker/?mode=recipes) for the original six gesture examples.
 
 ## Run the gallery locally
 
@@ -22,13 +27,13 @@ npm run web:pack
 npm run gallery
 ```
 
-Open the printed localhost URL. Pick a recipe, change its sensitivity and run its tests. The demo starts with synthetic input. Choose **Try my camera** to run the models. The local **Copy agent prompt** button includes a direct install URL for this build. Keep the server running while installing.
+Open the printed localhost URL. Start with synthetic input, or select **Try my camera** to run the models. The local **Copy agent prompt** button includes a direct install URL for this build. Keep the server running while installing.
 
 ## Describe what you want
 
 Use **Copy agent prompt** in the gallery for an instruction that includes the current package URL. Or paste a request like this into Codex or Claude Code.
 
-> Use Spatial Tracker (install https://wpulier.github.io/spatial-tracker/spatial-tracker-1.0.0.tgz) to advance slides in this app when I open my palm. Trigger once until I close it. Keep arrow keys working, add Start and Stop camera controls, and run positive and idle tests with spatial-tracker eval. Follow the installed README and recipes.
+> Use the Spatial Tracker package from the gallery to advance slides in this app when I open my palm. Trigger once until I close it. Keep arrow keys working, add Start and Stop camera controls, and run positive and idle tests with spatial-tracker eval. Follow the installed README and recipes.
 
 The optional [agent skill](skills/spatial-tracker/SKILL.md) also handles custom models, debugging and evaluation.
 
@@ -40,7 +45,7 @@ Use `$spatial-tracker` in Codex or `/spatial-tracker` in Claude Code, followed b
 
 ## Add it yourself
 
-For the preview run `npm install https://wpulier.github.io/spatial-tracker/spatial-tracker-1.0.0.tgz`. After publication run `npm install spatial-tracker@1.0.0`. For a local build run `npm install /path/to/spatial-tracker-1.0.0.tgz`. The same package will be attached to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0).
+For the preview use **Copy commands** in the [builder](https://wpulier.github.io/spatial-tracker/#export-lab). It uses the package matching that build. After publication run `npm install spatial-tracker@1.0.0`. For a local build run `npm install /path/to/spatial-tracker-1.0.0.tgz`. The same package will be attached to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0).
 
 ```js
 import { createTracker } from "spatial-tracker";

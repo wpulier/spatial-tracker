@@ -1,3 +1,9 @@
+import {
+  starters,
+  experimentURL,
+  decodeExperiment,
+  experimentSubmission,
+} from "../../gallery/experiment-data.js";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -71,6 +77,21 @@ assert.ok(results.every((r) => r.pass) && results.length >= 13);
 const dir = await mkdtemp(join(tmpdir(), "spatial-regression-"));
 try {
   const file = join(dir, "case.json");
+  for (const starter of starters) {
+    assert.deepEqual(decodeExperiment(experimentURL(starter)), starter);
+    assert.ok(
+      experimentSubmission(starter).startsWith("https://github.com/wpulier/spatial-tracker/issues/new?"),
+    );
+    await writeFile(file, JSON.stringify(starter));
+    assert.equal(run(file).status, 0);
+  }
+  const changed = structuredClone(starters[0]);
+  changed.tests[0].expected = 0;
+  await writeFile(file, JSON.stringify(changed));
+  assert.equal(run(file).status, 1);
+  changed.rule = "unknown.signal > 1";
+  await writeFile(file, JSON.stringify(changed));
+  assert.equal(run(file).status, 2);
   const fixture = {
     name: "one click",
     frames: [{ timestampMs: 0, controls: { primaryTapSeq: 1 } }],
