@@ -3,129 +3,132 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Spatial Tracker — Build and share camera controls</title>
+    <title>Spatial Tracker — Build and share vision experiments</title>
     <meta
       name="description"
-      content="Turn gestures into controls for your web app. Mix a gesture and an action, test in your browser and share a working experiment. No installation required."
+      content="Combine browser vision models, write custom rules and share runnable experiments with tests. No installation required."
     />
-    <meta property="og:title" content="Spatial Tracker — Build and share camera controls" />
+    <meta property="og:title" content="Spatial Tracker — Build and share vision experiments" />
     <meta
       property="og:description"
-      content="Try six interactive recipes, build your own gesture controls and share a live link. No setup or camera required."
+      content="Connect hands, face, pose, lighting and line detection. Write a rule, test it and share a working stack."
     />
     <meta property="og:image" content="https://wpulier.github.io/spatial-tracker/preview.png" />
     <link rel="icon" href="/spatial-tracker/assets/mark-CXiQdMCk.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/spatial-tracker/assets/index-DLarVLnQ.js"></script>
-    <link rel="stylesheet" crossorigin href="/spatial-tracker/assets/index-DNwfd8ZI.css">
+    <script type="module" crossorigin src="/spatial-tracker/assets/index-oLJIjdRX.js"></script>
+    <link rel="stylesheet" crossorigin href="/spatial-tracker/assets/index-BsnUxq37.css">
   </head>
   <body>
     <header>
       <a class="brand" href="./"><img src="data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2036%2036'%20fill='none'%20stroke='%233148ed'%20stroke-width='3.3'%3e%3cpath%20d='M3%2013V3h10m10%200h10v10M3%2023v10h10m10%200h10V23'/%3e%3ccircle%20cx='18'%20cy='18'%20r='6'%20fill='%233148ed'/%3e%3c/svg%3e" width="32" height="32" alt="" /> Spatial Tracker</a>
       <nav>
-        <a href="#recipes">Recipes</a>
+        <a href="./">Build</a><a href="?mode=recipes">Recipes</a>
         <a href="#community">Community</a>
         <a data-path="tree/web">Docs ↗</a>
         <a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
       </nav>
     </header>
     <main>
-      <section class="intro" id="builder">
-        <div class="pitch">
-          <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; No install</div>
-          <h1>Turn gestures into<br />app controls<span>.</span></h1>
-          <p>
-            Pick a gesture and an action. Test your stack in the browser, share a working link or copy the
-            JavaScript into your app.
-          </p>
-          <div class="composer">
-            <label>Gesture<select id="trigger"></select></label>
-            <span aria-hidden="true">→</span>
-            <label>Action<select id="effect"></select></label>
-          </div>
-          <div class="actions">
-            <button class="main" id="share">Copy stack link <span aria-hidden="true">⧉</span></button>
-            <button id="submit">Submit to community</button>
-          </div>
-          <div class="links">
-            <a href="#integrate">Use in my app ↓</a>
-            <button id="reset">Reset stack</button>
-          </div>
-        </div>
-        <aside aria-label="Stack preview">
-          <div class="stage">
-            <canvas role="img" aria-label="Animated demonstration of the selected interaction"></canvas>
-            <div class="stage-top">
-              <span id="mode">Synthetic demo</span><button id="pause" aria-label="Pause demo">Ⅱ</button>
+      <div id="experiments"></div>
+      <div id="classic" hidden>
+        <section class="intro" id="builder">
+          <div class="pitch">
+            <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; No install</div>
+            <h1>Turn gestures into<br />app controls<span>.</span></h1>
+            <p>
+              Pick a gesture and an action. For custom rules and multiple models,
+              <a href="./">build a vision stack ↗</a>.
+            </p>
+            <div class="composer">
+              <label>Gesture<select id="trigger"></select></label>
+              <span aria-hidden="true">→</span>
+              <label>Action<select id="effect"></select></label>
             </div>
-            <div class="readout"><span id="readout">Tracking</span><span id="counter"></span></div>
+            <div class="actions">
+              <button class="main" id="share">Copy stack link <span aria-hidden="true">⧉</span></button>
+              <button id="submit">Submit to community</button>
+            </div>
+            <div class="links">
+              <a href="#integrate">Use in my app ↓</a>
+              <button id="reset">Reset stack</button>
+            </div>
           </div>
-          <div class="toolbar">
-            <h2 id="title">Air Cursor</h2>
-            <button id="camera">Try my camera</button>
+          <aside aria-label="Stack preview">
+            <div class="stage">
+              <canvas role="img" aria-label="Animated demonstration of the selected interaction"></canvas>
+              <div class="stage-top">
+                <span id="mode">Synthetic demo</span><button id="pause" aria-label="Pause demo">Ⅱ</button>
+              </div>
+              <div class="readout"><span id="readout">Tracking</span><span id="counter"></span></div>
+            </div>
+            <div class="toolbar">
+              <h2 id="title">Air Cursor</h2>
+              <button id="camera">Try my camera</button>
+            </div>
+            <div id="cue" role="status"></div>
+            <label class="setting"
+              ><span id="setting"></span
+              ><input type="range" min="10" max="90" aria-labelledby="setting" /><output id="value"></output
+            ></label>
+          </aside>
+        </section>
+        <section id="recipes">
+          <div class="row">
+            <h2>Remix a recipe</h2>
+            <span class="mono"></span>
           </div>
-          <div id="cue" role="status"></div>
-          <label class="setting"
-            ><span id="setting"></span
-            ><input type="range" min="10" max="90" aria-labelledby="setting" /><output id="value"></output
-          ></label>
-        </aside>
-      </section>
-      <section id="recipes">
-        <div class="row">
-          <h2>Remix a recipe</h2>
-          <span class="mono"></span>
-        </div>
-        <div id="list" role="group" aria-label="Choose a recipe"></div>
-        <div class="info">
+          <div id="list" role="group" aria-label="Choose a recipe"></div>
+          <div class="info">
+            <div>
+              <h3 id="check-title"></h3>
+              <p id="limitation"></p>
+              <p>Live tracking uses your webcam and WebGL in desktop Chrome. No inference fee.</p>
+            </div>
+            <div class="tools">
+              <a id="source">View source ↗</a>
+              <button id="test">Run tests</button>
+            </div>
+          </div>
+          <output id="results" aria-live="polite"></output>
+        </section>
+        <section class="build" id="integrate">
           <div>
-            <h3 id="check-title"></h3>
-            <p id="limitation"></p>
-            <p>Live tracking uses your webcam and WebGL in desktop Chrome. No inference fee.</p>
+            <div class="label">Developer tools</div>
+            <h2>Use this stack in your app<span>.</span></h2>
+            <p>Keep your UI. Connect the gesture to an existing button, keyboard shortcut or app command.</p>
+            <a data-path="tree/examples">Vanilla JS, React &amp; Next.js ↗</a>
           </div>
-          <div class="tools">
-            <a id="source">View source ↗</a>
-            <button id="test">Run tests</button>
-          </div>
-        </div>
-        <output id="results" aria-live="polite"></output>
-      </section>
-      <section class="build" id="integrate">
-        <div>
-          <div class="label">Developer tools</div>
-          <h2>Use this stack in your app<span>.</span></h2>
-          <p>Keep your UI. Connect the gesture to an existing button, keyboard shortcut or app command.</p>
-          <a data-path="tree/examples">Vanilla JS, React &amp; Next.js ↗</a>
-        </div>
-        <article>
-          <h3>Copy the JavaScript</h3>
-          <p>
-            Install the browser SDK, then paste your stack and wire up Start and Stop buttons. The snippet
-            includes your current setting.
-          </p>
-          <div class="tools">
-            <button id="install" aria-label="Copy installation command">Copy install</button>
-            <button id="snippet">Copy JS</button>
-          </div>
-          <details>
-            <summary>View code</summary>
-            <pre id="code"></pre>
-          </details>
-        </article>
-        <article>
-          <h3>Ask a coding agent</h3>
-          <label for="idea">Describe what your app should do.</label>
-          <textarea id="idea" rows="3" maxlength="1500" placeholder="Describe your interaction…"></textarea>
-          <button class="main" id="copy">Copy agent prompt <span>⧉</span></button>
-          <a data-path="tree/skills/spatial-tracker">Get the skill ↗</a>
-        </article>
-      </section>
+          <article>
+            <h3>Copy the JavaScript</h3>
+            <p>
+              Install the browser SDK, then paste your stack and wire up Start and Stop buttons. The snippet
+              includes your current setting.
+            </p>
+            <div class="tools">
+              <button id="install" aria-label="Copy installation command">Copy install</button>
+              <button id="snippet">Copy JS</button>
+            </div>
+            <details>
+              <summary>View code</summary>
+              <pre id="code"></pre>
+            </details>
+          </article>
+          <article>
+            <h3>Ask a coding agent</h3>
+            <label for="idea">Describe what your app should do.</label>
+            <textarea id="idea" rows="3" maxlength="1500" placeholder="Describe your interaction…"></textarea>
+            <button class="main" id="copy">Copy agent prompt <span>⧉</span></button>
+            <a data-path="tree/skills/spatial-tracker">Get the skill ↗</a>
+          </article>
+        </section>
+      </div>
       <section id="community">
         <div>
           <div class="label">Community</div>
           <h2>Share your experiment<span>.</span></h2>
           <p>
-            Change a gesture, action or threshold above. Submit your stack to open a prefilled GitHub issue.
-            Add what you built and post it so others can run and remix it.
+            Submit a tested experiment or a remixed recipe to open a prefilled GitHub issue. Add what you
+            built and post it so others can run and remix it.
           </p>
           <div class="tools">
             <button id="post">Submit my stack</button><a id="browse">Browse submissions ↗</a>
@@ -167,7 +170,8 @@
           click <b>Create</b> to post publicly. A GitHub account is required.
         </p>
         <p>
-          Your video and agent prompt stay private. Maintainers review submissions for the recipe gallery.
+          Video stays on your device. Review your inputs before posting. Maintainers review new code
+          separately.
         </p>
         <div class="tools">
           <button>Cancel</button

@@ -1,0 +1,124 @@
+{
+  "type": "spatial-experiment",
+  "version": 1,
+  "name": "Presenter cue",
+  "models": [
+    "hands",
+    "face",
+    "pose"
+  ],
+  "rule": "hands.open > 0.75 && abs(face.yaw) < 18 && (pose.left > 0.12 || pose.right > 0.12)",
+  "holdMs": 250,
+  "cooldownMs": 700,
+  "event": "next-slide",
+  "effect": "slide",
+  "tests": [
+    {
+      "name": "Sustained cue",
+      "steps": [
+        {
+          "ms": 1500,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 7,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 1
+    },
+    {
+      "name": "Turned away",
+      "steps": [
+        {
+          "ms": 450,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 38,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 0
+    },
+    {
+      "name": "Hands down",
+      "steps": [
+        {
+          "ms": 700,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 7,
+            "pose.left": -0.2,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 0
+    },
+    {
+      "name": "Too brief",
+      "steps": [
+        {
+          "ms": 150,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 7,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 0
+    },
+    {
+      "name": "Face missing",
+      "steps": [
+        {
+          "ms": 450,
+          "values": {
+            "hands.open": 0.95,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 0
+    },
+    {
+      "name": "Release and repeat",
+      "steps": [
+        {
+          "ms": 500,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 7,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        },
+        {
+          "ms": 500,
+          "values": {
+            "hands.open": 0.1,
+            "face.yaw": 7,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        },
+        {
+          "ms": 500,
+          "values": {
+            "hands.open": 0.95,
+            "face.yaw": 7,
+            "pose.left": 0.21,
+            "pose.right": -0.15
+          }
+        }
+      ],
+      "expected": 2
+    }
+  ]
+}
