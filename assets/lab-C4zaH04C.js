@@ -1,4 +1,4 @@
-import{B as Z}from"./index-D9ULBS_7.js";import{f as K,y as D,s as W,e as _,a as ee,d as te,b as $,O as ne,M as ae,N as ie,c as G,k as oe}from"./experiment-data-BMaz65Ai.js";import"./index-COLSjiyW.js";const se=`<section class="lab" aria-label="Experiment builder">
+import{B as Z}from"./index-DpwmlWxc.js";import{f as K,y as D,s as W,e as _,a as ee,d as te,b as $,O as ne,M as ae,N as ie,c as G,k as oe}from"./experiment-data-CKFsmkm6.js";import"./index-mZbzm-8J.js";const se=`<section class="lab" aria-label="Experiment builder">
   <div class="lab-head">
     <div>
       <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; Runs in your browser</div>
