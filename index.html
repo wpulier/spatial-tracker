@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Spatial Tracker — Computer vision recipes</title>
     <meta
@@ -15,8 +16,8 @@
     />
     <meta property="og:image" content="https://wpulier.github.io/spatial-tracker/preview.png" />
     <link rel="icon" href="/spatial-tracker/assets/mark-CXiQdMCk.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/spatial-tracker/assets/index-BVlkR4LQ.js"></script>
-    <link rel="stylesheet" crossorigin href="/spatial-tracker/assets/index-DuY8yuNq.css">
+    <script type="module" crossorigin src="/spatial-tracker/assets/index-COLSjiyW.js"></script>
+    <link rel="stylesheet" crossorigin href="/spatial-tracker/assets/index-DycpgErD.css">
   </head>
   <body>
     <header>
@@ -188,6 +189,7 @@
             </p>
           </div>
           <div class="doc-links">
+            <a href="#local"><strong>Run locally ↓</strong>Start the gallery with Node.js and npm</a>
             <a data-path="tree/web"><strong>Browser SDK ↗</strong>Installation, events and custom models</a>
             <a data-path="tree/examples"
               ><strong>Example apps ↗</strong>Vanilla JavaScript, React and Next.js</a
@@ -200,6 +202,23 @@
             >
           </div>
         </div>
+        <section class="split" id="local">
+          <div class="guide">
+            <h2>Run the gallery locally</h2>
+            <p>
+              Use Git and Node.js 24 with npm. Run these commands in a new folder to get the source for this
+              version of the gallery.
+            </p>
+            <p>
+              Open the Local URL printed in your terminal. The first run builds the SDK. You can try every
+              demo without Python or a webcam.
+            </p>
+          </div>
+          <div>
+            <pre id="setup-commands" tabindex="0" aria-label="Local setup commands"></pre>
+            <button id="copy-setup">Copy setup commands</button>
+          </div>
+        </section>
         <div class="next">
           <div>
             <strong>Camera and privacy</strong>Use desktop Chrome with WebGL for live tracking. Camera access
