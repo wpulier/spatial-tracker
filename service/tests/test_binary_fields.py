@@ -234,10 +234,12 @@ class TestBinaryFieldsCodecAndTransport(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
+            # These standard-library workers use env because the kernel splits a
+            # virtualenv interpreter path at the first space in a shebang.
             # 1) Mock STFD worker (platform-independent CI test)
             stfd_script = td_path / "mock_ane_stfd.py"
             stfd_script.write_text(
-                f"#!{sys.executable}\n"
+                "#!/usr/bin/env python3\n"
                 "import sys, json, struct\n"
                 "for line in sys.stdin:\n"
                 "    req = json.loads(line)\n"
@@ -268,7 +270,7 @@ class TestBinaryFieldsCodecAndTransport(unittest.TestCase):
             # 2) Mock legacy JSON-line worker fallback
             legacy_script = td_path / "mock_ane_legacy.py"
             legacy_script.write_text(
-                f"#!{sys.executable}\n"
+                "#!/usr/bin/env python3\n"
                 "import sys, json\n"
                 "for line in sys.stdin:\n"
                 "    sys.stdout.write(json.dumps({'ok': True, 'legacy': True}) + '\\n')\n"
