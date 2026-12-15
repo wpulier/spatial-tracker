@@ -82,7 +82,7 @@
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
     "onnxruntime-web": "^1.31.1",
-    "playwright": "^1.58.2",
+    "playwright": "^1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rollup": "^4.71.0",
