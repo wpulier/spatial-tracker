@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.17",
-    "lucide-react": "^0.511.0"
+    "lucide-react": "^1.90.0"
   },
   "peerDependencies": {
     "@huggingface/transformers": ">=3.0.0",
