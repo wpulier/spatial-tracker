@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readoutFrames, score, toWorkstation, tuningLines } from "./scorers/readout.mjs";
 
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
+const REPO = path.resolve(import.meta.dirname, "..", "..");
 
 /** A tremor-style session: 0–5 s a good face-on hold, 6–9 s palms turned (but the readout still says ok
  * for the first half, because facing reads 0.64–0.70 and the hold limit is 0.60). */

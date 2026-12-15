@@ -499,7 +499,8 @@ export class SpatialRuntimePipeline {
   async ensureBrowserRouterLoaded(): Promise<BrowserPerceptionRouter> {
     if (!this.browserRouter) {
       const { BrowserPerceptionRouter: RouterCtor } = await import("../processors/browser-router");
-      this.browserRouter = new RouterCtor(this.assets);
+      if (this.pipelineDisposed) throw new Error("Pipeline disposed during browser initialization");
+      this.browserRouter ??= new RouterCtor(this.assets);
     }
     return this.browserRouter;
   }

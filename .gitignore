@@ -19,3 +19,21 @@ service/native/apple-vision-worker/apple-vision-worker
 .local-data/
 .DS_Store
 *.log
+
+# Rebuilt launch artifacts
+web/dist/
+gallery/dist/
+*.tgz
+.next/
+output/playwright/
+.playwright-cli/
+gallery/public/
+
+# Local configuration and test / example output
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+examples/*/dist/

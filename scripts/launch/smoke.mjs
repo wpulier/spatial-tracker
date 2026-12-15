@@ -1,0 +1,221 @@
+import { checkExperiments } from "./experiment-smoke.mjs";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { preview } from "vite";
+import { readFile } from "node:fs/promises";
+import { library } from "../../web/recipes/library.mjs";
+
+const base = "/spatial-tracker/";
+const server = await preview({ root: "gallery", base, preview: { host: "127.0.0.1", port: 0 } });
+const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+const browser = await chromium.launch({
+  args: [
+    "--enable-unsafe-swiftshader",
+    "--use-angle=swiftshader",
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+  ],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const errors = [],
+    requests = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("request", (req) => requests.push(req.url()));
+  await page.goto(origin + base);
+  assert.equal(await page.locator("#list a").count(), library.length);
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+    "rgb(255, 255, 255)",
+  );
+  assert.equal(await page.isVisible("#classic"), false);
+  assert.equal(await page.locator("#rule").count(), 0);
+  assert.ok(!requests.some((url) => url.includes("/lab-") || url.includes("/recipe-")));
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await page.locator("nav a:visible").allTextContents(), ["Recipes", "Community", "Docs"]);
+    assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true);
+  }
+  await page.click("nav [data-page=docs]");
+  await page.locator("#docs:visible").waitFor();
+  assert.match(
+    await page.getAttribute("#docs [data-path='tree/web']", "href"),
+    /github.com\/wpulier\/spatial-tracker\/tree\/.+\/web/,
+  );
+  await page.click("#copy-setup");
+  const setup = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(setup, /^git clone https:\/\/github.com\/wpulier\/spatial-tracker\.git\ncd spatial-tracker\n/);
+  assert.ok(setup.endsWith("npm ci\nnpm run dev"));
+  if (process.env.VITE_SOURCE_REF)
+    assert.ok(setup.includes("git switch --detach " + process.env.VITE_SOURCE_REF));
+  await page.click("#docs .guide a");
+  await page.locator("#title").waitFor();
+  assert.equal(await page.textContent("#title"), "Air Cursor");
+  await page.click(".back");
+  for (const recipe of library) {
+    await page
+      .locator("#list")
+      .getByRole("link", { name: new RegExp(recipe.title) })
+      .click();
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator("#title").textContent(), recipe.title);
+    await page.locator("#snippet").click();
+    const snippet = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(snippet.includes('getRecipe("' + recipe.id + '", ' + recipe.initial + ")"));
+    await page.locator("#test").click();
+    assert.equal((await page.locator("#results").textContent()).split("✓").length, 3);
+    await page.click(".back");
+  }
+  await page
+    .locator("#list")
+    .getByRole("link", { name: /Custom Gesture/ })
+    .click();
+  await page.fill(".setting input", "72");
+  await page.click("#copy");
+  assert.match(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    /getRecipe\("custom-gesture", 72\)/,
+  );
+  await page.click("#install");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "npm install " + origin + base + "spatial-tracker-1.0.0.tgz",
+  );
+  const packed = await page.request.get(origin + base + "spatial-tracker-1.0.0.tgz");
+  assert.deepEqual(await packed.body(), await readFile("spatial-tracker-1.0.0.tgz"));
+  await page.fill("#idea", "Turn pages with my head");
+  await page.click("#copy");
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Turn pages with my head/);
+  await page.setViewportSize({ width: 360, height: 780 });
+  assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true);
+  assert.ok(
+    requests.every((url) => url.startsWith(origin + base) || url.startsWith("data:")),
+    requests.join(" "),
+  );
+  // The link and the submission carry only the chosen controls. No camera or private prompt.
+  await page.selectOption("#trigger", "motion-mirror");
+  await page.selectOption("#effect", "slide");
+  await page.fill(".setting input", "64");
+  await page.click("#share");
+  const sharedURL = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(sharedURL, origin + base + "?stack=motion-mirror&level=64&effect=slide");
+  await page.click("#submit");
+  const issue = new URL(await page.locator("#issue").getAttribute("href"));
+  assert.equal(issue.origin + issue.pathname, "https://github.com/wpulier/spatial-tracker/issues/new");
+  const body = issue.searchParams.get("body");
+  assert.ok(
+    body.includes("https://wpulier.github.io/spatial-tracker/?stack=motion-mirror&level=64&effect=slide"),
+  );
+  assert.ok(!body.includes("Turn pages with my head"));
+  assert.match(body, /Raise height: 64%/);
+  await page.keyboard.press("Escape");
+  await page.goto(sharedURL);
+  await page.locator("#trigger").waitFor();
+  assert.equal(await page.inputValue("#trigger"), "motion-mirror");
+  assert.equal(await page.inputValue("#effect"), "slide");
+  assert.equal(await page.inputValue(".setting input"), "64");
+  assert.equal(await page.textContent("#mode"), "Synthetic demo");
+  assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true);
+  await page.click("#reset");
+  await page.route("https://api.github.com/search/issues**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { number: 12, title: issue.searchParams.get("title"), body },
+          { number: 13, title: "[Stack] bad", body: body.replace("effect=slide", "effect=code") },
+        ],
+      },
+    }),
+  );
+  await page.click("nav [data-page=community]");
+  await page.locator("#shared a").first().waitFor();
+  assert.equal(await page.locator("#shared > div").count(), 1);
+  assert.equal(await page.locator("#remixes a").count(), 3);
+  await page.locator("#shared a").first().click();
+  await page.locator("#trigger").waitFor();
+  assert.equal(await page.inputValue("#effect"), "slide");
+  assert.equal(await page.inputValue(".setting input"), "64");
+  await page.click("#snippet");
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /next-slide/);
+
+  // Load the actual distributable in a neutral page, independent of the gallery.
+  await page.route(origin + "/check", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>consumer</title>" }),
+  );
+  await page.route(origin + "/sdk/**", async (route) => {
+    const file = new URL(route.request().url()).pathname.slice(5);
+    assert.match(file, /^(recipes\/)?[\w.-]+\.m?js$/);
+    await route.fulfill({ contentType: "text/javascript", body: await readFile("web/dist/" + file) });
+  });
+  await page.goto(origin + "/check");
+  const result = await page.evaluate(async () => {
+    const { createTracker } = await import("/sdk/index.js");
+    const { light } = await import("/sdk/recipes/light.mjs");
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    const streams = [];
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await original(constraints);
+      streams.push(stream);
+      return stream;
+    };
+    const tracker = createTracker({ capabilities: ["exposure"], plugins: [light] });
+    const signal = new Promise((resolve) =>
+      tracker.subscribe((frame) => {
+        const light = frame.customOutputs?.exposure;
+        if (light) resolve(light);
+      }),
+    );
+    await Promise.all([tracker.start(), tracker.start()]);
+    const lightValue = await Promise.race([
+      signal,
+      new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+    ]);
+    tracker.stop();
+    await tracker.start();
+    tracker.dispose();
+    return { lightValue, count: streams.length, closed: streams.every((s) => !s.active) };
+  });
+  assert.equal(result.lightValue?.engineId, "browser:exposure", JSON.stringify({ result, errors }));
+  assert.equal(result.count, 2);
+  assert.equal(result.closed, true);
+  assert.ok(!requests.some((url) => /:877[01]|\/api\//.test(url)), requests.join(" "));
+  if (process.env.SPATIAL_MODEL_SMOKE) {
+    page.on("requestfailed", (req) => console.log(req.url(), req.failure()));
+    page.on("response", (res) => {
+      if (res.status() >= 400) console.log(res.url(), res.status());
+    });
+    await page.goto(origin + base + "?mode=recipes");
+    for (const recipe of library) {
+      await page
+        .locator("#list")
+        .getByRole("link", { name: new RegExp(recipe.title) })
+        .click();
+      await page.locator("#camera").click();
+      await page.locator("#mode").getByText("Live camera").waitFor({ timeout: 10000 });
+      await page.waitForFunction(
+        () => ["live", "unavailable"].includes(document.querySelector("#mode").dataset.state),
+        null,
+        { timeout: 90000 },
+      );
+      assert.equal(
+        await page.locator("#mode").getAttribute("data-state"),
+        "live",
+        await page.locator("#cue").textContent(),
+      );
+      await page.locator("#camera").click();
+      console.log("Camera model passed", recipe.id);
+      await page.click(".back");
+    }
+  }
+  const lab = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
+  lab.on("pageerror", (err) => errors.push(err.message));
+  await checkExperiments(lab, origin + base, Boolean(process.env.SPATIAL_MODEL_SMOKE));
+  assert.deepEqual(errors, []);
+  console.log("Gallery, six recipes, plugin execution, camera release and standalone network checks passed");
+} finally {
+  await browser.close();
+  server.httpServer.close();
+}

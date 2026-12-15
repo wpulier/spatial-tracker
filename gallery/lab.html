@@ -1,0 +1,148 @@
+<section class="lab" aria-label="Experiment builder">
+  <div class="lab-head">
+    <div>
+      <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; Runs in your browser</div>
+      <h1>Build a vision stack<span>.</span></h1>
+      <p>Combine models, write your own rule and share a working experiment with its tests.</p>
+    </div>
+    <div class="lab-tools">
+      <button id="new-lab">+ New stack</button><button id="import-lab">Import JSON</button>
+    </div>
+  </div>
+  <div id="link-problem" role="alert" hidden></div>
+  <div class="workbench">
+    <div class="editor">
+      <div class="edit-heading">
+        <label class="experiment-name"
+          >Experiment name<input id="lab-name" maxlength="60" value="Focus pinch"
+        /></label>
+        <label
+          >Start from<select id="starter">
+            <option value="">Examples</option>
+          </select></label
+        >
+      </div>
+      <div class="edit-row">
+        <h3><span>01</span> Vision models</h3>
+        <div id="model-choices" role="group" aria-label="Vision models"></div>
+        <p class="note" id="model-names"></p>
+      </div>
+      <div class="edit-row">
+        <div class="edit-heading">
+          <h3><span>02</span> Trigger rule</h3>
+          <select id="insert-signal" aria-label="Add condition"></select>
+        </div>
+        <textarea
+          id="rule"
+          rows="2"
+          maxlength="300"
+          spellcheck="false"
+          aria-label="Trigger rule"
+          placeholder="hands.pinch > 0.7 &amp;&amp; abs(face.yaw) < 18"
+        ></textarea>
+        <div id="rule-error" role="alert" hidden></div>
+        <details id="reference">
+          <summary>Signals &amp; operators</summary>
+          <p>
+            Use <code>&amp;&amp;</code> for both, <code>||</code> for either, <code>!</code> to negate.
+            Compare with <code>&gt; &gt;= &lt; &lt;= == !=</code>. Combine numbers with
+            <code>+ - * / abs()</code> and parentheses. Missing signals stay unknown. Click a signal to insert
+            it at the cursor. Use + Add condition to append a comparison.
+          </p>
+          <div id="dictionary"></div>
+        </details>
+      </div>
+      <div class="edit-row">
+        <h3><span>03</span> Emit an event</h3>
+        <div class="parameters">
+          <label>Event name<input id="event-name" maxlength="40" spellcheck="false" /></label>
+          <label>Hold (ms)<input id="hold" type="number" min="0" max="5000" step="50" /></label>
+          <label>Cooldown (ms)<input id="cooldown" type="number" min="0" max="5000" step="50" /></label>
+        </div>
+      </div>
+    </div>
+    <div class="lab-preview">
+      <div class="scope">
+        <div class="scope-top">
+          <span id="lab-mode">Synthetic signals</span
+          ><button id="freeze" aria-label="Pause signals">Ⅱ</button>
+        </div>
+        <canvas id="trace" role="img" aria-label="Signal history for the current rule"></canvas>
+        <div class="scope-end">
+          <div><span id="gate"></span><strong id="emitted"></strong></div>
+          <div id="counter-lab"></div>
+        </div>
+      </div>
+      <div class="lab-bar">
+        <label
+          >Preview<select id="preview-effect">
+            <option value="slide">Next slide</option>
+            <option value="color">Switch colors</option>
+            <option value="light">Toggle light</option>
+          </select></label
+        >
+        <button id="lab-camera">Try my camera</button>
+      </div>
+      <p id="lab-status" class="note" role="status"></p>
+      <div id="routes"></div>
+      <div class="launches">
+        <button class="main" id="experiment-share">
+          Copy experiment link <span aria-hidden="true">⧉</span></button
+        ><button id="experiment-submit">Submit to community</button>
+      </div>
+      <div class="jump">
+        <a href="#test-lab">Edit &amp; run tests ↓</a><a href="#export-lab">Use in my app ↓</a>
+      </div>
+    </div>
+  </div>
+  <section id="test-lab" class="lab-part">
+    <div class="part-head">
+      <h2>Test your logic<span>.</span></h2>
+      <div class="lab-tools">
+        <button id="add-case">+ Add test</button><button id="run-cases">Run tests</button>
+      </div>
+    </div>
+    <p>
+      Set signal values, duration and expected event count. Leave a signal blank to simulate tracking loss.
+      Add steps to test release and retriggering.
+    </p>
+    <div id="case-list"></div>
+    <output id="case-summary" aria-live="polite"></output>
+  </section>
+  <section id="export-lab" class="lab-part">
+    <div class="part-head">
+      <h2>Use your stack<span>.</span></h2>
+      <div class="lab-tools">
+        <button id="copy-lab-prompt">Copy agent prompt</button><button id="export-json">Export JSON</button
+        ><button id="copy-runtime">Copy JavaScript</button>
+      </div>
+    </div>
+    <p>
+      The JSON includes your models, rule, timing, event, preview and tests. Load it here to remix it or run
+      it in your own app.
+    </p>
+    <div class="exports">
+      <div>
+        <h3>1. Install and test</h3>
+        <pre id="commands"></pre>
+        <button id="copy-commands">Copy commands</button>
+      </div>
+      <div>
+        <h3>2. Connect your event</h3>
+        <pre id="runtime"></pre>
+      </div>
+    </div>
+    <p>Need a custom model or JavaScript plugin? <a data-path="tree/web">Read the SDK guide ↗</a></p>
+  </section>
+  <dialog id="import-dialog">
+    <form method="dialog">
+      <h2>Import experiment</h2>
+      <label>Choose a JSON file<input type="file" id="local-file" accept=".json,application/json" /></label>
+      <label>Or paste JSON<textarea rows="8" id="json-source" maxlength="32000"></textarea></label>
+      <p role="alert" id="import-error"></p>
+      <div class="lab-tools">
+        <button>Cancel</button><button type="button" class="main" id="load-json">Load experiment</button>
+      </div>
+    </form>
+  </dialog>
+</section>

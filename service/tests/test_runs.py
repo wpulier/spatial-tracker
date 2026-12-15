@@ -60,6 +60,7 @@ class TestRuns(unittest.TestCase):
         ingest = TrackerBlackmagicIngest(srt_port=0, settings_port=0, phone_state_path=Path(self._tmp.name) / "phone.json")
         srv = TrackerThreadingServer(("127.0.0.1", 0), make_handler(ingest, PerceptionRouter(worker_mode="inproc"), port=0, datasets_dir=self.vault_dir))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         return srv.server_address[1]
 
@@ -320,6 +321,13 @@ class TestRuns(unittest.TestCase):
         self.assertTrue(self._call(port, "POST", f"/api/datasets/{cid}/events", doc)["ok"])
         checks = {c["id"]: c for c in json.loads((d / "audit" / "rubric_report.json").read_text())["checks"]}
         self.assertIn("usable range isn't a valid", checks["events_valid"]["detail"])
+        # Saving events queues scoring. Keep the temporary vault alive until the worker finishes.
+        for _ in range(240):
+            if self._call(port, "GET", f"/api/datasets/{cid}/runs").get("scoring") != "running":
+                break
+            time.sleep(0.25)
+        else:
+            self.fail("background scoring did not finish before cleanup")
 
     def test_readiness_moves_from_empty_to_ready(self) -> None:
         port = self._serve()
