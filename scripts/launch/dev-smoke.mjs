@@ -1,6 +1,7 @@
 // Exercise the command a contributor runs instead of relying on prebuilt files.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stripVTControlCharacters } from "node:util";
 import { chromium } from "playwright";
@@ -38,6 +39,15 @@ try {
   await page.locator("#list a").first().click();
   await page.click("#test");
   assert.match(await page.textContent("#results"), /✓ Air Cursor/);
+  if (existsSync(".git")) {
+    const ref =
+      process.env.VITE_SOURCE_REF || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    assert.ok((await page.getAttribute("#source", "href")).includes("/blob/" + ref + "/"));
+    await page.click("[data-page=docs]");
+    await page.waitForSelector("#setup-commands");
+    if (/^[0-9a-f]{40}$/.test(ref))
+      assert.ok((await page.textContent("#setup-commands")).includes("git switch --detach " + ref));
+  }
   await page.click("[data-page=build]");
   await page.waitForSelector("#case-summary");
   assert.match(await page.textContent("#case-summary"), /3 \/ 3 passed/);
