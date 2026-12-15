@@ -25,17 +25,44 @@ try {
     requests = [];
   page.on("pageerror", (err) => errors.push(err.message));
   page.on("request", (req) => requests.push(req.url()));
-  await page.goto(origin + base + "?mode=recipes");
+  await page.goto(origin + base);
+  assert.equal(await page.locator("#list a").count(), library.length);
+  assert.equal(await page.isVisible("#classic"), false);
+  assert.equal(await page.locator("#rule").count(), 0);
+  assert.ok(!requests.some((url) => url.includes("/lab-") || url.includes("/recipe-")));
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await page.locator("nav a:visible").allTextContents(), ["Recipes", "Community", "Docs"]);
+    assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true);
+  }
+  await page.click("nav [data-page=docs]");
+  await page.locator("#docs:visible").waitFor();
+  assert.match(
+    await page.getAttribute("#docs [data-path='tree/web']", "href"),
+    /github.com\/wpulier\/spatial-tracker\/tree\/.+\/web/,
+  );
+  await page.click("#docs .guide a");
+  await page.locator("#title").waitFor();
+  assert.equal(await page.textContent("#title"), "Air Cursor");
+  await page.click(".back");
   for (const recipe of library) {
-    await page.getByRole("button", { name: new RegExp(recipe.title) }).click();
+    await page
+      .locator("#list")
+      .getByRole("link", { name: new RegExp(recipe.title) })
+      .click();
+    await page.locator("#title").waitFor();
     assert.equal(await page.locator("#title").textContent(), recipe.title);
     await page.locator("#snippet").click();
     const snippet = await page.evaluate(() => navigator.clipboard.readText());
     assert.ok(snippet.includes('getRecipe("' + recipe.id + '", ' + recipe.initial + ")"));
     await page.locator("#test").click();
     assert.equal((await page.locator("#results").textContent()).split("✓").length, 3);
+    await page.click(".back");
   }
-  await page.getByRole("button", { name: /Custom Gesture/ }).click();
+  await page
+    .locator("#list")
+    .getByRole("link", { name: /Custom Gesture/ })
+    .click();
   await page.fill(".setting input", "72");
   await page.click("#copy");
   assert.match(
@@ -76,6 +103,7 @@ try {
   assert.match(body, /Raise height: 64%/);
   await page.keyboard.press("Escape");
   await page.goto(sharedURL);
+  await page.locator("#trigger").waitFor();
   assert.equal(await page.inputValue("#trigger"), "motion-mirror");
   assert.equal(await page.inputValue("#effect"), "slide");
   assert.equal(await page.inputValue(".setting input"), "64");
@@ -92,11 +120,14 @@ try {
       },
     }),
   );
-  await page.click("#load");
-  await page.locator("#shared button").click();
+  await page.click("nav [data-page=community]");
+  await page.locator("#shared a").first().waitFor();
+  assert.equal(await page.locator("#shared > div").count(), 1);
+  assert.equal(await page.locator("#remixes a").count(), 3);
+  await page.locator("#shared a").first().click();
+  await page.locator("#trigger").waitFor();
   assert.equal(await page.inputValue("#effect"), "slide");
   assert.equal(await page.inputValue(".setting input"), "64");
-  assert.equal(await page.locator("#shared button").count(), 1);
   await page.click("#snippet");
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /next-slide/);
 
@@ -148,7 +179,10 @@ try {
     });
     await page.goto(origin + base + "?mode=recipes");
     for (const recipe of library) {
-      await page.getByRole("button", { name: new RegExp(recipe.title) }).click();
+      await page
+        .locator("#list")
+        .getByRole("link", { name: new RegExp(recipe.title) })
+        .click();
       await page.locator("#camera").click();
       await page.locator("#mode").getByText("Live camera").waitFor({ timeout: 10000 });
       await page.waitForFunction(
@@ -163,6 +197,7 @@ try {
       );
       await page.locator("#camera").click();
       console.log("Camera model passed", recipe.id);
+      await page.click(".back");
     }
   }
   const lab = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });

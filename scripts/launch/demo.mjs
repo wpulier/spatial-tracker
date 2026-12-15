@@ -55,15 +55,16 @@ try {
   const done = once(ffmpeg, "close");
   try {
     for (let i = 0; i < 300; i++) {
-      if (i === 50) await page.fill("#rule", "hands.pinch > 0.95 && abs(face.yaw) < 18");
-      if (i === 77 || i === 160) {
-        if (i === 160) await page.fill("#rule", "hands.pinch > 0.7 && abs(face.yaw) < 18");
-        await page.locator("#run-cases").evaluate((b) => b.click());
-        await page.locator("#test-lab").evaluate((el) => el.scrollIntoView());
+      if (i === 50 || i === 114) {
+        const id = i === 50 ? "air-cursor" : "motion-mirror";
+        await page.goto("https://wpulier.github.io" + base + "?stack=" + id);
+        await page.locator("#title").waitFor();
       }
-      if (i === 119 || i === 205) await page.evaluate(() => window.scrollTo(0, 0));
-      if (i === 233) await page.locator("#experiment-share").evaluate((b) => b.click());
-      if (i === 267) await page.locator("#experiment-submit").evaluate((b) => b.click());
+      if (i === 94) await page.goto("https://wpulier.github.io" + base);
+      if (i === 154) await page.selectOption("#effect", "slide");
+      if (i === 195) await page.locator("#share").evaluate((b) => b.click());
+      if (i === 226) await page.locator("#submit").evaluate((b) => b.click());
+      if (i === 265) await page.goto("https://wpulier.github.io" + base + "?mode=docs");
       await page.clock.runFor(50);
       if (i === 12) await page.screenshot({ path: dir + "/poster.png" });
       const frame = await page.screenshot({ type: "jpeg", quality: 94 });

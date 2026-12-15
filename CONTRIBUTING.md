@@ -4,11 +4,11 @@ Start with a small reproducible behavior. A failing test for a false click is us
 
 ## Share a stack without a checkout
 
-Open the [builder](https://wpulier.github.io/spatial-tracker/), choose models, combine signals in a rule, and name an event. Give it a useful name and include a test that should fire and another that should stay idle. Add steps to reproduce timing problems. A copied experiment link includes every configured test input. Use only synthetic data. Recipients start in synthetic mode and can run, edit and re-share the experiment.
+Pick a [recipe](https://wpulier.github.io/spatial-tracker/), choose an action and adjust the slider. **Copy recipe link** includes the gesture, action and threshold.
 
-The original [recipe builder](https://wpulier.github.io/spatial-tracker/?mode=recipes) still shares just the gesture, action and threshold.
+For a custom experiment, open the [advanced builder](https://wpulier.github.io/spatial-tracker/?mode=build), choose models, combine signals in a rule, and name an event. Give it a useful name and include a test that should fire and another that should stay idle. Add steps to reproduce timing problems. A copied experiment link includes every configured test input. Use only synthetic data. Recipients start in synthetic mode and can run, edit and re-share the experiment.
 
-**Submit to community** runs your synthetic checks and prepares a public GitHub issue. Review the draft, describe what worked, and click **Create** on GitHub. Leave the `[Stack]` title prefix and the generated gallery link intact. Keep the issue open to make it discoverable. The community browser reads recent open submissions on demand. Search indexing can take time. The gallery accepts only built-in settings and never runs code from an issue. Do not post footage or private application data.
+**Submit to community** runs your synthetic checks and prepares a public GitHub issue. Review the draft, describe what worked, and click **Create** on GitHub. Leave the `[Stack]` title prefix and the generated gallery link intact. Keep the issue open to make it discoverable. The [community page](https://wpulier.github.io/spatial-tracker/?mode=community) reads recent open submissions on demand. Search indexing can take time. The gallery accepts only built-in settings and never runs code from an issue. Do not post footage or private application data.
 
 To add a new underlying gesture, model or evaluator, use a code PR. Maintainers review code and tests before including new recipes.
 

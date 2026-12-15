@@ -4,6 +4,7 @@ import { decodeExperiment } from "../../gallery/experiment-data.js";
 
 export async function checkExperiments(page, home, live = false) {
   await page.goto(home);
+  await page.click("[data-page=build]");
   await page.locator("#rule").waitFor();
   assert.match(await page.textContent("#case-summary"), /3 \/ 3 passed/);
   const rule = "hands.pinch > 0.8 && abs(face.yaw) <= 10 && geometry.lines > 5";
@@ -34,6 +35,7 @@ export async function checkExperiments(page, home, live = false) {
   const link = await page.evaluate(() => navigator.clipboard.readText());
   assert.deepEqual(decodeExperiment(link), data);
   await page.goto(link);
+  await page.locator("#rule").waitFor();
   assert.equal(await page.inputValue("#rule"), rule);
   await page.click("#experiment-submit");
   const issue = new URL(await page.getAttribute("#issue", "href"));
@@ -56,14 +58,17 @@ export async function checkExperiments(page, home, live = false) {
       },
     }),
   );
-  await page.click("#load");
-  await page.click("#shared button");
-  assert.equal(await page.locator("#shared button").count(), 1);
+  await page.click("nav [data-page=community]");
+  await page.locator("#shared a").first().waitFor();
+  assert.equal(await page.locator("#shared > div").count(), 1);
+  await page.locator("#shared a").first().click();
+  await page.locator("#rule").waitFor();
   assert.equal(await page.inputValue("#rule"), rule);
   assert.match(await page.textContent("#case-summary"), /3 \/ 3 passed/);
   await page.setViewportSize({ width: 360, height: 780 });
   assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
   await page.goto(home + "?experiment=bad");
+  await page.locator("#link-problem").waitFor();
   assert.equal(await page.isVisible("#link-problem"), true);
   assert.equal(await page.textContent("#lab-mode"), "Synthetic signals");
   if (live) {

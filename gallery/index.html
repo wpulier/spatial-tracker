@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Spatial Tracker — Build and share vision experiments</title>
+    <title>Spatial Tracker — Computer vision recipes</title>
     <meta
       name="description"
-      content="Combine browser vision models, write custom rules and share runnable experiments with tests. No installation required."
+      content="Try interactive computer vision recipes in your browser. Remix the controls, share a working demo or copy the JavaScript into your app."
     />
-    <meta property="og:title" content="Spatial Tracker — Build and share vision experiments" />
+    <meta property="og:title" content="Spatial Tracker — Computer vision recipes" />
     <meta
       property="og:description"
-      content="Connect hands, face, pose, lighting and line detection. Write a rule, test it and share a working stack."
+      content="Turn hand gestures, head movements and body poses into app controls. Try a demo, remix it and take the code."
     />
     <meta property="og:image" content="https://wpulier.github.io/spatial-tracker/preview.png" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
@@ -20,39 +20,51 @@
   <body>
     <header>
       <a class="brand" href="./"><img src="./mark.svg" width="32" height="32" alt="" /> Spatial Tracker</a>
-      <nav>
-        <a href="./">Build</a><a href="?mode=recipes">Recipes</a>
-        <a href="#community">Community</a>
-        <a data-path="tree/web">Docs ↗</a>
-        <a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
+      <nav aria-label="Main">
+        <a href="./" data-page="recipes">Recipes</a>
+        <a href="?mode=community" data-page="community">Community</a>
+        <a href="?mode=docs" data-page="docs">Docs</a>
       </nav>
+      <div class="secondary">
+        <a href="?mode=build" data-page="build">Builder</a>
+        <a href="https://github.com/wpulier/spatial-tracker">GitHub ↗</a>
+      </div>
     </header>
     <main>
+      <section id="recipes" hidden>
+        <div class="heading">
+          <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; No install</div>
+          <h1>Computer vision recipes<span>.</span></h1>
+          <p>Try a demo, change what a gesture does, then copy the code into your app.</p>
+        </div>
+        <div id="list" aria-label="Choose a recipe"></div>
+        <div class="next">
+          <a href="?mode=community"><strong>Community →</strong>Explore remixes and share your own.</a>
+          <a href="?mode=docs"><strong>Docs →</strong>Add camera controls to your app.</a>
+        </div>
+      </section>
       <div id="experiments"></div>
       <div id="classic" hidden>
         <section class="intro" id="builder">
           <div class="pitch">
-            <div class="label"><span class="dot"></span> Open source &nbsp; / &nbsp; No install</div>
-            <h1>Turn gestures into<br />app controls<span>.</span></h1>
-            <p>
-              Pick a gesture and an action. For custom rules and multiple models,
-              <a href="./">build a vision stack ↗</a>.
-            </p>
+            <a class="back" href="./">← All recipes</a>
+            <h1 id="title"></h1>
+            <p id="cue" role="status"></p>
             <div class="composer">
               <label>Gesture<select id="trigger"></select></label>
               <span aria-hidden="true">→</span>
               <label>Action<select id="effect"></select></label>
             </div>
             <div class="actions">
-              <button class="main" id="share">Copy stack link <span aria-hidden="true">⧉</span></button>
+              <button class="main" id="share">Copy recipe link <span aria-hidden="true">⧉</span></button>
               <button id="submit">Submit to community</button>
             </div>
             <div class="links">
               <a href="#integrate">Use in my app ↓</a>
-              <button id="reset">Reset stack</button>
+              <button id="reset">Reset recipe</button>
             </div>
           </div>
-          <aside aria-label="Stack preview">
+          <aside aria-label="Recipe preview">
             <div class="stage">
               <canvas role="img" aria-label="Animated demonstration of the selected interaction"></canvas>
               <div class="stage-top">
@@ -61,22 +73,17 @@
               <div class="readout"><span id="readout">Tracking</span><span id="counter"></span></div>
             </div>
             <div class="toolbar">
-              <h2 id="title">Air Cursor</h2>
+              <span>Video stays on this device.</span>
               <button id="camera">Try my camera</button>
             </div>
-            <div id="cue" role="status"></div>
+
             <label class="setting"
               ><span id="setting"></span
               ><input type="range" min="10" max="90" aria-labelledby="setting" /><output id="value"></output
             ></label>
           </aside>
         </section>
-        <section id="recipes">
-          <div class="row">
-            <h2>Remix a recipe</h2>
-            <span class="mono"></span>
-          </div>
-          <div id="list" role="group" aria-label="Choose a recipe"></div>
+        <section class="checks">
           <div class="info">
             <div>
               <h3 id="check-title"></h3>
@@ -93,14 +100,14 @@
         <section class="build" id="integrate">
           <div>
             <div class="label">Developer tools</div>
-            <h2>Use this stack in your app<span>.</span></h2>
+            <h2>Use this recipe in your app<span>.</span></h2>
             <p>Keep your UI. Connect the gesture to an existing button, keyboard shortcut or app command.</p>
             <a data-path="tree/examples">Vanilla JS, React &amp; Next.js ↗</a>
           </div>
           <article>
             <h3>Copy the JavaScript</h3>
             <p>
-              Install the browser SDK, then paste your stack and wire up Start and Stop buttons. The snippet
+              Install the browser SDK, then paste the code and wire up Start and Stop buttons. The snippet
               includes your current setting.
             </p>
             <div class="tools">
@@ -121,28 +128,86 @@
           </article>
         </section>
       </div>
-      <section id="community">
-        <div>
-          <div class="label">Community</div>
-          <h2>Share your experiment<span>.</span></h2>
-          <p>
-            Submit a tested experiment or a remixed recipe to open a prefilled GitHub issue. Add what you
-            built and post it so others can run and remix it.
-          </p>
-          <div class="tools">
-            <button id="post">Submit my stack</button><a id="browse">Browse submissions ↗</a>
+      <section id="community" hidden>
+        <div class="heading">
+          <h1>Community<span>.</span></h1>
+          <p>Open a shared experiment, change the controls and pass on your version.</p>
+        </div>
+        <div class="split">
+          <div>
+            <div class="toolbar">
+              <h2>Latest submissions</h2>
+              <button id="load">Refresh</button>
+            </div>
+            <output id="status" aria-live="polite"></output>
+            <div id="shared"></div>
+            <a id="browse">Browse submissions on GitHub ↗</a>
+          </div>
+          <div class="guide">
+            <h2>Share a recipe</h2>
+            <ol>
+              <li><a href="./">Choose a recipe</a> and change the gesture, action or sensitivity.</li>
+              <li>Select <b>Submit to community</b> to run the checks and review your settings.</li>
+              <li>Continue to GitHub, describe what you made and select <b>Create</b> to post publicly.</li>
+            </ol>
+            <p>For a direct link without a GitHub account, use <b>Copy recipe link</b>.</p>
           </div>
         </div>
-        <div>
-          <h3>Try a community stack</h3>
-          <p>Load public submissions from GitHub. Pick one to open its settings in the builder.</p>
-          <button id="load">Load shared stacks</button>
-          <output id="status" aria-live="polite"></output>
-          <div id="shared"></div>
-          <p>
-            Built a new model, gesture or evaluator?
-            <a data-path="blob/CONTRIBUTING.md">Contribute code ↗</a>
-          </p>
+        <div class="collection">
+          <h2>Starter remixes</h2>
+          <p>Three examples from Spatial Tracker to build on.</p>
+          <div id="remixes"></div>
+        </div>
+      </section>
+      <section id="docs" hidden>
+        <div class="heading">
+          <h1>Docs<span>.</span></h1>
+          <p>Add a camera control to an existing JavaScript app.</p>
+        </div>
+        <div class="split">
+          <div class="guide">
+            <h2>Start with a recipe</h2>
+            <ol>
+              <li>
+                Open <a href="?stack=air-cursor">Air Cursor</a>. The demo runs with simulated motion. Choose
+                <b>Try my camera</b> for live hand tracking.
+              </li>
+              <li>
+                Pick an action and adjust the slider. <b>Run tests</b> checks synthetic inputs for a held
+                gesture and an idle scene.
+              </li>
+              <li>
+                Under <b>Use this recipe in your app</b>, copy the install command and JavaScript. Connect
+                your Start and Stop buttons and replace the example action with your own.
+              </li>
+            </ol>
+            <p>
+              Working with a coding agent? Describe your app in the recipe and select
+              <b>Copy agent prompt</b>.
+            </p>
+          </div>
+          <div class="doc-links">
+            <a data-path="tree/web"><strong>Browser SDK ↗</strong>Installation, events and custom models</a>
+            <a data-path="tree/examples"
+              ><strong>Example apps ↗</strong>Vanilla JavaScript, React and Next.js</a
+            >
+            <a href="?mode=community"
+              ><strong>Community guide →</strong>Share and remix a tested interaction</a
+            >
+            <a data-path="blob/CONTRIBUTING.md"
+              ><strong>Contributing ↗</strong>Propose a new recipe, model or evaluator</a
+            >
+          </div>
+        </div>
+        <div class="next">
+          <div>
+            <strong>Camera and privacy</strong>Use desktop Chrome with WebGL for live tracking. Camera access
+            is optional. Video stays in your browser.
+          </div>
+          <a href="?mode=build"
+            ><strong>Advanced builder →</strong>Combine models, write a rule and export your experiment with
+            its tests.</a
+          >
         </div>
       </section>
     </main>
@@ -161,7 +226,7 @@
     <dialog id="submission" aria-labelledby="submit-title">
       <form method="dialog">
         <div class="label">Community submission</div>
-        <h2 id="submit-title">Share your stack</h2>
+        <h2 id="submit-title">Share your interaction</h2>
         <strong id="summary"></strong>
         <p id="checks"></p>
         <p>

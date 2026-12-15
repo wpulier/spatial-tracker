@@ -1,44 +1,6 @@
 # spatial-tracker
 
-Camera controls for web apps, with a local test runner. Install with `npm install spatial-tracker@1.0.0`. The same archive is available from the [v1 release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0) after publication.
-
-## Run a shared experiment
-
-Open the [builder](https://wpulier.github.io/spatial-tracker/), export experiment.json and copy the install command from **Use your stack**. Keep that file next to the importing module. The preview package URL is pinned to the gallery build. In a Vite project with buttons named start and stop, connect it to your app like this.
-
-```js
-import { createTracker } from "spatial-tracker";
-import { experimentOptions } from "spatial-tracker/experiments";
-import experiment from "./experiment.json";
-
-const tracker = createTracker({
-  ...experimentOptions(experiment),
-  actions: { [experiment.event]: () => nextSlide() },
-});
-document.querySelector("#start").onclick = () => tracker.start().catch(console.error);
-document.querySelector("#stop").onclick = tracker.stop;
-// Call tracker.dispose() when removing the view.
-```
-
-Run the same cases locally with `npx spatial-tracker eval experiment.json --json`. The CLI exits 1 if an expectation fails and 2 for invalid input. You can also import `parseExperiment`, `testExperiment` and `createRunner` from `spatial-tracker/experiments`. Each runner owns its timing state. Call `runner.step(values, timestampMs)` with increasing timestamps and signal names as keys.
-
-### Write a rule
-
-Combine comparisons using `&&`, `||`, `!`, parentheses, `abs()` and arithmetic. For example, `hands.open > 0.7 && (pose.left > 0.1 || pose.right > 0.1)` combines two models. Angle signals use degrees. Image coordinates and strengths use normalized values. The builder lists the full range for each signal.
-
-| Browser model or processor | Signals |
-| --- | --- |
-| MediaPipe Hands | hands.pinch, hands.open, hands.x, hands.y, hands.count |
-| MediaPipe Face | face.yaw, face.pitch, face.roll |
-| MediaPipe Holistic | pose.left, pose.right (wrist height relative to shoulder) |
-| Light probe | optics.sharpness, optics.kelvin |
-| Sobel / Hough | geometry.lines |
-
-A rule fires once when true for the configured hold time. Release it before triggering again. A completed hold in cooldown is suppressed until release. Missing inputs remain unknown, including under negation. An independent true branch of an OR can still match. Only live model results drive the camera preview. These are frame-level signals. The first hand, face and pose may belong to different people.
-
-Each test starts fresh. A step supplies a complete set of synthetic values held for its duration in milliseconds. Omit a signal to simulate loss. The expected value is the number of events in the whole sequence. The CLI and browser evaluate the same rules. Synthetic tests do not measure real camera accuracy.
-
-A version 1 experiment is data. Share links contain model choices, the rule, timing, event, preview effect and test sequences. Very large experiments can be exchanged as JSON. Keep private inputs out of links. The effect demonstrates the event in the gallery. Your app implements its own event handler. For arbitrary JavaScript and custom inference models, use trusted local plugins as described below and submit code for review separately.
+Camera controls for web apps, with a local test runner. Open a [recipe](https://wpulier.github.io/spatial-tracker/) and choose **Copy install** to use the preview package. After publication, install with `npm install spatial-tracker@1.0.0`. The gallery’s Docs page links to examples for vanilla JavaScript, React and Next.js.
 
 ## Use in a browser
 
@@ -76,6 +38,44 @@ const tracker = createTracker({
 ```
 
 Use the same Start and Stop handlers as above. The optional second argument is the slider value from 10 to 90. Recipes provide the input and action names. Your app draws the output. Subscribe to frames for continuous motion. The [gallery source](https://github.com/wpulier/spatial-tracker/tree/main/gallery) shows how to draw each interaction.
+
+## Run a shared experiment
+
+Open the [builder](https://wpulier.github.io/spatial-tracker/?mode=build), export experiment.json and copy the install command from **Use your stack**. Keep that file next to the importing module. The preview package URL is pinned to the gallery build. In a Vite project with buttons named start and stop, connect it to your app like this.
+
+```js
+import { createTracker } from "spatial-tracker";
+import { experimentOptions } from "spatial-tracker/experiments";
+import experiment from "./experiment.json";
+
+const tracker = createTracker({
+  ...experimentOptions(experiment),
+  actions: { [experiment.event]: () => nextSlide() },
+});
+document.querySelector("#start").onclick = () => tracker.start().catch(console.error);
+document.querySelector("#stop").onclick = tracker.stop;
+// Call tracker.dispose() when removing the view.
+```
+
+Run the same cases locally with `npx spatial-tracker eval experiment.json --json`. The CLI exits 1 if an expectation fails and 2 for invalid input. You can also import `parseExperiment`, `testExperiment` and `createRunner` from `spatial-tracker/experiments`. Each runner owns its timing state. Call `runner.step(values, timestampMs)` with increasing timestamps and signal names as keys.
+
+### Write a rule
+
+Combine comparisons using `&&`, `||`, `!`, parentheses, `abs()` and arithmetic. For example, `hands.open > 0.7 && (pose.left > 0.1 || pose.right > 0.1)` combines two models. Angle signals use degrees. Image coordinates and strengths use normalized values. The builder lists the full range for each signal.
+
+| Browser model or processor | Signals |
+| --- | --- |
+| MediaPipe Hands | hands.pinch, hands.open, hands.x, hands.y, hands.count |
+| MediaPipe Face | face.yaw, face.pitch, face.roll |
+| MediaPipe Holistic | pose.left, pose.right (wrist height relative to shoulder) |
+| Light probe | optics.sharpness, optics.kelvin |
+| Sobel / Hough | geometry.lines |
+
+A rule fires once when true for the configured hold time. Release it before triggering again. A completed hold in cooldown is suppressed until release. Missing inputs remain unknown, including under negation. An independent true branch of an OR can still match. Only live model results drive the camera preview. These are frame-level signals. The first hand, face and pose may belong to different people.
+
+Each test starts fresh. A step supplies a complete set of synthetic values held for its duration in milliseconds. Omit a signal to simulate loss. The expected value is the number of events in the whole sequence. The CLI and browser evaluate the same rules. Synthetic tests do not measure real camera accuracy.
+
+A version 1 experiment is data. Share links contain model choices, the rule, timing, event, preview effect and test sequences. Very large experiments can be exchanged as JSON. Keep private inputs out of links. The effect demonstrates the event in the gallery. Your app implements its own event handler. For arbitrary JavaScript and custom inference models, use trusted local plugins as described below and submit code for review separately.
 
 ## Build your own interaction
 

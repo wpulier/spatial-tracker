@@ -20,6 +20,15 @@ const skeleton = [
   [24, 26, 28],
 ];
 
+const palettes = {
+  "air-cursor": ["#263cd9", "#455dfe"],
+  "infinite-canvas": ["#072f40", "#107768"],
+  "motion-mirror": ["#51269d", "#9254df"],
+  "head-controller": ["#9e284c", "#df6054"],
+  "interactive-zones": ["#19234b", "#364a79"],
+  "custom-gesture": ["#1053a3", "#0d8ca7"],
+};
+
 // A procedural frame stream keeps every example playable before camera permission.
 export function sample(id, t) {
   const p = t * 0.001;
@@ -125,7 +134,7 @@ export function draw(canvas, item, f, setting, state, thumbnail = false) {
         ][state.count % 3]
       : state.effect === "light" && state.count % 2 === 0
         ? ["#0a1027", "#182442"]
-        : ["#263cd9", "#455dfe"];
+        : (palettes[item.id] ?? palettes["air-cursor"]);
   bg.addColorStop(0, colors[0]);
   bg.addColorStop(1, colors[1]);
   ctx.fillStyle = bg;

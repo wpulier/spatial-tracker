@@ -468,16 +468,6 @@
   }
 }
 @media (max-width: 540px) {
-  header nav a:first-child {
-    display: inline;
-  }
-  header nav a:nth-child(3) {
-    display: inline;
-  }
-  header nav a:nth-child(4),
-  header nav a:last-child {
-    display: none;
-  }
   .lab h1 {
     font-size: 9.8vw;
   }
@@ -497,14 +487,6 @@
   #counter-lab {
     padding: 8px;
     font-size: 13px;
-  }
-}
-@media (max-width: 390px) {
-  header nav a:first-child {
-    display: none;
-  }
-  header nav {
-    gap: 9px;
   }
 }
 

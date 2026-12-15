@@ -1,3 +1,5 @@
+import labHTML from "./lab.html?raw";
+import "./lab.css";
 import { createTracker } from "../web/dist/index.js";
 import {
   models,
@@ -40,6 +42,7 @@ function inputField(title, value, update, attributes = {}) {
 }
 
 export function mountLab({ copy, install }) {
+  $("experiments").innerHTML = labHTML;
   let draft,
     data,
     runner,
@@ -239,7 +242,6 @@ export function mountLab({ copy, install }) {
       "copy-lab-prompt",
       "copy-runtime",
       "experiment-submit",
-      "post",
       "run-cases",
     ])
       $(id).disabled = !data && !(id === "lab-camera" && tracker);
@@ -471,7 +473,7 @@ export function mountLab({ copy, install }) {
   }
   function replace(input) {
     load(input);
-    history.replaceState(null, "", new URL("./", location.href));
+    history.replaceState(null, "", new URL("?mode=build", location.href));
     $("lab-name").scrollIntoView({ block: "center" });
   }
   starters.forEach((starter, i) => $("starter").add(new Option(starter.name, String(i))));
@@ -545,7 +547,7 @@ export function mountLab({ copy, install }) {
       showError(error.message);
     }
   };
-  $("experiment-submit").onclick = $("post").onclick = () => {
+  $("experiment-submit").onclick = () => {
     runTests();
     $("summary").textContent = data.name + " · " + data.models.map((id) => shortNames[id]).join(" + ");
     $("issue").hidden = true;
@@ -572,5 +574,4 @@ export function mountLab({ copy, install }) {
     $("link-problem").hidden = false;
   }
   animation = requestAnimationFrame(loop);
-  return replace;
 }
