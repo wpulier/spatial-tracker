@@ -1,6 +1,6 @@
 # Contributing to Spatial Tracker
 
-Start with a small reproducible behavior. A failing test for a false click is useful on its own. Open a pull request from a branch, describe the use case, and include a sample that works without access to your hardware.
+Please read our [code of conduct](CODE_OF_CONDUCT.md). Start with a small reproducible behavior. A failing test for a false click is useful on its own. Open a pull request from a branch, describe the use case, and include a sample that works without access to your hardware.
 
 ## Share a stack without a checkout
 
@@ -14,7 +14,15 @@ To add a new underlying gesture, model or evaluator, use a code PR. Maintainers 
 
 ## Run locally
 
-Use Node 24. Run `npm ci`, `npm run web:pack`, then `npm run gallery`. Repack after changing the SDK. The package comes from web/dist. Changes to the legacy SDK follow [AGENTS.md](AGENTS.md) and [the architecture guide](ARCHITECTURE.md).
+Fork the repository and clone your fork. With Node.js 24 installed, run these commands at the repository root.
+
+```sh
+git switch -c my-recipe
+npm ci
+npm run dev
+```
+
+Open the printed Local URL. Changes to the gallery reload in the browser. Restart after changing the SDK to rebuild the package. `npm run gallery` and `npm start` are aliases. See [troubleshooting](SUPPORT.md) if setup fails. Changes to the full SDK follow [AGENTS.md](AGENTS.md) and [the architecture guide](ARCHITECTURE.md).
 
 ## Share an interaction
 
@@ -28,12 +36,12 @@ A standalone model, gesture, action or evaluator can also ship without a gallery
 ## Check your change
 
 ```sh
-npm run web:pack
 npx playwright install chromium
+npm run dev:smoke
 npm run web:verify
 make check
 ```
 
-The web checks cover the packed SDK, declarations, CLI failure codes, recipe metadata, gallery, simulated camera and three clean app builds. For a connected browser check run `SPATIAL_MODEL_SMOKE=1 npm run web:smoke`. Follow [AGENTS.md](AGENTS.md) for the macOS model audit and live Hub stress test. State which checks you ran and which require a maintainer's hardware.
+The development check starts the documented command and opens a recipe in Chromium. The web checks cover the packed SDK, declarations, CLI failure codes, recipe metadata, gallery, simulated camera and three clean app builds. For a connected browser check run `SPATIAL_MODEL_SMOKE=1 npm run web:smoke`. Follow [AGENTS.md](AGENTS.md) for the macOS model audit and live Hub stress test. State which checks you ran and which require a maintainer's hardware.
 
 Use generated inputs for public tests. Keep recordings, private app traces, weights, secrets and identifying data out of issues and commits. Read [QA studies](docs/QA_STUDIES.md) before any real-footage work. Report rights and third-party terms for contributions. By submitting original code you agree to license it under [Apache-2.0](LICENSE).

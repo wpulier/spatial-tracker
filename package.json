@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Standalone, domain-agnostic Real-Time Spatial Perception Router, Studio (:8770/studio), and React/TypeScript SDK — Hands, 3D Fingers, Face/Blendshapes/Gaze, Whole-Body 3D Mocap, Monocular Depth, Segmentation, Edges & Lines over Chrome WebGPU, Apple Vision ANE, and Python CoreML/MLX/ONNX.",
+  "homepage": "https://wpulier.github.io/spatial-tracker/",
+  "bugs": "https://github.com/wpulier/spatial-tracker/issues",
   "repository": {
     "type": "git",
     "url": "https://github.com/wpulier/spatial-tracker.git"
@@ -23,6 +25,9 @@
     "./vite": "./src/vite.ts"
   },
   "scripts": {
+    "dev": "node scripts/launch/pack.mjs --if-needed && vite gallery --base=/spatial-tracker/",
+    "dev:smoke": "node scripts/launch/dev-smoke.mjs",
+    "start": "npm run dev --",
     "studio": "vite --config studio/vite.config.mjs",
     "studio:build": "vite build --config studio/vite.config.mjs",
     "typecheck": "tsc --noEmit",
@@ -33,11 +38,11 @@
     "propose": "node scripts/propose-to-tracker.mjs",
     "proposals": "node scripts/triage-proposals.mjs",
     "web:build": "node scripts/launch/build.mjs",
-    "web:pack": "npm run web:build && npm pack ./web/dist && node scripts/launch/gallery-assets.mjs",
-    "gallery": "vite gallery --base=/spatial-tracker/",
-    "gallery:build": "vite build gallery --base=/spatial-tracker/",
+    "web:pack": "node scripts/launch/pack.mjs",
+    "gallery": "npm run dev --",
+    "gallery:build": "node scripts/launch/pack.mjs --if-needed && vite build gallery --base=/spatial-tracker/",
     "web:smoke": "node scripts/launch/smoke.mjs",
-    "web:verify": "node scripts/launch/test-package.mjs && npm run gallery:build && npm run web:smoke && node scripts/launch/consumers.mjs",
+    "web:verify": "npm run gallery:build && node scripts/launch/test-package.mjs && npm run web:smoke && node scripts/launch/consumers.mjs",
     "gallery:demo": "node scripts/launch/demo.mjs"
   },
   "dependencies": {
@@ -86,7 +91,7 @@
     "three": "^0.187.0",
     "typescript": "^5.8.3",
     "vite": "^7.3.8",
-    "vitest": "^3.1.3"
+    "vitest": "^4.1.12"
   },
   "license": "Apache-2.0"
 }

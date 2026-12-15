@@ -4,6 +4,19 @@
 
 [Recipes](https://wpulier.github.io/spatial-tracker/) · [Community](https://wpulier.github.io/spatial-tracker/?mode=community) · [Docs](https://wpulier.github.io/spatial-tracker/?mode=docs) · [Browser API](web/README.md) · [Full SDK and Studio](docs/FULL_SDK.md)
 
+## Run locally
+
+Use Node.js 24 with npm. From the root of a checkout containing the gallery, run
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the **Local** URL printed by Vite. The first run builds the browser SDK and install archive. Future starts reuse them until their inputs change. Use Ctrl+C to stop. No API key, Python service, camera or model download is needed for the synthetic demos.
+
+[Copy the complete setup commands](https://wpulier.github.io/spatial-tracker/?mode=docs#local) to check out the exact revision behind the live preview. See [local troubleshooting](SUPPORT.md) or [start the optional Hub and Studio](docs/FULL_SDK.md).
+
 ## Try a recipe
 
 1. Open [Air Cursor](https://wpulier.github.io/spatial-tracker/?stack=air-cursor) and watch the demo. Select **Try my camera** to pinch and drag the disc yourself. No installation is required.
@@ -20,35 +33,23 @@
 | [Interactive Zones](https://wpulier.github.io/spatial-tracker/#interactive-zones) | Trigger an action as a fingertip enters a region |
 | [Custom Gesture](https://wpulier.github.io/spatial-tracker/#custom-gesture) | Advance once for each open palm |
 
-## Run the gallery locally
-
-The hosted gallery serves a preview archive. The npm and tagged GitHub releases are pending. To build from source, use Node 24 and run these commands from this repository.
-
-```sh
-npm ci
-npm run web:pack
-npm run gallery
-```
-
-Open the printed localhost URL. Start with synthetic input, or select **Try my camera** to run the models. The local **Copy agent prompt** button includes a direct install URL for this build. Keep the server running while installing.
-
 ## Describe what you want
 
 Use **Copy agent prompt** in the gallery for an instruction that includes the current package URL. Or paste a request like this into Codex or Claude Code.
 
 > Use the Spatial Tracker package from the gallery to advance slides in this app when I open my palm. Trigger once until I close it. Keep arrow keys working, add Start and Stop camera controls, and run positive and idle tests with spatial-tracker eval. Follow the installed README and recipes.
 
-The optional [agent skill](skills/spatial-tracker/SKILL.md) also handles custom models, debugging and evaluation.
+The optional [agent skill](skills/spatial-tracker/SKILL.md) also handles custom models, debugging and evaluation. Install it from your local checkout with the following command.
 
 ```sh
-npx skills add wpulier/spatial-tracker --skill spatial-tracker
+npx skills add . --skill spatial-tracker
 ```
 
 Use `$spatial-tracker` in Codex or `/spatial-tracker` in Claude Code, followed by your request.
 
 ## Add it yourself
 
-Select **Copy install** in a [recipe](https://wpulier.github.io/spatial-tracker/) for the preview package used by that demo. After publication run `npm install spatial-tracker@1.0.0`. For a local build run `npm install /path/to/spatial-tracker-1.0.0.tgz`. The same package will be attached to the [GitHub release](https://github.com/wpulier/spatial-tracker/releases/tag/v1.0.0).
+Select **Copy install** in a [recipe](https://wpulier.github.io/spatial-tracker/) to install the tested preview. Keep the server running when installing from localhost. You can also use `npm install /path/to/spatial-tracker-1.0.0.tgz` in your app after starting the local gallery. The npm and tagged releases are pending.
 
 ```js
 import { createTracker } from "spatial-tracker";
@@ -84,6 +85,10 @@ hands.pinch > 0.7 && abs(face.yaw) < 18
 2. **Test a change.** Raise the pinch threshold to 0.95 and run the tests. The forward-facing example fails because its pinch value is 0.9. Restore the threshold, then add your own inputs and expected event counts.
 3. **Share the entire experiment.** Copy a link or export JSON with the model selection, rule, timing, event, preview and synthetic test sequences. **Submit to community** checks for passing positive and idle tests, then opens a GitHub draft. Review it and choose **Create** to post publicly.
 4. **Remix or integrate.** Load community experiments from [Community](https://wpulier.github.io/spatial-tracker/?mode=community), or use the [SDK and CLI](web/README.md) with the exported JSON.
+
+## Contribute
+
+[Share a remix](https://wpulier.github.io/spatial-tracker/?mode=community), [report a problem](https://github.com/wpulier/spatial-tracker/issues/new/choose) or follow the [contribution guide](CONTRIBUTING.md) to submit code. A useful first contribution is a failing synthetic example with the behavior you expected. See [support](SUPPORT.md) and our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Deeper tracking and evaluation
 

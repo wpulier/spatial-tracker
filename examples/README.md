@@ -1,9 +1,17 @@
-# Try the web package
+# Try the browser SDK in an app
 
-Use Node 24 and run these steps inside vanilla, react or next.
+The examples use the local SDK archive so they work before publication to npm. Start with Node.js 24 at the repository root.
 
-1. Run `npm install`, then `npm run dev` and open the localhost URL.
-2. Try the button first. Select Start camera and allow access. Open and close your hand in the vanilla example or pinch and release in the React examples.
-3. Stop camera to release the stream. Run `npm test` in vanilla to replay the gesture checks without a camera.
+```sh
+npm ci
+npm run web:pack
+cd examples/vanilla
+npm install
+npm run dev
+```
 
-Before the npm release, build the archive from the repository root with `npm run web:pack`. Inside an example run `npm install --no-save ../../spatial-tracker-1.0.0.tgz` in place of npm install. The CI consumer check installs that archive in temporary copies.
+Substitute `examples/react` or `examples/next` for `examples/vanilla` to try a different framework. If you already started the root gallery, you have the archive and can start at the `cd` step.
+
+Open the printed URL and try the button first. Select **Start camera** and allow access. Open and close your hand in vanilla or pinch and release in React and Next.js. Select **Stop camera** to release the stream. Run `npm test` inside vanilla to replay its synthetic checks without a camera.
+
+After changing the SDK, run `npm run web:pack` at the root. Inside an example, run `npm install --no-save ../../spatial-tracker-1.0.0.tgz` to refresh the dependency.

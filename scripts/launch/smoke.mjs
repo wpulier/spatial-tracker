@@ -27,6 +27,10 @@ try {
   page.on("request", (req) => requests.push(req.url()));
   await page.goto(origin + base);
   assert.equal(await page.locator("#list a").count(), library.length);
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+    "rgb(255, 255, 255)",
+  );
   assert.equal(await page.isVisible("#classic"), false);
   assert.equal(await page.locator("#rule").count(), 0);
   assert.ok(!requests.some((url) => url.includes("/lab-") || url.includes("/recipe-")));
@@ -41,6 +45,12 @@ try {
     await page.getAttribute("#docs [data-path='tree/web']", "href"),
     /github.com\/wpulier\/spatial-tracker\/tree\/.+\/web/,
   );
+  await page.click("#copy-setup");
+  const setup = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(setup, /^git clone https:\/\/github.com\/wpulier\/spatial-tracker\.git\ncd spatial-tracker\n/);
+  assert.ok(setup.endsWith("npm ci\nnpm run dev"));
+  if (process.env.VITE_SOURCE_REF)
+    assert.ok(setup.includes("git switch --detach " + process.env.VITE_SOURCE_REF));
   await page.click("#docs .guide a");
   await page.locator("#title").waitFor();
   assert.equal(await page.textContent("#title"), "Air Cursor");

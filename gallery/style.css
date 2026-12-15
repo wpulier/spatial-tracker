@@ -8,12 +8,14 @@
     Arial,
     sans-serif;
   color: var(--ink);
-  background: #fafaf8;
+  color-scheme: light;
+  background: #fff;
 }
 * {
   box-sizing: border-box;
 }
 body {
+  background: white;
   width: min(1160px, 91%);
   margin: auto;
 }
@@ -527,7 +529,7 @@ pre {
   overflow: auto;
   padding: 16px;
   border-radius: 8px;
-  background: #efefec;
+  background: #f5f7fa;
   font-size: 13px;
 }
 #status {
@@ -882,4 +884,19 @@ nav a[aria-current],
   #list strong {
     font-size: 15px;
   }
+}
+
+#local p {
+  margin-top: 14px;
+}
+#local pre {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}
+#local button {
+  background: var(--ink);
+  color: white;
+}
+#local button:hover {
+  background: var(--accent);
 }

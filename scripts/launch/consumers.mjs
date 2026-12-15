@@ -7,19 +7,20 @@ const version = JSON.parse(await readFile("web/package.json")).version;
 const archive = resolve("spatial-tracker-" + version + ".tgz");
 const dir = await mkdtemp(join(tmpdir(), "spatial-consumers-"));
 try {
+  await cp(archive, join(dir, "spatial-tracker-" + version + ".tgz"));
   for (const name of ["vanilla", "react", "next"]) {
-    const cwd = join(dir, name);
+    const cwd = join(dir, "examples", name);
     await cp("examples/" + name, cwd, {
       recursive: true,
       filter: (path) => !/(node_modules|\.next|dist|package-lock\.json)$/.test(path),
     });
     const npm = (args) =>
-      execFileSync("npm", args, {
+      execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
         cwd,
         stdio: "inherit",
         env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
       });
-    npm(["install", "--no-audit", "--no-fund", "--no-save", archive]);
+    npm(["install", "--no-audit", "--no-fund"]);
     if (name === "vanilla") {
       npm(["test"]);
       await writeFile(

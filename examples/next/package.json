@@ -1,5 +1,5 @@
 {
   "name": "spatial-next-example", "private": true,
   "scripts": { "dev": "next dev", "build": "next build" },
-  "dependencies": { "spatial-tracker": "1.0.0", "next": "^16.5.1", "react": "^19.3.1", "react-dom": "^19.3.1" }
+  "dependencies": { "spatial-tracker": "file:../../spatial-tracker-1.0.0.tgz", "next": "^16.5.1", "react": "^19.3.1", "react-dom": "^19.3.1" }
 }

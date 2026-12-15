@@ -54,6 +54,18 @@ async function start() {
     $("#" + page).hidden = false;
     if (page === "recipes") showRecipes();
     if (page === "community") showCommunity();
+    if (page === "docs") {
+      const commands = [
+        "git clone " + github + ".git",
+        "cd spatial-tracker",
+        ...(/^[0-9a-f]{40}$/.test(ref) ? ["git switch --detach " + ref] : []),
+        "npm ci",
+        "npm run dev",
+      ].join("\n");
+      $("#setup-commands").textContent = commands;
+      $("#copy-setup").onclick = () => copy(commands, "Setup commands copied.");
+      if (location.hash === "#local") $("#local").scrollIntoView();
+    }
   }
   for (const a of document.querySelectorAll("[data-path]")) {
     const [kind, ...path] = a.dataset.path.split("/");

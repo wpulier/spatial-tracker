@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Share a playable recipe
+    url: https://wpulier.github.io/spatial-tracker/?mode=community
+    about: Create a GitHub draft from the gallery with a runnable link and test results.
+  - name: Report a vulnerability privately
+    url: https://github.com/wpulier/spatial-tracker/security/advisories/new
+    about: Keep security details and reproduction steps out of public issues.
+  - name: Setup and API documentation
+    url: https://wpulier.github.io/spatial-tracker/?mode=docs
+    about: Try an example, start the gallery locally or connect the SDK to your app.

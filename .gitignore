@@ -28,3 +28,12 @@ gallery/dist/
 output/playwright/
 .playwright-cli/
 gallery/public/
+
+# Local configuration and test / example output
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+examples/*/dist/

@@ -26,7 +26,12 @@ See **[ARCHITECTURE.md](../ARCHITECTURE.md)** for the full system topology, proc
 ## Quick Start (Local Hub + Studio)
 
 ```bash
-# 1. Start the Perception Router + Studio (zero-install base mode, or full SOTA after setup-all)
+# Install the frontend dependencies first (Node.js 24).
+npm ci
+npm run studio:build
+
+# Start the Python Hub with your existing Python setup.
+# The default make target may replace another local Hub on port 8770.
 make
 
 # Open Studio in Chrome:
