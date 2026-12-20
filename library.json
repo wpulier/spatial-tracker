@@ -1,0 +1,1457 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "id": "audio_classifier",
+      "title": "Audio Classifier",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier",
+      "group": "Audio",
+      "desc": "Identify birdsong, music and hundreds of other sounds with YAMNet.",
+      "test": "Play a clip with two overlapping sounds. Check which labels persist when one sound stops.",
+      "category": "acoustic",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/audio/audio_classifier",
+      "providerBenchmark": "YAMNet · Pixel 6 CPU · 12.29 ms",
+      "page": "./#audio_classifier",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "audio_transcriber",
+      "title": "Audio Transcriber",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_transcriber",
+      "group": "Audio",
+      "desc": "Turn spoken audio into a transcript with punctuation and capital letters.",
+      "test": "Use one short recording with a name and a number. Compare the words against a transcript you checked.",
+      "category": "acoustic",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/audio/audio_transcriber",
+      "providerBenchmark": null,
+      "page": "./#audio_transcriber",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_transcriber.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "text_to_speech",
+      "title": "Text-to-Speech",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/audio/text_to_speech",
+      "group": "Audio",
+      "desc": "Generate natural speech from text directly on a device.",
+      "test": "Listen to a sentence with a time, a date and a name. Check the pronunciation of each one.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/audio/text_to_speech",
+      "providerBenchmark": null,
+      "page": "./#text_to_speech",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/audio/text_to_speech.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "decision_maker",
+      "title": "Decision Maker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/decision/decision_maker",
+      "group": "Decision",
+      "desc": "Choose between options or grade a response against a checklist.",
+      "test": "Give two requests that differ by one important word. Check whether the expected decision changes.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/decision/decision_maker",
+      "providerBenchmark": null,
+      "page": "./#decision_maker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/decision/decision_maker.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "semantic_retriever",
+      "title": "Semantic Retriever",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/retrieval/semantic_retriever",
+      "group": "Retrieval",
+      "desc": "Find relevant passages or pictures using an everyday description.",
+      "test": "Hide an exact keyword and check whether a paraphrase still finds the right item.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/retrieval/semantic_retriever",
+      "providerBenchmark": null,
+      "page": "./#semantic_retriever",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/retrieval/semantic_retriever.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "universal_embedder",
+      "title": "Universal Embedder",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/retrieval/universal_embedder",
+      "group": "Retrieval",
+      "desc": "Compare text, images and audio in a shared space.",
+      "test": "Pair a picture with a caption and an unrelated phrase. Check which pairing scores higher.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/retrieval/universal_embedder",
+      "providerBenchmark": null,
+      "page": "./#universal_embedder",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/retrieval/universal_embedder.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "language_detector",
+      "title": "Language Detector",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/text/language_detector",
+      "group": "Text",
+      "desc": "Identify the language of a message, including short phrases.",
+      "test": "Compare a short name with a full sentence. Look for an uncertain result on the name.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/text/language_detector",
+      "providerBenchmark": "Language Detector · Pixel 6 CPU · 0.31 ms",
+      "page": "./#language_detector",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/text/language_detector.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "text_classifier",
+      "title": "Text Classifier",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/text/text_classifier",
+      "group": "Text",
+      "desc": "Classify sentiment or sort messages into custom categories.",
+      "test": "Change “I like it” to “I never liked it.” Check the label on both.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/text/text_classifier",
+      "providerBenchmark": "Average Word Embedding · Pixel 6 CPU · 0.14 ms",
+      "page": "./#text_classifier",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/text/text_classifier.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "text_embedder",
+      "title": "Text Embedder",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/text/text_embedder",
+      "group": "Text",
+      "desc": "Measure whether two sentences express the same idea.",
+      "test": "Compare two paraphrases and a sentence with the same words but the opposite meaning.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/text/text_embedder",
+      "providerBenchmark": "Universal Sentence Encoder · Galaxy S26 Ultra CPU, 4 threads · 10 ms",
+      "page": "./#text_embedder",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/text/text_embedder.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "text_proofreader",
+      "title": "Text Proofreader",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/text/text_proofreader",
+      "group": "Text",
+      "desc": "Find grammar and spelling errors and suggest precise edits.",
+      "test": "Include a brand name and a misspelling. Check that the spelling changes and the name stays intact.",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": null,
+      "providerBenchmark": "Proofread 200M · 100 words · Pixel 10 Pro CPU · 980 ms end to end",
+      "page": "./#text_proofreader",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/text/text_proofreader.md.txt",
+      "action": "setup",
+      "models": []
+    },
+    {
+      "id": "text_summarizer",
+      "title": "Text Summarizer",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/text/text_summarizer",
+      "group": "Text",
+      "desc": "Turn a document into a short paragraph or a few key points.",
+      "test": "Use a paragraph with dates and exceptions. Check each claim in the summary against the original.",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": null,
+      "providerBenchmark": "Summarization 200M · 100 words · Pixel 10 Pro CPU · 900 ms end to end",
+      "page": "./#text_summarizer",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/text/text_summarizer.md.txt",
+      "action": "setup",
+      "models": []
+    },
+    {
+      "id": "face_detector",
+      "title": "Face Detector",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/face_detector",
+      "group": "Vision",
+      "desc": "Locate faces and key features in a photo or video.",
+      "test": "Move a face partly out of view and inspect when the box disappears.",
+      "category": "face",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/face_detector",
+      "providerBenchmark": "BlazeFace short range · Pixel 6 CPU · 2.94 ms",
+      "page": "./#face_detector",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/face_detector.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "face_landmarker",
+      "title": "Face Landmarker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker",
+      "group": "Vision",
+      "desc": "Map facial landmarks and expressions for avatars and effects.",
+      "test": "Turn from side to side while blinking. Inspect the eye landmarks and the expression signals separately.",
+      "category": "face",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/face_landmarker",
+      "providerBenchmark": null,
+      "page": "./#face_landmarker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "gesture_recognizer",
+      "title": "Gesture Recognizer",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer",
+      "group": "Vision",
+      "desc": "Recognize hand signs and track the joints involved.",
+      "test": "Alternate a sign with an idle hand. Check whether the sign clears when your hand relaxes.",
+      "category": "hands",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/gesture_recognizer",
+      "providerBenchmark": "Gesture Recognizer FP16 · Pixel 6 CPU · 16.76 ms",
+      "page": "./#gesture_recognizer",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "hand_landmarker",
+      "title": "Hand Landmarker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker",
+      "group": "Vision",
+      "desc": "Follow each finger and wrist as your hands move.",
+      "test": "Pause just before contact. Can you still see a gap between the two fingertips?",
+      "category": "hands",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/hand_landmarker",
+      "providerBenchmark": "Hand Landmarker Full FP16 · Pixel 6 CPU · 17.12 ms",
+      "page": "./#hand_landmarker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker.md.txt",
+      "action": "compare",
+      "models": [
+        {
+          "name": "Hand Landmarker",
+          "api": "HandLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          "config": {
+            "numHands": 2
+          },
+          "version": "0.10.17"
+        },
+        {
+          "name": "Gesture Recognizer",
+          "api": "GestureRecognizer",
+          "url": "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+          "config": {
+            "numHands": 2
+          },
+          "version": "0.10.17"
+        },
+        {
+          "name": "Holistic Landmarker",
+          "api": "HolisticLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/1/holistic_landmarker.task",
+          "config": {},
+          "version": "0.10.17"
+        }
+      ]
+    },
+    {
+      "id": "holistic_landmarker",
+      "title": "Holistic Landmarker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/holistic_landmarker",
+      "group": "Vision",
+      "desc": "Track the body, hands and face together in a single pass.",
+      "test": "Lift both hands in front of the face. Inspect which outputs remain available.",
+      "category": "pose",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/holistic_landmarker",
+      "providerBenchmark": null,
+      "page": "./#holistic_landmarker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/holistic_landmarker.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "image_classifier",
+      "title": "Image Classifier",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/image_classifier",
+      "group": "Vision",
+      "desc": "Assign labels to the main subject of a picture.",
+      "test": "Compare a close crop with a wide shot of the same object. Check the top labels.",
+      "category": "semantics",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/image_classifier",
+      "providerBenchmark": "EfficientNet-Lite0 FP32 · Pixel 6 CPU · 23.52 ms",
+      "page": "./#image_classifier",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/image_classifier.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "image_embedder",
+      "title": "Image Embedder",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/image_embedder",
+      "group": "Vision",
+      "desc": "Find similar images by comparing their visual features.",
+      "test": "Compare an original with a resized copy and an unrelated image. Check the order of the matches.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/image_embedder",
+      "providerBenchmark": "MobileNet V3 Small · Pixel 6 CPU · 3.94 ms",
+      "page": "./#image_embedder",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/image_embedder.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "image_segmenter",
+      "title": "Image Segmenter",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter",
+      "group": "Vision",
+      "desc": "Separate people, hair, clothing and backgrounds pixel by pixel.",
+      "test": "Inspect thin hair and fingers against a similar background. Look for holes at the edges.",
+      "category": "segmentation",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/image_segmenter",
+      "providerBenchmark": "Selfie Segmenter landscape · Pixel 6 CPU · 34.19 ms",
+      "page": "./#image_segmenter",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "interactive_segmenter",
+      "title": "Interactive Segmenter",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/interactive_segmenter",
+      "group": "Vision",
+      "desc": "Select an object with a click or a short brush stroke.",
+      "test": "Click two nearby objects separately. Check whether the outline stays with your selection.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/interactive_segmenter",
+      "providerBenchmark": "MagicTouch · Pixel 10 CPU · 208.2 ms",
+      "page": "./#interactive_segmenter",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/interactive_segmenter.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "mask_tracker",
+      "title": "Mask Tracker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/mask_tracker",
+      "group": "Vision",
+      "desc": "Follow the outline of a selected object through a video.",
+      "test": "Choose an object before another passes in front. Check the mask when it returns.",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/mask_tracker",
+      "providerBenchmark": "EdgeTAM S256_m2 · 1 object · Pixel 11 Pro XL NPU · 14.35 ms end to end",
+      "page": "./#mask_tracker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/mask_tracker.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "object_detector",
+      "title": "Object Detector",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/object_detector",
+      "group": "Vision",
+      "desc": "Find and label multiple objects in a single frame.",
+      "test": "Use two overlapping objects with labels both models support. Check for missing or duplicate boxes.",
+      "category": "objects",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/object_detector",
+      "providerBenchmark": "SSD MobileNetV2 FP32 · Pixel 6 CPU · 36.30 ms",
+      "page": "./#object_detector",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/object_detector.md.txt",
+      "action": "provider-demo",
+      "models": []
+    },
+    {
+      "id": "pose_landmarker",
+      "title": "Pose Landmarker",
+      "url": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker",
+      "group": "Vision",
+      "desc": "Track body joints through a workout, a dance or a gesture.",
+      "test": "Pause at the top of a pull-up. Compare where each overlay places the right wrist against the bar.",
+      "category": "pose",
+      "platforms": [
+        "Web",
+        "Android",
+        "iOS",
+        "macOS",
+        "Python",
+        "Flutter"
+      ],
+      "demo": "https://google-ai-edge.github.io/mediapipe-samples-web/#/vision/pose_landmarker",
+      "providerBenchmark": null,
+      "page": "./#pose_landmarker",
+      "reference": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker.md.txt",
+      "action": "compare",
+      "models": [
+        {
+          "name": "Pose Landmarker · Full",
+          "api": "PoseLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+          "config": {},
+          "version": "0.10.17"
+        },
+        {
+          "name": "Pose Landmarker · Lite",
+          "api": "PoseLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+          "config": {},
+          "version": "0.10.17"
+        },
+        {
+          "name": "Holistic Landmarker",
+          "api": "HolisticLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/1/holistic_landmarker.task",
+          "config": {},
+          "version": "0.10.17"
+        },
+        {
+          "name": "Pose Landmarker · Heavy",
+          "api": "PoseLandmarker",
+          "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+          "config": {},
+          "version": "0.10.17"
+        }
+      ]
+    }
+  ],
+  "engines": [
+    {
+      "id": "browser:mediapipe-hands",
+      "category": "hands",
+      "title": "MediaPipe Hands",
+      "runtime": "WebGPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:mediapipe-holistic",
+      "category": "pose",
+      "title": "MediaPipe Body",
+      "runtime": "WebGPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:mediapipe-face",
+      "category": "face",
+      "title": "MediaPipe Face",
+      "runtime": "WebGPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:iou-tracker",
+      "category": "subjects",
+      "title": "Scene Graph",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:sobel-hough",
+      "category": "geometry",
+      "title": "Sobel+Lines",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:depth-proxy",
+      "category": "depth",
+      "title": "Depth Proxy",
+      "runtime": "TS Proxy",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:depth-anything-webgpu",
+      "category": "depth",
+      "title": "DA-V2 WebGPU",
+      "runtime": "WebGPU ONNX",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:webaudio-vad",
+      "category": "audio",
+      "title": "WebAudio VAD",
+      "runtime": "WebAudio",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:canvas-clahe-gamma",
+      "category": "preprocess",
+      "title": "Dark Boost",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:mediapipe-gesture",
+      "category": "hands",
+      "title": "MediaPipe Gestures",
+      "runtime": "WebGPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:webaudio-acoustic",
+      "category": "acoustic",
+      "title": "Snap/Clap/Knock",
+      "runtime": "WebAudio",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:moonshine-webgpu",
+      "category": "acoustic",
+      "title": "Moonshine WebGPU",
+      "runtime": "WebGPU Worker",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:arkit-affect-52",
+      "category": "affect",
+      "title": "Affect 52 + Nod",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:rppg-pos-chrom",
+      "category": "biometrics",
+      "title": "rPPG POS/CHROM",
+      "runtime": "TS DSP",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:canvas-light-probe",
+      "category": "optics",
+      "title": "Room Light",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:point-track-ncc",
+      "category": "pointTrack",
+      "title": "NCC Point Track",
+      "runtime": "TS CPU",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:rmbg-webgpu",
+      "category": "segmentation",
+      "title": "RMBG WebGPU",
+      "runtime": "WebGPU Worker",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "browser:florence2-webgpu",
+      "category": "grounding",
+      "title": "Florence-2 WebGPU",
+      "runtime": "WebGPU Worker",
+      "tier": "browser",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts"
+    },
+    {
+      "id": "backend:apple-vision-hands",
+      "category": "hands",
+      "title": "Apple Vision Hands",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mediapipe-hands",
+      "category": "hands",
+      "title": "Python MP Hands",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:wilor-mini",
+      "category": "hands",
+      "title": "WiLoR-mini",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:hamba",
+      "category": "hands",
+      "title": "Hamba SSM",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-face",
+      "category": "face",
+      "title": "Apple Vision Face",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:insightface-reid",
+      "category": "face",
+      "title": "InsightFace Re-ID",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:unigaze",
+      "category": "face",
+      "title": "UniGaze MAE",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:gaze-lle",
+      "category": "face",
+      "title": "Gaze-LLE",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:3ddfa-v3",
+      "category": "face",
+      "title": "3DDFA-V3",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:l2cs-gaze",
+      "category": "face",
+      "title": "L2CS Gaze",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-body3d",
+      "category": "pose",
+      "title": "Apple Vision 3D",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-body2d",
+      "category": "pose",
+      "title": "Apple Vision 2D",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:arkit-vmc-body",
+      "category": "pose",
+      "title": "ARKit 91-Joint",
+      "runtime": "external",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rtmw3d",
+      "category": "pose",
+      "title": "RTMW3D 133-pt",
+      "runtime": "coreml-ep",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rtmo",
+      "category": "pose",
+      "title": "RTMO Crowd",
+      "runtime": "coreml-ep",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:pear-smplx",
+      "category": "pose",
+      "title": "PEAR SMPL-X",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:nlf-s",
+      "category": "pose",
+      "title": "NLF-S 3D",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:sat-hmr",
+      "category": "pose",
+      "title": "SAT-HMR Multi",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:botsort",
+      "category": "subjects",
+      "title": "BoT-SORT MOT",
+      "runtime": "python",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:botsort-reid",
+      "category": "subjects",
+      "title": "BoT-SORT Re-ID",
+      "runtime": "python",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:bytetrack",
+      "category": "subjects",
+      "title": "ByteTrack",
+      "runtime": "python",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-person-instances",
+      "category": "segmentation",
+      "title": "Vision 4-Person",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-foreground-lift",
+      "category": "segmentation",
+      "title": "Vision Obj Lift",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-seg",
+      "category": "segmentation",
+      "title": "Vision Silhouette",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rvm",
+      "category": "segmentation",
+      "title": "RVM Hair Alpha",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:birefnet-lite",
+      "category": "segmentation",
+      "title": "BiRefNet-lite",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:sapiens-parts",
+      "category": "segmentation",
+      "title": "Sapiens 28-Part",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:da2-metric-indoor",
+      "category": "depth",
+      "title": "DA-V2 Metric",
+      "runtime": "pytorch-mps",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:da2-coreml",
+      "category": "depth",
+      "title": "DA-V2 CoreML ANE",
+      "runtime": "coreml-ane",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:da3-coreml",
+      "category": "depth",
+      "title": "DA3 CoreML ANE",
+      "runtime": "coreml-ane",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:depth-anything-v2-onnx",
+      "category": "depth",
+      "title": "Depth Anything V2",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:depth-anything-v3",
+      "category": "depth",
+      "title": "Depth Anything V3",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:moge2",
+      "category": "depth",
+      "title": "MoGe-2 Metric",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-depth-pro",
+      "category": "depth",
+      "title": "Depth Pro 2",
+      "runtime": "coreml-ane",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apriltag-aruco",
+      "category": "objects",
+      "title": "AprilTag 6DoF",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-barcodes",
+      "category": "objects",
+      "title": "Vision Barcodes",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:yoloe-26",
+      "category": "objects",
+      "title": "YOLOE-26 Open",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:yolo26",
+      "category": "objects",
+      "title": "YOLO26 Nano",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rf-detr",
+      "category": "objects",
+      "title": "RF-DETR",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:dfine-seg",
+      "category": "objects",
+      "title": "D-FINE Seg",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:opencv-flow-lk",
+      "category": "motion",
+      "title": "OpenCV Flow + LK",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-flow",
+      "category": "motion",
+      "title": "Apple Vision Flow",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:neuflow-v2",
+      "category": "motion",
+      "title": "NeuFlow v2",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:elsed-lines",
+      "category": "geometry",
+      "title": "ELSED + Horizon",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:opencv-canny-hough",
+      "category": "geometry",
+      "title": "OpenCV Canny+Lines",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlsd-lines",
+      "category": "geometry",
+      "title": "M-LSD Structural",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:teed-edges",
+      "category": "geometry",
+      "title": "TEED Neural Edges",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:deeplsd-lines",
+      "category": "geometry",
+      "title": "DeepLSD Precision",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:dsine-normals",
+      "category": "geometry",
+      "title": "DSINE Normals",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-ocr",
+      "category": "semantics",
+      "title": "Apple Vision OCR",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-classify",
+      "category": "semantics",
+      "title": "Vision 1K Tags",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-smolvlm2",
+      "category": "semantics",
+      "title": "MLX SmolVLM2",
+      "runtime": "mlx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-fastvlm",
+      "category": "semantics",
+      "title": "MLX FastVLM",
+      "runtime": "mlx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-qwen3-vl",
+      "category": "semantics",
+      "title": "MLX Qwen-VL",
+      "runtime": "mlx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:silero-vad",
+      "category": "audio",
+      "title": "Silero VAD",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:light-asd",
+      "category": "audio",
+      "title": "Light-ASD",
+      "runtime": "python",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:opencv-clahe-gamma",
+      "category": "preprocess",
+      "title": "Dark CLAHE+Gamma",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:zero-dce-plus",
+      "category": "preprocess",
+      "title": "Zero-DCE++",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rmbg-2",
+      "category": "segmentation",
+      "title": "RMBG-2.0",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:yoloe-26m",
+      "category": "objects",
+      "title": "YOLOE-26m",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:geocalib",
+      "category": "geometry",
+      "title": "GeoCalib",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:yamnet-events",
+      "category": "acoustic",
+      "title": "YAMNet 521",
+      "runtime": "onnx",
+      "tier": "downloadable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-moonshine",
+      "category": "acoustic",
+      "title": "MLX Moonshine",
+      "runtime": "mlx",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-parakeet-tdt",
+      "category": "acoustic",
+      "title": "MLX Parakeet",
+      "runtime": "mlx",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:hsemotion",
+      "category": "affect",
+      "title": "HSEmotion",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:rhythmformer-rppg",
+      "category": "biometrics",
+      "title": "RhythmFormer",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:opencv-light-probe",
+      "category": "optics",
+      "title": "OpenCV Light Probe",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-saliency",
+      "category": "optics",
+      "title": "Apple Saliency",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-aesthetics",
+      "category": "optics",
+      "title": "Apple Aesthetics",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-track",
+      "category": "pointTrack",
+      "title": "Apple Track ANE",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:opencv-csrt-track",
+      "category": "pointTrack",
+      "title": "OpenCV CSRT",
+      "runtime": "opencv",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:cotracker3",
+      "category": "pointTrack",
+      "title": "CoTracker3",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-molmo",
+      "category": "grounding",
+      "title": "MLX Molmo",
+      "runtime": "mlx",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:mlx-qwen-grounding",
+      "category": "grounding",
+      "title": "MLX Qwen Ground",
+      "runtime": "mlx",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:depth-pointcloud-3d",
+      "category": "scene3d",
+      "title": "Depth->3D Cloud",
+      "runtime": "onnx",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-sharp-splat",
+      "category": "scene3d",
+      "title": "Apple SHARP",
+      "runtime": "mlx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:vggt-3d",
+      "category": "scene3d",
+      "title": "VGGT 3D",
+      "runtime": "onnx",
+      "tier": "exportable",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-document",
+      "category": "wildlifeDocs",
+      "title": "Apple Docs ANE",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    },
+    {
+      "id": "backend:apple-vision-animal-pose",
+      "category": "wildlifeDocs",
+      "title": "Apple Pets ANE",
+      "runtime": "apple-vision-ane",
+      "tier": "ready",
+      "action": "check-prerequisites",
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/manifest/spatial-tracker-manifest.json"
+    }
+  ],
+  "playwright": [
+    "For action compare only, open the task page relative to this JSON in Chromium with WebGL. Keep inputs local.",
+    "Use the included sample or setInputFiles on #media-file with a local image/video. Wait for #run:enabled.",
+    "Use selectOption on [data-pick='0'] and [data-pick='1'] with two distinct zero-based indices into task.models. Each uses MediaPipe Tasks Vision, CPU, IMAGE mode, decoded orientation, a shared canvas and default thresholds unless specified.",
+    "For video use the #timeline range in seconds. Wait for #run:enabled. Click #run, then wait for #report[data-state='done']. Inspect both statuses. An empty result, a failure and a detection are distinct.",
+    "Capture the download from #export-run. Repeat at requested timestamps. Compare only like landmarks and preserve failures. Never infer accuracy without independent labels. To review use #import-run with matching input loaded.",
+    "For provider-demo and setup follow the task reference on a supported platform. For check-prerequisites inspect the given registry source by exact ID before trying local setup."
+  ]
+}
