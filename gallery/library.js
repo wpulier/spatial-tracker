@@ -1,8 +1,8 @@
+import { studioUI } from "./catalog-ui.js";
 import "./library.css";
 import shell from "./library.html?raw";
 import {
   urls,
-  engines,
   tasks,
   sources,
   spec,
@@ -35,10 +35,11 @@ let current,
   route,
   filter = "All",
   registryFilter = "all",
+  setupType = "all",
   cat = "all";
 const tag = (t) => `<span class="minor">${t}</span>`;
 const navlink = (id, t, badge = "") =>
-  `<a href="#${id}" ${route === id ? 'aria-current="page"' : ""}>${t}${badge ? tag(badge) : ""}</a>`;
+  `<a href="#${id}" ${route === id || route.startsWith(id + "/") ? 'aria-current="page"' : ""}>${t}${badge ? tag(badge) : ""}</a>`;
 const ext = (href, t) =>
   `<a class="jump" href="${href}" target="_blank" rel="noopener noreferrer">${t} ${out}</a>`;
 const chips = (t) => `<div class="chips">${t.platforms.map((p) => `<span>${p}</span>`).join("")}</div>`;
@@ -48,21 +49,26 @@ const aiButton = (title = "Try with AI") =>
   `<button class="btn solid" data-action="ai">${star} ${title}</button>`;
 const linkrow = (url, name, info, badge = "") =>
   `<a class="linkrow" href="${url}" ${url.startsWith("#") ? "" : 'target="_blank" rel="noopener noreferrer"'}><span><b>${name}</b><small>${info}</small></span>${badge ? tag(badge) : ""}${url.startsWith("#") ? arrow : out}</a>`;
+
 function sidebar() {
+  const providerOpen = current || route === "guides";
   $("nav").innerHTML =
-    `<section><b>Task library</b>${navlink("home", "Explore tasks")}${navlink("compare", "Compare models")}${navlink("models", "Model index", engines.length)}${navlink("agents", "For agents")}<a href="?mode=recipes">Interactive recipes</a></section>` +
-    groups
-      .map(
-        (g) =>
-          `<section><b>${g}</b>${tasks
-            .filter((t) => t.group === g)
-            .map((t) => navlink(t.id, t.title, options[t.id] ? "Compare" : ""))
-            .join("")}</section>`,
-      )
-      .join("") +
+    library.rail() +
+    (providerOpen
+      ? groups
+          .map(
+            (g) =>
+              `<section><b>${g}</b>${tasks
+                .filter((t) => t.group === g)
+                .map((t) => navlink(t.id, t.title, options[t.id] ? "Compare" : ""))
+                .join("")}</section>`,
+          )
+          .join("")
+      : "") +
     `<section><b>Resources</b>${navlink("tests", "About the tests")}<a href="?mode=build" data-page="build">Builder</a><a href="?mode=docs">SDK reference</a>${extNav(codeLink, "GitHub")}</section>`;
-  if (current) {
+  if (current || route.startsWith("category/")) {
     let a = $("nav [aria-current]");
+    if (!a) return;
     $("nav").scrollTop = Math.max(0, a.offsetTop - $("nav").clientHeight * 0.56);
   } else $("nav").scrollTop = 0;
 }
@@ -75,21 +81,19 @@ const hit = (str) =>
   norm(search.value)
     .split(/\s+/)
     .every((w) => norm(str).includes(w));
+const library = studioUI({ images, tasks, hit, navlink, empty, arrow, promptSheet });
 function empty() {
   return '<div class="empty"><h2>No matches</h2><p>Try another task or model name.</p><button data-action="clear" class="btn">Clear filters</button></div>';
 }
-function home() {
+function guides() {
   const list = tasks.filter((t) =>
     hit([t.title, t.terms, t.desc, t.group, ...t.platforms, "MediaPipe"].join(" ")),
   );
-  const mc = engines.filter((m) => hit(m.join(" "))).length,
-    hasQuery = !!search.value.trim();
   const items = (g) => list.filter((t) => g === "All" || t.group === g);
   const matches = items(filter);
   const canPair = filter === "All" && items("Decision").length === 1 && items("Retrieval").length === 2;
-  screenEl.innerHTML = `<div class="headline"><h1>Explore the tasks</h1><p>Try a demo, compare models on your own files, or send a test to your AI.</p></div>
+  screenEl.innerHTML = ` ${crumb("Provider guides")}<div class="headline"><h1>MediaPipe tasks</h1><p>Try Google’s examples and check published device benchmarks.</p></div>
  <div class="filters" role="group" aria-label="Filter tasks">${["All", ...groups].map((g) => `<button aria-pressed="${g === filter}" data-filter="${g}">${g} <span>${items(g).length}</span></button>`).join("")}<a href="#compare" class="jump">Compare models ${arrow}</a></div>
- ${hasQuery && mc ? `<div style="margin-top:14px"><a class="jump" href="#models">View ${mc} matching model${mc !== 1 ? "s" : ""} ${arrow}</a></div>` : ""}
  ${
    matches.length
      ? `<div class="blocks">${groups
@@ -101,47 +105,9 @@ function home() {
              : `<section class="section ${pair ? "pair" : ""}" style="--n:${subset.length}"><div class="sectitle"><h2>${g} ${count(subset.length)}</h2><p>${sources[g]}</p></div><div class="cards">${subset.map(card).join("")}</div></section>`;
          })
          .join("")}</div>`
-     : hasQuery && mc && filter === "All"
-       ? modelRows(engines.filter((m) => hit(m.join(" "))).slice(0, 6))
-       : empty()
+     : empty()
  }`;
 }
-function modelRows(items) {
-  return items
-    .map(
-      ([id, group, title, run, tier, name]) =>
-        `<button style="width:100%" class="linkrow" data-engine="${id}"><span><b>${title}</b><small>${label[group]} · ${run}</small></span>${tag(tier === "browser" ? "Browser" : run === "external" ? "External input" : tier === "downloadable" ? "Download" : tier === "exportable" ? "Export required" : "Local setup")}${arrow}</button>`,
-    )
-    .join("");
-}
-function models() {
-  const matches = engines.filter(
-    (m) =>
-      hit(m.join(" ") + " " + label[m[1]]) &&
-      (registryFilter === "all" || (registryFilter === "browser") === (m[4] === "browser")) &&
-      (cat === "all" || cat === m[1]),
-  );
-  screenEl.innerHTML = `${crumb("Model index")}<h1 class="big">Model index</h1><p class="lede">Browse the browser and local engines in Spatial Tracker. Choose one to see its requirements and prepare an AI trial.</p>
- <div class="viewtools"><select aria-label="Source" id="runtime">${[
-   ["all", "All sources"],
-   ["browser", "Browser"],
-   ["local", "Local Hub"],
- ]
-   .map(([k, v]) => `<option value="${k}" ${k === registryFilter ? "selected" : ""}>${v}</option>`)
-   .join(
-     "",
-   )}</select><select aria-label="Category" id="categories"><option value="all">All categories</option>${Object.entries(
-   label,
- )
-   .sort((a, b) => a[1].localeCompare(b[1]))
-   .map(([k, v]) => `<option value="${k}" ${k === cat ? "selected" : ""}>${v}</option>`)
-   .join(
-     "",
-   )}</select>${count(matches.length, "entry").replace("entrys", "entries")}<button class="plain" data-action="clear">Reset</button></div>
- <div class="note">Project registry · Availability depends on your device, dependencies and model files.</div>
- ${matches.length ? modelRows(matches) : empty()}`;
-}
-
 function detail(t) {
   const isCompare = !!options[t.id];
   const extra =
@@ -166,7 +132,7 @@ function detail(t) {
     : "";
   const ct = `<div class="actions">${aiButton()}${isCompare ? `<button class="btn" data-action="switch">${t.id === pose ? "Compare hands" : "Compare pose"}</button>` : ""}</div>`;
   const platform = t.platforms.includes("Web");
-  return `${crumb(t.group)}<div class="row"><h1 class="big">${t.title}</h1>${ct}</div><p class="lede">${t.desc}</p>
+  return `<div class="breadcrumb"><a href="#guides">MediaPipe tasks</a> › ${t.group}</div><div class="row"><h1 class="big">${t.title}</h1>${ct}</div><p class="lede">${t.desc}</p>
  ${isCompare ? comparePanel(t.id, images, (saved[t.id] ??= { picks: [0, 1] })) : `<div class="cols feature"><img width="640" src="${images[t.id]}" alt="MediaPipe example of ${t.title}"><div><h2 class="sub">Try the example</h2><p>${platform ? "Run Google’s interactive example in a new tab." : "Follow the MediaPipe sample using one of the supported platforms below."}</p>${chips(t)}<p style="margin-top:18px"><a class="btn" target="_blank" rel="noopener" href="${t.demo || t.url}">${platform ? "Launch demo" : "Open setup guide"} ${out}</a></p></div></div>`}
  <div class="cols"><div><h2 class="sub">What to test</h2><p>${t.test}</p><div class="info">${t.providerBenchmark ? `<h3>Google benchmark</h3><p>${t.providerBenchmark}</p><p>${ext(t.url, "View provider test")} · Timing only</p>` : "<h3>Test evidence</h3><p>No benchmark is attached. Use the example to check the behavior on your device.</p>"}<p><a class="jump" href="#tests">How to read results ${arrow}</a></p></div>${more}</div>
  <div><h2 class="sub">Sources &amp; examples</h2>${linkrow(t.url, "MediaPipe · " + t.title, platform ? "Interactive demo, model details and setup." : "Model details, setup and platform samples.")}${isCompare ? linkrow(t.demo, "Open Google demo", "Try the original interactive example.") : ""}${extra}${linkrow(platform ? "https://github.com/google-ai-edge/mediapipe-samples-web" : "https://github.com/google-ai-edge/mediapipe-samples", "Sample code on GitHub", "Review the original implementation.")}${linkrow(t.url + ".md.txt", "Agent reference", "Read the source instructions as Markdown.")}</div></div>`;
@@ -179,7 +145,7 @@ function agents() {
  <p class="lede">Start with a question, choose a task, then copy the instructions into your coding agent. Your private files stay separate.</p>
  <div class="info"><h3>Example request</h3><p>“Show me where these models place the wrist during a pull-up. Keep the video local and show me which frames need a closer look.”</p>
  <div class="actions" style="margin-top:14px"><a class="btn solid" href="#pose_landmarker">Compare pose ${arrow}</a><button class="btn" data-action="poseAI">Preview request</button></div></div>
- <h2 class="sub">Ways to begin</h2>${linkrow("#home", "Find a task", "Search by goal, model name or supported platform.") + linkrow("#models", "Research a specific engine", "Check runtime and setup needs before installing anything.") + linkrow("#compare", "Compare two options", "Choose models and mark the frame to investigate.") + linkrow(mp + "/agents.md.txt", "MediaPipe agent guide", "Read Google’s setup and integration instructions.")}<p class="note" style="margin-top:16px">Copy a request or point your agent to the <a href='./library.json'>machine-readable library</a>. The catalog includes model IDs, source links, sample tests and local run instructions.</p></div>`;
+ <h2 class="sub">Ways to begin</h2>${linkrow("#home", "Explore all categories", "Search by goal, model name or supported platform.") + linkrow("#models", "Research a specific engine", "Check runtime and setup needs before installing anything.") + linkrow("#compare", "Compare two options", "Choose models and mark the frame to investigate.") + linkrow(mp + "/agents.md.txt", "MediaPipe agent guide", "Read Google’s setup and integration instructions.")}<p class="note" style="margin-top:16px">Copy a request or point your agent to the <a href='./library.json'>machine-readable library</a>. The catalog includes all Gym categories, views, model IDs, stacks, Discover examples and local run instructions.</p></div>`;
 }
 function tests() {
   return `${crumb("About the tests")}<div class="wider"><h1 class="big">How to read results</h1><p class="lede">Start with what the test actually measured. Timing a run and checking a prediction answer different questions.</p>
@@ -259,31 +225,6 @@ function agentPreview(t) {
     results: null,
   });
 }
-function engineInfo(id) {
-  const m = engines.find((v) => v[0] === id),
-    [, g, title, run, tier, name] = m;
-  const descriptiveName = name.replace(/\s*\([^()]*<[\d.]+ms\)/g, "").replace(/\s+\d+([–-]\d+)?\s*fps/gi, "");
-  const req =
-    run === "external"
-      ? "Requires an external input. Check device and feed compatibility."
-      : {
-          ready: "Check local dependencies and hardware before trying this engine.",
-          downloadable: "Check the model download, terms and space requirements first.",
-          exportable:
-            "This route requires a compatible exported model. Check the original weights and export process.",
-          browser: "Check browser support, dependencies and any model downloads first.",
-        }[tier];
-  showDialog(
-    "Research this engine",
-    `<h3 style="margin-top:16px">${descriptiveName}</h3><p class="key">${id}</p>${tag(label[g])} ${tag(run)}<p>${req}</p><p class="note">This entry comes from the project registry. No test is attached.</p><div class="row">${ext(codeLink, "Project source")}<button class="btn solid" id="engineAI">${star} Try with AI</button></div>`,
-  );
-  $("#engineAI").onclick = () =>
-    promptSheet(
-      `Investigate ${title} (${id}) for ${label[g]} in ${codeLink}. Look up the engine in the registry and confirm its actual runtime and dependencies. ${req} Explain how I can try it with a local sample. Do not send files to a remote service or install anything before checking with me. Report what you verified, which model actually ran, and any limitations.`,
-      { type: "research request", engine: id, category: g, runtime: run, project: codeLink, results: null },
-    );
-}
-
 function closeRail() {
   document.body.classList.remove("show");
   $("#menu").setAttribute("aria-expanded", "false");
@@ -292,23 +233,22 @@ function render() {
   disposeComparison?.();
   disposeComparison = null;
   current = tasks.find((t) => t.id === route);
-  if (current) {
+  const html = library.page(route, filter, cat, registryFilter, setupType, !!search.value.trim());
+  if (html !== null) screenEl.innerHTML = html;
+  else if (current) {
     screenEl.innerHTML = detail(current);
     if (options[current.id]) disposeComparison = mountComparison(current.id, images, saved[current.id]);
-  } else if (route === "models") {
-    models();
-    $("#categories").value = cat;
-    $("#runtime").value = registryFilter;
   } else if (route === "compare") screenEl.innerHTML = compareStart();
   else if (route === "tests") screenEl.innerHTML = tests();
   else if (route === "agents") screenEl.innerHTML = agents();
-  else home();
+  else if (route === "guides") guides();
+  else screenEl.innerHTML = empty();
   $(".clear").hidden = !search.value;
   $("kbd").hidden = !!search.value;
   document.title = (current?.title || $("h1")?.textContent || "Tasks") + " · Spatial Tracker";
 }
 function openRoute() {
-  if (location.hash === "#models" && route !== "home" && route !== "models") search.value = "";
+  if (route !== location.hash.slice(1)) filter = "All";
   if (modal.open) modal.close();
   route = location.hash.slice(1) || "home";
   closeRail();
@@ -323,6 +263,7 @@ function clearAll() {
   search.value = "";
   filter = "All";
   registryFilter = "all";
+  setupType = "all";
   cat = "all";
 }
 function refresh(selector) {
@@ -357,7 +298,7 @@ document.addEventListener("click", async (ev) => {
   }
   if (target.matches('a[href^="#"]')) {
     const to = target.hash.slice(1);
-    if (to === "home" || (to === "models" && target.closest("nav"))) clearAll();
+    if (to === "home" || target.closest("nav") || to === "models" || to === "guides") clearAll();
     if (to === route) {
       ev.preventDefault();
       openRoute();
@@ -369,8 +310,8 @@ document.addEventListener("click", async (ev) => {
     refresh('[data-filter="' + filter + '"]');
     return;
   }
-  if (a.engine) {
-    engineInfo(a.engine);
+  if (target.hasAttribute("data-studio-ai")) {
+    library.agent();
     return;
   }
   if (a.category) {
@@ -429,6 +370,10 @@ document.addEventListener("click", async (ev) => {
 });
 document.addEventListener("change", (e) => {
   const el = e.target;
+  if (el.id === "setup-type") {
+    setupType = el.value;
+    refresh("#setup-type");
+  }
   if (el.id === "runtime") {
     registryFilter = el.value;
     refresh("#runtime");
@@ -439,7 +384,7 @@ document.addEventListener("change", (e) => {
   }
 });
 search.addEventListener("input", () => {
-  if (route !== "home" && route !== "models") {
+  if (route !== "home" && route !== "models" && route !== "guides") {
     history.replaceState(null, "", "#home");
     route = "home";
     current = null;

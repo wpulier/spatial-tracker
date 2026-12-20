@@ -1,9 +1,5 @@
-import {
-  BROWSER_ENGINE_CATALOG,
-  DEFAULT_MEDIAPIPE_MODELS,
-  MEDIAPIPE_TASKS_VISION_VERSION,
-} from "../src/protocol.ts";
-import manifest from "../manifest/spatial-tracker-manifest.json";
+import { DEFAULT_MEDIAPIPE_MODELS, MEDIAPIPE_TASKS_VISION_VERSION } from "../src/protocol.ts";
+
 const urls = {
   audio_classifier: [
     "Audio Classifier",
@@ -334,11 +330,7 @@ const comparisons = {
   ],
 };
 const options = Object.fromEntries(Object.entries(comparisons).map(([k, v]) => [k, v.map((m) => m.name)]));
-const engines = [
-  ...BROWSER_ENGINE_CATALOG.map((m) => [m.id, m.modality, m.shortLabel, m.runtimeTag, "browser", m.label]),
-  ...manifest.backendModels.map((m) => [m.id, m.category, m.shortLabel, m.runtime, m.tier, m.label]),
-];
-export { urls, engines, tasks, sources, spec, groups, label, pose, hand, options, comparisons };
+export { urls, tasks, sources, spec, groups, label, pose, hand, options, comparisons };
 export const catalog = {
   schemaVersion: 1,
   tasks: tasks.map(({ terms, ...t }) => ({
@@ -347,17 +339,6 @@ export const catalog = {
     reference: t.url + ".md.txt",
     action: comparisons[t.id] ? "compare" : t.platforms.includes("Web") ? "provider-demo" : "setup",
     models: comparisons[t.id] ?? [],
-  })),
-  engines: engines.map(([id, category, title, runtime, tier]) => ({
-    id,
-    category,
-    title,
-    runtime,
-    tier,
-    action: "check-prerequisites",
-    source:
-      "https://github.com/wpulier/spatial-tracker/blob/main/" +
-      (tier === "browser" ? "src/protocol.ts" : "manifest/spatial-tracker-manifest.json"),
   })),
   playwright: [
     "For action compare only, open the task page relative to this JSON in Chromium with WebGL. Keep inputs local.",
