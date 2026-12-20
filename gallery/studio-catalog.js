@@ -11,6 +11,7 @@ import { BROWSER_ENGINE_CATALOG, EXTERNAL_ENGINE_CATALOG } from "../src/protocol
 import { ALL_BUILTIN_GYM_SCENARIOS } from "../src/gym/index";
 import { DISCOVER_GROUPS } from "../src/react/GymDiscoverGallery";
 import manifest from "../manifest/spatial-tracker-manifest.json";
+import { expandModels } from "./model-references.js";
 import { catalog as provider } from "./library-data.js";
 
 const models = mergeModelCatalog(manifest.backendModels.map((m) => ({ ...m, modality: m.category })));
@@ -149,11 +150,13 @@ if (
   stacks.some((s) => !stackGroups.some((g) => g.id === s.group))
 )
   throw Error("Incomplete Studio catalog");
-export const studio = { groups, categories, engines, stackGroups, stacks, discover, custom };
+const inventory = expandModels(engines, categories, manifest, provider.tasks);
+export const studio = { ...inventory, groups, categories, engines, stackGroups, stacks, discover, custom };
 export const catalog = {
   ...provider,
   ...studio,
   studioInstructions: [
+    "Only engines are Studio selectors. References describe checkpoints, components, examples, research, training and provider tests. Follow each source and its action. Verify the actual checkpoint and routingNote before attributing any output.",
     "The hosted library is read-only. Local Studio links require a running Spatial Tracker instance on port 8770. Never assume that a listed engine is installed or active.",
     "See the project README for setup. Confirm the required hardware, model downloads and licenses. Start with a synthetic input. Keep private files local.",
     "Select the category, model and view by exact ID. Check the reported engine and routing status. Report missing setup, fallback or unsupported signals separately. A local observation is not an accuracy score.",
