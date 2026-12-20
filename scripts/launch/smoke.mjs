@@ -68,6 +68,33 @@ try {
       catalog.engines.filter((m) => m.sourceType === source).map((m) => m.id),
     );
   }
+  const manifest = JSON.parse(await readFile("manifest/spatial-tracker-manifest.json", "utf8"));
+  assert.deepEqual(catalog.downloads.map((d) => d.key).sort(), Object.keys(manifest.downloadKeys).sort());
+  for (const [key, file] of Object.entries(manifest.downloadKeys)) {
+    const records = [
+      ...catalog.engines.flatMap((m) => m.files),
+      ...catalog.references.map((r) => r.file).filter(Boolean),
+    ];
+    assert.deepEqual(
+      records.filter((d) => d.key === key).map((d) => d.filename),
+      [file.filename],
+    );
+  }
+  await page.click('nav [href="#references"]');
+  await page.waitForSelector("[data-reference]");
+  assert.equal(await page.locator("[data-reference]").count(), catalog.references.length);
+  assert.ok(catalog.references.length >= 80);
+  await page.fill("#search", "skateformer_online.onnx");
+  await page.click('[data-reference="skateformer-online"]');
+  await page.waitForSelector('h1:text-is("SkateFormer Online")');
+  assert.equal(await page.locator('a[href^="http://127.0.0.1"]').count(), 0);
+  await page.click('nav [href="#references"]');
+  await page.click('[data-reference="pose-landmarker-heavy"]');
+  await page.click("[data-compare-model]");
+  await page.waitForSelector('[data-pick="0"]');
+  assert.equal(await page.inputValue('[data-pick="0"]'), "3");
+  await page.click('nav [href="#models"]');
+  await page.waitForSelector("#runtime");
   // Check each selectable route against the published data without loading models or the local Hub.
   const reviewed = await page.evaluate((data) => {
     const visit = (path) => {
@@ -91,6 +118,11 @@ try {
         if (JSON.stringify(statuses) !== JSON.stringify(c.models.map((id) => v.support[id])))
           throw Error("Support mismatch " + v.id);
       }
+    }
+    for (const r of data.references) {
+      const q = visit(r.page);
+      if (q.id !== r.id || q.kind !== "reference" || q.source !== r.source || q.referenceType !== r.kind)
+        throw Error(r.id);
     }
     for (const s of [...data.stacks, ...data.discover.flatMap((g) => g.cards)])
       if (visit(s.page).id !== s.id) throw Error(s.id);
