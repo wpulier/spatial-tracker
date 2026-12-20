@@ -145,7 +145,7 @@ function agents() {
  <p class="lede">Start with a question, choose a task, then copy the instructions into your coding agent. Your private files stay separate.</p>
  <div class="info"><h3>Example request</h3><p>“Show me where these models place the wrist during a pull-up. Keep the video local and show me which frames need a closer look.”</p>
  <div class="actions" style="margin-top:14px"><a class="btn solid" href="#pose_landmarker">Compare pose ${arrow}</a><button class="btn" data-action="poseAI">Preview request</button></div></div>
- <h2 class="sub">Ways to begin</h2>${linkrow("#home", "Explore all categories", "Search by goal, model name or supported platform.") + linkrow("#models", "Research a specific engine", "Check runtime and setup needs before installing anything.") + linkrow("#compare", "Compare two options", "Choose models and mark the frame to investigate.") + linkrow(mp + "/agents.md.txt", "MediaPipe agent guide", "Read Google’s setup and integration instructions.")}<p class="note" style="margin-top:16px">Copy a request or point your agent to the <a href='./library.json'>machine-readable library</a>. The catalog includes all Gym categories, views, model IDs, stacks, Discover examples and local run instructions.</p></div>`;
+ <h2 class="sub">Ways to begin</h2>${linkrow("#home", "Explore all categories", "Search by goal, model name or supported platform.") + linkrow("#models", "Research a specific engine", "Check runtime and setup needs before installing anything.") + linkrow("#references", "Check model references", "Find exact checkpoints, training options, source links and provider tests.") + linkrow("#compare", "Compare two options", "Choose models and mark the frame to investigate.") + linkrow(mp + "/agents.md.txt", "MediaPipe agent guide", "Read Google’s setup and integration instructions.")}<p class="note" style="margin-top:16px">Copy a request or point your agent to the <a href='./library.json'>machine-readable library</a>. The catalog includes all Gym categories, views, model IDs, weight files, additional references, stacks, Discover examples and local run instructions.</p></div>`;
 }
 function tests() {
   return `${crumb("About the tests")}<div class="wider"><h1 class="big">How to read results</h1><p class="lede">Start with what the test actually measured. Timing a run and checking a prediction answer different questions.</p>
@@ -298,7 +298,12 @@ document.addEventListener("click", async (ev) => {
   }
   if (target.matches('a[href^="#"]')) {
     const to = target.hash.slice(1);
-    if (to === "home" || target.closest("nav") || to === "models" || to === "guides") clearAll();
+    if (to === "home" || target.closest("nav") || to === "models" || to === "references" || to === "guides")
+      clearAll();
+    if (a.compareModel && options[to]) {
+      const idx = options[to].indexOf(a.compareModel);
+      if (idx >= 0) saved[to] = { ...saved[to], picks: [idx, idx === 0 ? 1 : 0] };
+    }
     if (to === route) {
       ev.preventDefault();
       openRoute();
@@ -384,7 +389,7 @@ document.addEventListener("change", (e) => {
   }
 });
 search.addEventListener("input", () => {
-  if (route !== "home" && route !== "models" && route !== "guides") {
+  if (route !== "home" && route !== "models" && route !== "references" && route !== "guides") {
     history.replaceState(null, "", "#home");
     route = "home";
     current = null;
