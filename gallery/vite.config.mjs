@@ -19,6 +19,23 @@ function sourceRevision() {
   }
 }
 
+import { catalog } from "./library-data.js";
+const source = JSON.stringify(catalog, null, 2);
 export default {
+  plugins: [
+    {
+      name: "task-library-json",
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url?.split("?")[0] !== server.config.base + "library.json") return next();
+          res.setHeader("Content-Type", "application/json");
+          res.end(source);
+        });
+      },
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "library.json", source });
+      },
+    },
+  ],
   define: { "import.meta.env.VITE_SOURCE_REF": JSON.stringify(sourceRevision()) },
 };

@@ -4,25 +4,25 @@
     <meta charset="utf-8" />
     <meta name="theme-color" content="#ffffff" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Spatial Tracker — Computer vision recipes</title>
+    <title>Spatial Tracker · AI task library</title>
     <meta
       name="description"
-      content="Try interactive computer vision recipes in your browser. Remix the controls, share a working demo or copy the JavaScript into your app."
+      content="Explore AI tasks, compare models on your own images and video, and give your coding agent a repeatable test."
     />
-    <meta property="og:title" content="Spatial Tracker — Computer vision recipes" />
+    <meta property="og:title" content="Spatial Tracker · AI task library" />
     <meta
       property="og:description"
-      content="Turn hand gestures, head movements and body poses into app controls. Try a demo, remix it and take the code."
+      content="Explore audio, text, retrieval, decision and vision tasks. Compare models and try them with your AI."
     />
     <meta property="og:image" content="https://wpulier.github.io/spatial-tracker/preview.png" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="alternate" type="application/json" href="library.json" title="Task and model catalog" />
   </head>
-  <body>
+  <body hidden>
     <header>
       <a class="brand" href="./"><img src="./mark.svg" width="32" height="32" alt="" /> Spatial Tracker</a>
       <nav aria-label="Main">
-        <a href="./" data-page="recipes">Recipes</a>
+        <a href="?mode=recipes" data-page="recipes">Recipes</a>
         <a href="?mode=community" data-page="community">Community</a>
         <a href="?mode=docs" data-page="docs">Docs</a>
       </nav>
@@ -48,7 +48,7 @@
       <div id="classic" hidden>
         <section class="intro" id="builder">
           <div class="pitch">
-            <a class="back" href="./">← All recipes</a>
+            <a class="back" href="?mode=recipes">← All recipes</a>
             <h1 id="title"></h1>
             <p id="cue" role="status"></p>
             <div class="composer">
@@ -147,7 +147,7 @@
           <div class="guide">
             <h2>Share a recipe</h2>
             <ol>
-              <li><a href="./">Choose a recipe</a> and change the gesture, action or sensitivity.</li>
+              <li><a href="?mode=recipes">Choose a recipe</a> and change the gesture, action or sensitivity.</li>
               <li>Select <b>Submit to community</b> to run the checks and review your settings.</li>
               <li>Continue to GitHub, describe what you made and select <b>Create</b> to post publicly.</li>
             </ol>
@@ -262,6 +262,6 @@
         </div>
       </form>
     </dialog>
-    <script type="module" src="./main.js"></script>
+    <script type="module" src="./entry.js"></script>
   </body>
 </html>

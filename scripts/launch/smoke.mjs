@@ -26,6 +26,34 @@ try {
   page.on("pageerror", (err) => errors.push(err.message));
   page.on("request", (req) => requests.push(req.url()));
   await page.goto(origin + base);
+  await page.waitForSelector(".card");
+  const catalog = await (await page.request.get(origin + base + "library.json")).json();
+  assert.equal(catalog.tasks.length, 23);
+  assert.equal(await page.locator(".card").count(), catalog.tasks.length);
+  assert.ok(!requests.some((url) => !url.startsWith(origin) && !url.startsWith("data:")));
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+  }
+  await page.click('[data-filter="Audio"]');
+  assert.equal(await page.locator(".card").count(), 3);
+  await page.fill("#search", "track wrists");
+  await page.click('.card[href="#pose_landmarker"]');
+  await page.waitForSelector("#run:enabled");
+  await page.click('[data-action="mark"]');
+  await page.click('[data-action="ai"]');
+  await page.click('[data-format="json"]');
+  const handoff = JSON.parse(await page.inputValue("textarea"));
+  assert.equal(handoff.id, "pose_landmarker");
+  assert.equal(handoff.settings.length, 2);
+  assert.equal(handoff.media, null);
+  assert.ok(handoff.bookmark);
+  await page.click('[data-action="dismiss"]');
+  await page.click('nav [href="#models"]');
+  await page.waitForSelector("[data-engine]");
+  assert.equal(await page.locator("[data-engine]").count(), catalog.engines.length);
+  await page.goto(origin + base + "?mode=recipes");
+  await page.waitForSelector("#list a");
   assert.equal(await page.locator("#list a").count(), library.length);
   assert.equal(
     await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
