@@ -29,12 +29,81 @@ try {
   await page.waitForSelector(".card");
   const catalog = await (await page.request.get(origin + base + "library.json")).json();
   assert.equal(catalog.tasks.length, 23);
-  assert.equal(await page.locator(".card").count(), catalog.tasks.length);
+  assert.equal(await page.locator(".card").count(), catalog.categories.length);
+  assert.equal(catalog.categories.length, 20);
+  assert.equal(catalog.categories.flatMap((c) => c.models).length, 106);
+  assert.equal(catalog.categories.flatMap((c) => c.views).length, 51);
+  assert.equal(new Set(catalog.engines.map((m) => m.id)).size, 105);
+  assert.equal(catalog.discover.flatMap((g) => g.cards).length, 24);
+  assert.equal(catalog.stacks.length, 20);
+  for (const c of catalog.categories) {
+    assert.equal(await page.locator('.card[href="#category/' + c.id + '"]').count(), 1);
+  }
   assert.ok(!requests.some((url) => !url.startsWith(origin) && !url.startsWith("data:")));
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
   }
+  await page.click('[data-filter="human"]');
+  assert.equal(await page.locator(".card").count(), 4);
+  await page.click('.card[href="#category/hands"]');
+  await page.waitForSelector('[data-engine="browser:mediapipe-holistic"]');
+  await page.click('[href="#category/hands/hands:cursor"]');
+  await page.waitForSelector(".support");
+  await page.click('[data-engine="backend:wilor-mini"]');
+  await page.waitForSelector(".key");
+  await page.click("[data-studio-ai]");
+  await page.click('[data-format="json"]');
+  assert.equal(JSON.parse(await page.inputValue("textarea")).engine, "backend:wilor-mini");
+  await page.click('[data-action="dismiss"]');
+  await page.click('nav [href="#models"]');
+  await page.waitForSelector("#runtime");
+  for (const source of ["external", "browser", "hub"]) {
+    await page.selectOption("#runtime", source);
+    const ids = await page
+      .locator("[data-engine]")
+      .evaluateAll((rows) => rows.map((row) => row.dataset.engine));
+    assert.deepEqual(
+      ids,
+      catalog.engines.filter((m) => m.sourceType === source).map((m) => m.id),
+    );
+  }
+  // Check each selectable route against the published data without loading models or the local Hub.
+  const reviewed = await page.evaluate((data) => {
+    const visit = (path) => {
+      history.replaceState(null, "", path);
+      dispatchEvent(new HashChangeEvent("hashchange"));
+      const ai = document.querySelector("[data-studio-ai]");
+      if (!ai || !document.querySelector("main h1")) throw Error("Missing detail or AI action " + path);
+      ai.click();
+      document.querySelector("[data-format=json]").click();
+      const request = JSON.parse(document.querySelector("dialog textarea").value);
+      document.querySelector("[data-action=dismiss]").click();
+      return request;
+    };
+    for (const c of data.categories) {
+      if (visit(c.page).category !== c.id) throw Error(c.id);
+      const actual = [...document.querySelectorAll("[data-engine]")].map((e) => e.dataset.engine);
+      if (JSON.stringify(actual) !== JSON.stringify(c.models)) throw Error("Model mismatch " + c.id);
+      for (const v of c.views) {
+        if (visit(c.page + "/" + v.id).view.id !== v.id) throw Error(v.id);
+        const statuses = [...document.querySelectorAll(".engine-row .support")].map((e) => e.textContent);
+        if (JSON.stringify(statuses) !== JSON.stringify(c.models.map((id) => v.support[id])))
+          throw Error("Support mismatch " + v.id);
+      }
+    }
+    for (const s of [...data.stacks, ...data.discover.flatMap((g) => g.cards)])
+      if (visit(s.page).id !== s.id) throw Error(s.id);
+    if (visit(data.custom.page).input !== "external:ingest") throw Error("Missing custom input");
+    return data.engines.map((m) => visit(m.page).engine);
+  }, catalog);
+  assert.deepEqual(
+    reviewed,
+    catalog.engines.map((m) => m.id),
+  );
+  await page.click('nav [href="#guides"]');
+  await page.waitForSelector('[data-filter="Audio"]');
+  assert.equal(await page.locator(".card").count(), catalog.tasks.length);
   await page.click('[data-filter="Audio"]');
   assert.equal(await page.locator(".card").count(), 3);
   await page.fill("#search", "track wrists");
