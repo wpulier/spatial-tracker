@@ -19,7 +19,7 @@ function sourceRevision() {
   }
 }
 
-import { catalog } from "./library-data.js";
+import { catalog, studio, artwork } from "./studio-catalog.js";
 const source = JSON.stringify(catalog, null, 2);
 export default {
   plugins: [
@@ -37,5 +37,9 @@ export default {
       },
     },
   ],
-  define: { "import.meta.env.VITE_SOURCE_REF": JSON.stringify(sourceRevision()) },
+  define: {
+    __ARTWORK__: JSON.stringify(artwork),
+    __STUDIO_CATALOG__: JSON.stringify(studio),
+    "import.meta.env.VITE_SOURCE_REF": JSON.stringify(sourceRevision()),
+  },
 };

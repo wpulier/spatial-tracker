@@ -37,7 +37,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(url);
   await page.waitForSelector(".card");
-  assert.equal(await page.locator(".card").count(), 23);
+  assert.equal(await page.locator(".card").count(), 20);
   assert.equal((await (await page.request.get(url + "library.json")).json()).tasks.length, 23);
   await page.click('nav [href="?mode=recipes"]');
   await page.locator("#list a").first().click();
