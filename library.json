@@ -579,6 +579,2102 @@
     "Capture the download from #export-run. Repeat at requested timestamps. Compare only like landmarks and preserve failures. Never infer accuracy without independent labels. To review use #import-run with matching input loaded.",
     "For provider-demo and setup follow the task reference on a supported platform. For check-prerequisites inspect the given registry source by exact ID before trying local setup."
   ],
+  "downloads": [
+    {
+      "key": "da2-coreml",
+      "filename": "DepthAnythingV2SmallF16.mlpackage",
+      "modality": "depth",
+      "engineId": "backend:da2-coreml",
+      "size": "~48 MB FP16 .mlpackage (ANE)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "da2-metric-indoor",
+      "filename": "da2-metric-indoor-small",
+      "modality": "depth",
+      "engineId": "backend:da2-metric-indoor",
+      "size": "~95 MB FP16 (MPS Meters)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "da3-small",
+      "filename": "depth-anything-v2-small-fp16.onnx",
+      "modality": "depth",
+      "engineId": "backend:depth-anything-v2-onnx",
+      "size": "~47 MB FP16 ONNX",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "da3-onnx",
+      "filename": "da3-small-onnx",
+      "modality": "depth",
+      "engineId": "backend:depth-anything-v3",
+      "size": "~100 MB FP32 ONNX",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "da3-coreml",
+      "filename": "DepthAnything3Small.mlpackage",
+      "modality": "depth",
+      "engineId": "backend:da3-coreml",
+      "size": "~66 MB FP16 .mlpackage (ANE)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "moge-2",
+      "filename": "moge2.onnx",
+      "modality": "depth",
+      "engineId": "backend:moge2",
+      "size": "~95 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "depth-pro-2",
+      "filename": "DepthPro2.mlpackage",
+      "modality": "depth",
+      "engineId": "backend:apple-depth-pro",
+      "size": "CoreML .mlpackage",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "rvm-mobilenetv3",
+      "filename": "rvm_mobilenetv3_fp32.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:rvm",
+      "size": "~15 MB FP32 ONNX",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "birefnet-lite",
+      "filename": "birefnet-lite.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:birefnet-lite",
+      "size": "~95 MB FP16/ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "sapiens-parts",
+      "filename": "sapiens-0.3b-seg.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:sapiens-parts",
+      "size": "~180 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "efficienttam",
+      "filename": "efficienttam.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:efficienttam",
+      "size": "~38 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": false
+    },
+    {
+      "key": "edgetam",
+      "filename": "edgetam.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:edgetam",
+      "size": "~42 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": false
+    },
+    {
+      "key": "yolo26n",
+      "filename": "yolo26n.onnx",
+      "modality": "objects",
+      "engineId": "backend:yolo26",
+      "size": "~10 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "yoloe26",
+      "filename": "yoloe-26s.onnx",
+      "modality": "objects",
+      "engineId": "backend:yoloe-26",
+      "size": "~28 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "rf-detr",
+      "filename": "rf-detr-nano.onnx",
+      "modality": "objects",
+      "engineId": "backend:rf-detr",
+      "size": "~45 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "dfine-seg",
+      "filename": "dfine-seg.onnx",
+      "modality": "objects",
+      "engineId": "backend:dfine-seg",
+      "size": "~42 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "wilor-mini",
+      "filename": "wilor-mini.onnx",
+      "modality": "hands",
+      "engineId": "backend:wilor-mini",
+      "size": "~95 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "hamba",
+      "filename": "hamba.onnx",
+      "modality": "hands",
+      "engineId": "backend:hamba",
+      "size": "~75 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "unigaze",
+      "filename": "unigaze.onnx",
+      "modality": "face",
+      "engineId": "backend:unigaze",
+      "size": "~45 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "gaze-lle",
+      "filename": "gaze_lle.onnx",
+      "modality": "face",
+      "engineId": "backend:gaze-lle",
+      "size": "~65 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "3ddfa-v3",
+      "filename": "3ddfa_v3.onnx",
+      "modality": "face",
+      "engineId": "backend:3ddfa-v3",
+      "size": "~52 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "l2cs-gaze",
+      "filename": "l2cs_gaze.onnx",
+      "modality": "face",
+      "engineId": "backend:l2cs-gaze",
+      "size": "~45 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "pear-smplx",
+      "filename": "pear_ehms.onnx",
+      "modality": "pose",
+      "engineId": "backend:pear-smplx",
+      "size": "~160 MB ONNX / TorchScript",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "nlf-s",
+      "filename": "nlf-s.onnx",
+      "modality": "pose",
+      "engineId": "backend:nlf-s",
+      "size": "~88 MB ONNX / TorchScript",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "sat-hmr",
+      "filename": "sat_hmr.onnx",
+      "modality": "pose",
+      "engineId": "backend:sat-hmr",
+      "size": "~190 MB ONNX / TorchScript",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "skateformer-online",
+      "filename": "skateformer_online.onnx",
+      "modality": "pose",
+      "engineId": "backend:skateformer-online",
+      "size": "~12 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": false
+    },
+    {
+      "key": "neuflow-v2",
+      "filename": "neuflow_v2.onnx",
+      "modality": "motion",
+      "engineId": "backend:neuflow-v2",
+      "size": "~18 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "dsine",
+      "filename": "dsine.onnx",
+      "modality": "geometry",
+      "engineId": "backend:dsine-normals",
+      "size": "~60 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "mlsd-lines",
+      "filename": "mlsd_large_512.onnx",
+      "modality": "geometry",
+      "engineId": "backend:mlsd-lines",
+      "size": "~6 MB ONNX (CoreML EP)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "teed-edges",
+      "filename": "teed.onnx",
+      "modality": "geometry",
+      "engineId": "backend:teed-edges",
+      "size": "~243 KB ONNX (MIT)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "deeplsd-lines",
+      "filename": "deeplsd_wireframe.onnx",
+      "modality": "geometry",
+      "engineId": "backend:deeplsd-lines",
+      "size": "~33 MB ONNX (CoreML EP)",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "silero-vad",
+      "filename": "silero_vad.onnx",
+      "modality": "audio",
+      "engineId": "backend:silero-vad",
+      "size": "~2 MB ONNX",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "zero-dce-plus",
+      "filename": "zero_dce_plus.onnx",
+      "modality": "preprocess",
+      "engineId": "backend:zero-dce-plus",
+      "size": "~1 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "yamnet",
+      "filename": "yamnet.tflite",
+      "modality": "acoustic",
+      "engineId": "backend:yamnet-events",
+      "size": "~4 MB TFLite",
+      "downloadable": true,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "yoloe26m",
+      "filename": "yoloe-26m-seg.pt",
+      "modality": "objects",
+      "engineId": "backend:yoloe-26m",
+      "size": "~52 MB PyTorch/MPS",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "rmbg-2",
+      "filename": "rmbg-2.0.onnx",
+      "modality": "segmentation",
+      "engineId": "backend:rmbg-2",
+      "size": "~180 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "hsemotion",
+      "filename": "hsemotion.onnx",
+      "modality": "affect",
+      "engineId": "backend:hsemotion",
+      "size": "~16 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "rhythmformer",
+      "filename": "rhythmformer.onnx",
+      "modality": "biometrics",
+      "engineId": "backend:rhythmformer-rppg",
+      "size": "~32 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "cotracker3",
+      "filename": "cotracker3.onnx",
+      "modality": "pointTrack",
+      "engineId": "backend:cotracker3",
+      "size": "~95 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "geocalib",
+      "filename": "geocalib.onnx",
+      "modality": "geometry",
+      "engineId": "backend:geocalib",
+      "size": "~65 MB ONNX",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "apple-sharp",
+      "filename": "sharp_installed.marker",
+      "modality": "scene3d",
+      "engineId": "backend:apple-sharp-splat",
+      "size": "PyTorch MPS package",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    },
+    {
+      "key": "vggt-3d",
+      "filename": "vggt-1b.pt",
+      "modality": "scene3d",
+      "engineId": "backend:vggt-3d",
+      "size": "~2.0 GB MPS",
+      "downloadable": false,
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "registered": true
+    }
+  ],
+  "references": [
+    {
+      "id": "av-hubert",
+      "title": "AV-HuBERT",
+      "kind": "Research",
+      "categories": [
+        "face",
+        "acoustic"
+      ],
+      "source": "https://github.com/facebookresearch/av_hubert",
+      "description": "Visual speech research. Verify the language and checkpoint with an authorized, independently transcribed sample. Record uncertainty.",
+      "engines": [],
+      "terms": [
+        "German AV-HuBERT",
+        "lip reading",
+        "lipreading",
+        "visual speech",
+        "audio-visual"
+      ],
+      "page": "./#reference/av-hubert",
+      "test": "Visual speech research. Verify the language and checkpoint with an authorized, independently transcribed sample. Record uncertainty.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "vision-geometry",
+      "title": "Apple Vision Geometry",
+      "kind": "Runner only",
+      "categories": [
+        "geometry"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/engine_router.py",
+      "description": "The Hub associates rectangles, contours and horizon observations with this calibration output.",
+      "engines": [],
+      "terms": [
+        "backend:apple-vision-geometry"
+      ],
+      "page": "./#reference/vision-geometry",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "arcface",
+      "title": "ArcFace · MobileFaceNet",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md",
+      "description": "Compute a face embedding for the Re-ID stage.",
+      "engines": [
+        "backend:insightface-reid"
+      ],
+      "terms": [
+        "buffalo_s",
+        "w600k_mbf.onnx"
+      ],
+      "page": "./#reference/arcface",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-text_classifier",
+      "title": "Average Word Embedding",
+      "kind": "Provider benchmark",
+      "categories": [],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/text/text_classifier",
+      "description": "Classify sentiment or sort messages into custom categories.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Text Classifier",
+        "Text"
+      ],
+      "page": "./#reference/benchmark-text_classifier",
+      "guide": "text_classifier",
+      "benchmark": "Average Word Embedding · Pixel 6 CPU · 0.14 ms",
+      "test": "Change “I like it” to “I never liked it.” Check the label on both.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "benchmark-face_detector",
+      "title": "BlazeFace short range",
+      "kind": "Provider benchmark",
+      "categories": [
+        "face"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/face_detector",
+      "description": "Locate faces and key features in a photo or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Face Detector",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-face_detector",
+      "guide": "face_detector",
+      "benchmark": "BlazeFace short range · Pixel 6 CPU · 2.94 ms",
+      "test": "Move a face partly out of view and inspect when the box disappears.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "blazepose",
+      "title": "BlazePose",
+      "kind": "Research",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/README.md",
+      "description": "Pose estimation alternative for evaluating body joints across frames.",
+      "engines": [],
+      "terms": [
+        "GHUM"
+      ],
+      "page": "./#reference/blazepose",
+      "guide": "pose_landmarker",
+      "test": "Pose estimation alternative for evaluating body joints across frames.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "rppg-worker",
+      "title": "Custom rPPG worker",
+      "kind": "Example",
+      "categories": [
+        "biometrics"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/react/ModelsHardwareModal.tsx",
+      "description": "Example external model ID shown when registering a worker.",
+      "engines": [
+        "external:ingest"
+      ],
+      "terms": [
+        "external:rppg-v1"
+      ],
+      "page": "./#reference/rppg-worker",
+      "test": "Example external model ID shown when registering a worker.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "throw-example",
+      "title": "Custom throw and swing models",
+      "kind": "Example",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/docs/UPSTREAM_PROPOSALS.md",
+      "description": "Example IDs in proposal documentation and tests. No pretrained weights are supplied.",
+      "engines": [
+        "external:ingest"
+      ],
+      "terms": [
+        "backend:fast-throw-pose",
+        "backend:fast-swing-pose",
+        "backend:fast-ball-3d"
+      ],
+      "page": "./#reference/throw-example",
+      "test": "Example IDs in proposal documentation and tests. No pretrained weights are supplied.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "dinov2",
+      "title": "DINOv2",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Backbone identified in the Gaze-LLE export notes.",
+      "engines": [
+        "backend:gaze-lle"
+      ],
+      "terms": [],
+      "page": "./#reference/dinov2",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "edgetam",
+      "title": "EdgeTAM",
+      "kind": "Export only",
+      "categories": [
+        "segmentation",
+        "pointTrack"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/point_track_runner.py",
+      "description": "The point tracker checks for an exported mask tracking model. A file check alone does not establish that it runs.",
+      "engines": [],
+      "terms": [
+        "backend:edgetam"
+      ],
+      "page": "./#reference/edgetam",
+      "file": {
+        "key": "edgetam",
+        "filename": "edgetam.onnx",
+        "modality": "segmentation",
+        "engineId": "backend:edgetam",
+        "size": "~42 MB ONNX",
+        "downloadable": false,
+        "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+        "registered": false
+      },
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-mask_tracker",
+      "title": "EdgeTAM S256_m2",
+      "kind": "Provider benchmark",
+      "categories": [
+        "pointTrack",
+        "segmentation"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/mask_tracker",
+      "description": "Follow the outline of a selected object through a video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Mask Tracker",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-mask_tracker",
+      "guide": "mask_tracker",
+      "benchmark": "EdgeTAM S256_m2 · 1 object · Pixel 11 Pro XL NPU · 14.35 ms end to end",
+      "test": "Choose an object before another passes in front. Check the mask when it returns.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "benchmark-image_classifier",
+      "title": "EfficientNet-Lite0 FP32",
+      "kind": "Provider benchmark",
+      "categories": [
+        "semantics"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/image_classifier",
+      "description": "Assign labels to the main subject of a picture.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Image Classifier",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-image_classifier",
+      "guide": "image_classifier",
+      "benchmark": "EfficientNet-Lite0 FP32 · Pixel 6 CPU · 23.52 ms",
+      "test": "Compare a close crop with a wide shot of the same object. Check the top labels.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "efficienttam",
+      "title": "EfficientTAM Ti-512",
+      "kind": "Export only",
+      "categories": [
+        "segmentation",
+        "pointTrack"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Modular video mask tracking. The catalog specifies an ONNX export.",
+      "engines": [],
+      "terms": [
+        "backend:efficienttam"
+      ],
+      "page": "./#reference/efficienttam",
+      "file": {
+        "key": "efficienttam",
+        "filename": "efficienttam.onnx",
+        "modality": "segmentation",
+        "engineId": "backend:efficienttam",
+        "size": "~38 MB ONNX",
+        "downloadable": false,
+        "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+        "registered": false
+      },
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "flame",
+      "title": "FLAME",
+      "kind": "Component",
+      "categories": [
+        "face",
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Scaled face model listed alongside SMPL-X in the PEAR export.",
+      "engines": [
+        "backend:pear-smplx"
+      ],
+      "terms": [],
+      "page": "./#reference/flame",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "flir",
+      "title": "FLIR Lepton thermal camera",
+      "kind": "Example",
+      "categories": [],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/tests/test_hub_extensibility.py",
+      "description": "Custom thermal category and push-based worker example in the Hub tests.",
+      "engines": [
+        "external:ingest"
+      ],
+      "terms": [
+        "thermal-ir",
+        "external:flir-lepton",
+        "external:flir-thermal",
+        "external:thermal-v1",
+        "backend:thermal-cam",
+        "browser:thermal-demo"
+      ],
+      "page": "./#reference/flir",
+      "test": "Custom thermal category and push-based worker example in the Hub tests.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "fastvlm",
+      "title": "FastVLM 0.5B BF16",
+      "kind": "Checkpoint",
+      "categories": [
+        "semantics"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/vlm_audio_runner.py",
+      "description": "The scene model selected for FastVLM on Apple Silicon.",
+      "engines": [
+        "backend:mlx-fastvlm"
+      ],
+      "terms": [
+        "mlx-community/FastVLM-0.5B-bf16"
+      ],
+      "page": "./#reference/fastvlm",
+      "checkpoint": "mlx-community/FastVLM-0.5B-bf16",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "glips",
+      "title": "GLips · video-only classifier",
+      "kind": "Research",
+      "categories": [
+        "face",
+        "acoustic"
+      ],
+      "source": "https://aclanthology.org/2022.lrec-1.737/",
+      "description": "German visual speech research. The source describes the dataset. Check the classifier vocabulary before comparing outputs.",
+      "engines": [],
+      "terms": [
+        "Lipread",
+        "video_only",
+        "lip reading",
+        "lipreading",
+        "German visual speech",
+        "GLips 500"
+      ],
+      "page": "./#reference/glips",
+      "test": "German visual speech research. The source describes the dataset. Check the classifier vocabulary before comparing outputs.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "temporal-tcn",
+      "title": "Gear 1 · Compact Temporal TCN",
+      "kind": "Training",
+      "categories": [
+        "hands",
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/temporal_trainer.py",
+      "description": "Train a 1D temporal classifier over recorded feature windows.",
+      "engines": [],
+      "terms": [
+        "CompactTemporalTCN",
+        "1D-TCN",
+        "temporal gestures",
+        "ONNX"
+      ],
+      "page": "./#reference/temporal-tcn",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "compact-fewshot",
+      "title": "Gear 2 · Compact Few-Shot CNN",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/fewshot_trainer.py",
+      "description": "Train a compact convolutional network with a cosine classification head.",
+      "engines": [],
+      "terms": [
+        "CompactFewShotNet",
+        "MobileNet",
+        "fewshot"
+      ],
+      "page": "./#reference/compact-fewshot",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "yoloe-vpe",
+      "title": "Gear 2 · YOLOE visual prompts",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Use exemplar packs with a compatible YOLOE model. Record the checkpoint used to create the visual embeddings.",
+      "engines": [
+        "backend:yoloe-26",
+        "backend:yoloe-26m"
+      ],
+      "terms": [
+        "VPE",
+        "zero shot"
+      ],
+      "page": "./#reference/yoloe-vpe",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "train-rf-detr-nano",
+      "title": "Gear 3 · RF-DETR Nano",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "Requires the optional RF-DETR package.",
+      "engines": [
+        "backend:rf-detr"
+      ],
+      "terms": [
+        "rf-detr-nano"
+      ],
+      "page": "./#reference/train-rf-detr-nano",
+      "trainingId": "rf-detr-nano",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "train-tiny-onnx",
+      "title": "Gear 3 · Tiny Local Detector",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "Small offline detector for testing the ONNX training pipeline.",
+      "engines": [],
+      "terms": [
+        "tiny-onnx"
+      ],
+      "page": "./#reference/train-tiny-onnx",
+      "trainingId": "tiny-onnx",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "train-yolo11n",
+      "title": "Gear 3 · YOLO11n",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "An alternative Ultralytics detector.",
+      "engines": [
+        "backend:yolo26"
+      ],
+      "terms": [
+        "yolo11n"
+      ],
+      "page": "./#reference/train-yolo11n",
+      "trainingId": "yolo11n",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "train-yolo26n",
+      "title": "Gear 3 · YOLO26n",
+      "kind": "Training",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "Local object detection.",
+      "engines": [
+        "backend:yolo26"
+      ],
+      "terms": [
+        "yolo26n"
+      ],
+      "page": "./#reference/train-yolo26n",
+      "trainingId": "yolo26n",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "train-yolo26n-seg",
+      "title": "Gear 3 · YOLO26n Seg",
+      "kind": "Training",
+      "categories": [
+        "objects",
+        "segmentation"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "Train boxes and instance masks.",
+      "engines": [],
+      "terms": [
+        "yolo26n-seg"
+      ],
+      "page": "./#reference/train-yolo26n-seg",
+      "trainingId": "yolo26n-seg",
+      "test": "Check trainer availability and export format first. Use synthetic fixtures to verify the input and output contract.",
+      "action": "check-trainer"
+    },
+    {
+      "id": "gesture-recognizer",
+      "title": "Gesture Recognizer",
+      "kind": "Web comparison",
+      "categories": [
+        "hands"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+        "GestureRecognizer",
+        "Gesture Recognizer FP16 · Pixel 6 CPU · 16.76 ms"
+      ],
+      "page": "./#reference/gesture-recognizer",
+      "guide": "hand_landmarker",
+      "guides": [
+        "hand_landmarker"
+      ],
+      "option": {
+        "name": "Gesture Recognizer",
+        "api": "GestureRecognizer",
+        "url": "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+        "config": {
+          "numHands": 2
+        },
+        "version": "0.10.17"
+      },
+      "test": "Pause just before contact. Can you still see a gap between the two fingertips?",
+      "action": "compare"
+    },
+    {
+      "id": "hand-landmarker",
+      "title": "Hand Landmarker",
+      "kind": "Web comparison",
+      "categories": [
+        "hands"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        "HandLandmarker",
+        "Hand Landmarker Full FP16 · Pixel 6 CPU · 17.12 ms"
+      ],
+      "page": "./#reference/hand-landmarker",
+      "guide": "hand_landmarker",
+      "guides": [
+        "hand_landmarker"
+      ],
+      "option": {
+        "name": "Hand Landmarker",
+        "api": "HandLandmarker",
+        "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        "config": {
+          "numHands": 2
+        },
+        "version": "0.10.17"
+      },
+      "test": "Pause just before contact. Can you still see a gap between the two fingertips?",
+      "action": "compare"
+    },
+    {
+      "id": "holistic-landmarker",
+      "title": "Holistic Landmarker",
+      "kind": "Web comparison",
+      "categories": [
+        "hands",
+        "pose",
+        "segmentation"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/1/holistic_landmarker.task",
+        "HolisticLandmarker"
+      ],
+      "page": "./#reference/holistic-landmarker",
+      "guide": "hand_landmarker",
+      "guides": [
+        "hand_landmarker",
+        "pose_landmarker"
+      ],
+      "option": {
+        "name": "Holistic Landmarker",
+        "api": "HolisticLandmarker",
+        "url": "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/1/holistic_landmarker.task",
+        "config": {},
+        "version": "0.10.17"
+      },
+      "test": "Pause just before contact. Can you still see a gap between the two fingertips?",
+      "action": "compare"
+    },
+    {
+      "id": "insight106",
+      "title": "InsightFace 106-point 2D",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md",
+      "description": "Align facial features using 106 image landmarks.",
+      "engines": [
+        "backend:insightface-reid"
+      ],
+      "terms": [
+        "buffalo_s",
+        "2d106det.onnx"
+      ],
+      "page": "./#reference/insight106",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "insight68",
+      "title": "InsightFace 68-point 3D",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md",
+      "description": "Estimate a 68-point facial landmark layout.",
+      "engines": [
+        "backend:insightface-reid"
+      ],
+      "terms": [
+        "buffalo_s",
+        "1k3d68.onnx"
+      ],
+      "page": "./#reference/insight68",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "genderage",
+      "title": "InsightFace GenderAge",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md",
+      "description": "Attribute file in the model pack. Its presence does not establish that the Hub uses its output.",
+      "engines": [
+        "backend:insightface-reid"
+      ],
+      "terms": [
+        "buffalo_s",
+        "genderage.onnx"
+      ],
+      "page": "./#reference/genderage",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-language_detector",
+      "title": "Language Detector",
+      "kind": "Provider benchmark",
+      "categories": [],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/text/language_detector",
+      "description": "Identify the language of a message, including short phrases.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Language Detector",
+        "Text"
+      ],
+      "page": "./#reference/benchmark-language_detector",
+      "guide": "language_detector",
+      "benchmark": "Language Detector · Pixel 6 CPU · 0.31 ms",
+      "test": "Compare a short name with a full sentence. Look for an uncertain result on the name.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "mano",
+      "title": "MANO",
+      "kind": "Component",
+      "categories": [
+        "hands"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Hand shape and pose representation in the WiLoR export.",
+      "engines": [
+        "backend:wilor-mini"
+      ],
+      "terms": [],
+      "page": "./#reference/mano",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-interactive_segmenter",
+      "title": "MagicTouch",
+      "kind": "Provider benchmark",
+      "categories": [
+        "segmentation"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/interactive_segmenter",
+      "description": "Select an object with a click or a short brush stroke.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Interactive Segmenter",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-interactive_segmenter",
+      "guide": "interactive_segmenter",
+      "benchmark": "MagicTouch · Pixel 10 CPU · 208.2 ms",
+      "test": "Click two nearby objects separately. Check whether the outline stays with your selection.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "mobileclip",
+      "title": "MobileCLIP2-B",
+      "kind": "Component",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Text encoder weights found alongside local YOLOE files. Check the exact encoder before testing prompts.",
+      "engines": [
+        "backend:yoloe-26",
+        "backend:yoloe-26m"
+      ],
+      "terms": [
+        "mobileclip2_b.ts"
+      ],
+      "page": "./#reference/mobileclip",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "mobilegaze",
+      "title": "MobileGaze",
+      "kind": "Export option",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Alternative export mentioned for two-stage gaze estimation.",
+      "engines": [
+        "backend:l2cs-gaze"
+      ],
+      "terms": [],
+      "page": "./#reference/mobilegaze",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-image_embedder",
+      "title": "MobileNet V3 Small",
+      "kind": "Provider benchmark",
+      "categories": [
+        "semantics"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/image_embedder",
+      "description": "Find similar images by comparing their visual features.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Image Embedder",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-image_embedder",
+      "guide": "image_embedder",
+      "benchmark": "MobileNet V3 Small · Pixel 6 CPU · 3.94 ms",
+      "test": "Compare an original with a resized copy and an unrelated image. Check the order of the matches.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "molmo",
+      "title": "Molmo 7B-D 0924",
+      "kind": "Checkpoint",
+      "categories": [
+        "grounding"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/grounding_runner.py",
+      "description": "Predict point coordinates for objects described in text.",
+      "engines": [
+        "backend:mlx-molmo"
+      ],
+      "terms": [
+        "mlx-community/Molmo-7B-D-0924-4bit"
+      ],
+      "page": "./#reference/molmo",
+      "checkpoint": "mlx-community/Molmo-7B-D-0924-4bit",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "moondream2",
+      "title": "Moondream2 4-bit",
+      "kind": "Runner only",
+      "categories": [
+        "semantics"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/vlm_audio_runner.py",
+      "description": "The MLX lookup table contains backend:moondream2. Studio has no separate selector for it.",
+      "engines": [],
+      "terms": [
+        "mlx-community/moondream2-4bit"
+      ],
+      "page": "./#reference/moondream2",
+      "checkpoint": "mlx-community/moondream2-4bit",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "moonshine-mlx",
+      "title": "Moonshine Tiny MLX",
+      "kind": "Checkpoint",
+      "categories": [
+        "acoustic"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/acoustic_speech_runner.py",
+      "description": "Local speech recognition via MLX Audio.",
+      "engines": [
+        "backend:mlx-moonshine"
+      ],
+      "terms": [
+        "mlx-community/moonshine-tiny-mlx"
+      ],
+      "page": "./#reference/moonshine-mlx",
+      "checkpoint": "mlx-community/moonshine-tiny-mlx",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "moonshine-onnx",
+      "title": "Moonshine Tiny ONNX",
+      "kind": "Checkpoint",
+      "categories": [
+        "acoustic"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/processors/browser-plugins/transformers-webgpu.worker.ts",
+      "description": "Browser speech recognition with WebGPU or WASM.",
+      "engines": [
+        "browser:moonshine-webgpu"
+      ],
+      "terms": [
+        "onnx-community/moonshine-tiny-ONNX"
+      ],
+      "page": "./#reference/moonshine-onnx",
+      "checkpoint": "onnx-community/moonshine-tiny-ONNX",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "movenet-multipose-lightning",
+      "title": "MoveNet MultiPose Lightning",
+      "kind": "Research",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/README.md",
+      "description": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "engines": [],
+      "terms": [
+        "MoveNet",
+        "MultiPose Lightning"
+      ],
+      "page": "./#reference/movenet-multipose-lightning",
+      "guide": "pose_landmarker",
+      "test": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "movenet-singlepose-lightning",
+      "title": "MoveNet SinglePose Lightning",
+      "kind": "Research",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/README.md",
+      "description": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "engines": [],
+      "terms": [
+        "MoveNet",
+        "SinglePose Lightning"
+      ],
+      "page": "./#reference/movenet-singlepose-lightning",
+      "guide": "pose_landmarker",
+      "test": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "movenet-singlepose-thunder",
+      "title": "MoveNet SinglePose Thunder",
+      "kind": "Research",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/README.md",
+      "description": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "engines": [],
+      "terms": [
+        "MoveNet",
+        "SinglePose Thunder"
+      ],
+      "page": "./#reference/movenet-singlepose-thunder",
+      "guide": "pose_landmarker",
+      "test": "TensorFlow.js pose alternative. Check wrist landmarks on the same frame as the MediaPipe comparison.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "multivsr",
+      "title": "MultiVSR",
+      "kind": "Research",
+      "categories": [
+        "face",
+        "acoustic"
+      ],
+      "source": "https://github.com/Sindhu-Hegde/multivsr",
+      "description": "Visual speech research. Verify the language and checkpoint with an authorized, independently transcribed sample. Record uncertainty.",
+      "engines": [],
+      "terms": [
+        "multilingual lipreading",
+        "lip reading",
+        "visual speech recognition"
+      ],
+      "page": "./#reference/multivsr",
+      "test": "Visual speech research. Verify the language and checkpoint with an authorized, independently transcribed sample. Record uncertainty.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "owlvit",
+      "title": "OWL-ViT Base Patch32",
+      "kind": "Checkpoint",
+      "categories": [
+        "grounding"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/processors/browser-plugins/transformers-webgpu.worker.ts",
+      "description": "The Florence-2 selector sends zero-shot detection to Xenova/owlvit-base-patch32 (OWL-ViT). Credit the loaded checkpoint.",
+      "engines": [
+        "browser:florence2-webgpu"
+      ],
+      "terms": [
+        "Xenova/owlvit-base-patch32"
+      ],
+      "page": "./#reference/owlvit",
+      "checkpoint": "Xenova/owlvit-base-patch32",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "parakeet",
+      "title": "Parakeet TDT 0.6B v2",
+      "kind": "Checkpoint",
+      "categories": [
+        "acoustic"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/acoustic_speech_runner.py",
+      "description": "Speech transcription in the Apple Silicon audio runner.",
+      "engines": [
+        "backend:mlx-parakeet-tdt"
+      ],
+      "terms": [
+        "mlx-community/parakeet-tdt-0.6b-v2"
+      ],
+      "page": "./#reference/parakeet",
+      "checkpoint": "mlx-community/parakeet-tdt-0.6b-v2",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "pose-landmarker-full",
+      "title": "Pose Landmarker · Full",
+      "kind": "Web comparison",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+        "PoseLandmarker"
+      ],
+      "page": "./#reference/pose-landmarker-full",
+      "guide": "pose_landmarker",
+      "guides": [
+        "pose_landmarker"
+      ],
+      "option": {
+        "name": "Pose Landmarker · Full",
+        "api": "PoseLandmarker",
+        "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+        "config": {},
+        "version": "0.10.17"
+      },
+      "test": "Pause at the top of a pull-up. Compare where each overlay places the right wrist against the bar.",
+      "action": "compare"
+    },
+    {
+      "id": "pose-landmarker-heavy",
+      "title": "Pose Landmarker · Heavy",
+      "kind": "Web comparison",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+        "PoseLandmarker"
+      ],
+      "page": "./#reference/pose-landmarker-heavy",
+      "guide": "pose_landmarker",
+      "guides": [
+        "pose_landmarker"
+      ],
+      "option": {
+        "name": "Pose Landmarker · Heavy",
+        "api": "PoseLandmarker",
+        "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+        "config": {},
+        "version": "0.10.17"
+      },
+      "test": "Pause at the top of a pull-up. Compare where each overlay places the right wrist against the bar.",
+      "action": "compare"
+    },
+    {
+      "id": "pose-landmarker-lite",
+      "title": "Pose Landmarker · Lite",
+      "kind": "Web comparison",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker",
+      "description": "Choose this model in the browser comparison. Run the sample or use your own image or video.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+        "PoseLandmarker"
+      ],
+      "page": "./#reference/pose-landmarker-lite",
+      "guide": "pose_landmarker",
+      "guides": [
+        "pose_landmarker"
+      ],
+      "option": {
+        "name": "Pose Landmarker · Lite",
+        "api": "PoseLandmarker",
+        "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+        "config": {},
+        "version": "0.10.17"
+      },
+      "test": "Pause at the top of a pull-up. Compare where each overlay places the right wrist against the bar.",
+      "action": "compare"
+    },
+    {
+      "id": "posenet",
+      "title": "PoseNet",
+      "kind": "Research",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/README.md",
+      "description": "TensorFlow.js pose estimation reference. Check the keypoint layout when comparing skeletons.",
+      "engines": [],
+      "terms": [],
+      "page": "./#reference/posenet",
+      "guide": "pose_landmarker",
+      "test": "TensorFlow.js pose estimation reference. Check the keypoint layout when comparing skeletons.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-text_proofreader",
+      "title": "Proofread 200M",
+      "kind": "Provider benchmark",
+      "categories": [],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/text/text_proofreader",
+      "description": "Find grammar and spelling errors and suggest precise edits.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Text Proofreader",
+        "Text"
+      ],
+      "page": "./#reference/benchmark-text_proofreader",
+      "guide": "text_proofreader",
+      "benchmark": "Proofread 200M · 100 words · Pixel 10 Pro CPU · 980 ms end to end",
+      "test": "Include a brand name and a misspelling. Check that the spelling changes and the name stays intact.",
+      "action": "setup"
+    },
+    {
+      "id": "qwen2",
+      "title": "Qwen2-VL 2B Instruct",
+      "kind": "Checkpoint",
+      "categories": [
+        "grounding"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/grounding_runner.py",
+      "description": "The grounding helper maps the FastVLM ID to this checkpoint. Check the call path before running.",
+      "engines": [
+        "backend:mlx-fastvlm"
+      ],
+      "terms": [
+        "mlx-community/Qwen2-VL-2B-Instruct-4bit"
+      ],
+      "page": "./#reference/qwen2",
+      "checkpoint": "mlx-community/Qwen2-VL-2B-Instruct-4bit",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "qwen25",
+      "title": "Qwen2.5-VL 3B Instruct",
+      "kind": "Checkpoint",
+      "categories": [
+        "semantics",
+        "grounding"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/vlm_audio_runner.py",
+      "description": "Configured for scene questions and the default Qwen grounding path.",
+      "engines": [
+        "backend:mlx-qwen3-vl",
+        "backend:mlx-qwen-grounding"
+      ],
+      "terms": [
+        "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
+      ],
+      "page": "./#reference/qwen25",
+      "checkpoint": "mlx-community/Qwen2.5-VL-3B-Instruct-4bit",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "qwen3",
+      "title": "Qwen3-VL",
+      "kind": "Research",
+      "categories": [
+        "semantics",
+        "grounding"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/requirements-sota.txt",
+      "description": "Named in setup documentation. Confirm a matching checkpoint before testing this version.",
+      "engines": [
+        "backend:mlx-qwen3-vl",
+        "backend:mlx-qwen-grounding"
+      ],
+      "terms": [],
+      "page": "./#reference/qwen3",
+      "test": "Named in setup documentation. Confirm a matching checkpoint before testing this version.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "raft",
+      "title": "RAFT optical flow",
+      "kind": "Example",
+      "categories": [
+        "motion"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/core/project-portability.test.ts",
+      "description": "An example model ID in project portability tests. Requires a separate implementation.",
+      "engines": [],
+      "terms": [
+        "backend:raft-optical-flow"
+      ],
+      "page": "./#reference/raft",
+      "test": "An example model ID in project portability tests. Requires a separate implementation.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "rmbg14",
+      "title": "RMBG 1.4",
+      "kind": "Checkpoint",
+      "categories": [
+        "segmentation"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/processors/browser-plugins/transformers-webgpu.worker.ts",
+      "description": "Foreground masks in the browser. The Hub has a separate 2.0 option.",
+      "engines": [
+        "browser:rmbg-webgpu"
+      ],
+      "terms": [
+        "briaai/RMBG-1.4"
+      ],
+      "page": "./#reference/rmbg14",
+      "checkpoint": "briaai/RMBG-1.4",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "rtmpose",
+      "title": "RTMPose",
+      "kind": "Component",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/mocap_runner.py",
+      "description": "RTMLib body pose stage. Check which body layout the installed library returns.",
+      "engines": [
+        "backend:rtmo",
+        "backend:rtmw3d"
+      ],
+      "terms": [
+        "BodyWithFeet",
+        "Wholebody",
+        "lightweight",
+        "balanced",
+        "performance"
+      ],
+      "page": "./#reference/rtmpose",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "rtmw3dx",
+      "title": "RTMW3D-x",
+      "kind": "Checkpoint",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/mocap_runner.py",
+      "description": "Wholebody3d pose network used with a separate detector.",
+      "engines": [
+        "backend:rtmw3d"
+      ],
+      "terms": [],
+      "page": "./#reference/rtmw3dx",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "repvit",
+      "title": "RepViT",
+      "kind": "Component",
+      "categories": [
+        "segmentation",
+        "pointTrack"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "EdgeTAM export notes pair this backbone with a 2D Spatial Perceiver.",
+      "engines": [],
+      "terms": [
+        "EdgeTAM",
+        "2D Spatial Perceiver"
+      ],
+      "page": "./#reference/repvit",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "sam2",
+      "title": "SAM 2",
+      "kind": "Research",
+      "categories": [
+        "segmentation",
+        "pointTrack"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/point_track_runner.py",
+      "description": "Video object segmentation family mentioned by the point tracking runner.",
+      "engines": [],
+      "terms": [
+        "SAM2",
+        "Segment Anything 2"
+      ],
+      "page": "./#reference/sam2",
+      "test": "Video object segmentation family mentioned by the point tracking runner.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "scrfd",
+      "title": "SCRFD 500M",
+      "kind": "Component",
+      "categories": [
+        "face"
+      ],
+      "source": "https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md",
+      "description": "Locate faces before alignment.",
+      "engines": [
+        "backend:insightface-reid"
+      ],
+      "terms": [
+        "buffalo_s",
+        "det_500m.onnx"
+      ],
+      "page": "./#reference/scrfd",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "smplx",
+      "title": "SMPL-X",
+      "kind": "Component",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+      "description": "Parametric body representation in the PEAR and SAT-HMR exports.",
+      "engines": [
+        "backend:pear-smplx",
+        "backend:sat-hmr"
+      ],
+      "terms": [
+        "SMPL",
+        "SMPLX",
+        "smplfitter"
+      ],
+      "page": "./#reference/smplx",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-object_detector",
+      "title": "SSD MobileNetV2 FP32",
+      "kind": "Provider benchmark",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/object_detector",
+      "description": "Find and label multiple objects in a single frame.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Object Detector",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-object_detector",
+      "guide": "object_detector",
+      "benchmark": "SSD MobileNetV2 FP32 · Pixel 6 CPU · 36.30 ms",
+      "test": "Use two overlapping objects with labels both models support. Check for missing or duplicate boxes.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "benchmark-image_segmenter",
+      "title": "Selfie Segmenter landscape",
+      "kind": "Provider benchmark",
+      "categories": [
+        "segmentation"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter",
+      "description": "Separate people, hair, clothing and backgrounds pixel by pixel.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Image Segmenter",
+        "Vision"
+      ],
+      "page": "./#reference/benchmark-image_segmenter",
+      "guide": "image_segmenter",
+      "benchmark": "Selfie Segmenter landscape · Pixel 6 CPU · 34.19 ms",
+      "test": "Inspect thin hair and fingers against a similar background. Look for holes at the edges.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "skateformer-online",
+      "title": "SkateFormer Online",
+      "kind": "Export only",
+      "categories": [
+        "pose"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/action_runner.py",
+      "description": "The skeleton action runner expects rolling windows of 32 frames, 25 joints and three coordinates.",
+      "engines": [],
+      "terms": [
+        "backend:skateformer-online"
+      ],
+      "page": "./#reference/skateformer-online",
+      "file": {
+        "key": "skateformer-online",
+        "filename": "skateformer_online.onnx",
+        "modality": "pose",
+        "engineId": "backend:skateformer-online",
+        "size": "~12 MB ONNX",
+        "downloadable": false,
+        "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+        "registered": false
+      },
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "smolvlm2",
+      "title": "SmolVLM2 500M Video",
+      "kind": "Checkpoint",
+      "categories": [
+        "semantics"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/vlm_audio_runner.py",
+      "description": "Answer questions about the current scene from local snapshots.",
+      "engines": [
+        "backend:mlx-smolvlm2"
+      ],
+      "terms": [
+        "mlx-community/SmolVLM2-500M-Video-Instruct-mlx"
+      ],
+      "page": "./#reference/smolvlm2",
+      "checkpoint": "mlx-community/SmolVLM2-500M-Video-Instruct-mlx",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "benchmark-text_summarizer",
+      "title": "Summarization 200M",
+      "kind": "Provider benchmark",
+      "categories": [],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/text/text_summarizer",
+      "description": "Turn a document into a short paragraph or a few key points.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Text Summarizer",
+        "Text"
+      ],
+      "page": "./#reference/benchmark-text_summarizer",
+      "guide": "text_summarizer",
+      "benchmark": "Summarization 200M · 100 words · Pixel 10 Pro CPU · 900 ms end to end",
+      "test": "Use a paragraph with dates and exceptions. Check each claim in the summary against the original.",
+      "action": "setup"
+    },
+    {
+      "id": "benchmark-text_embedder",
+      "title": "Universal Sentence Encoder",
+      "kind": "Provider benchmark",
+      "categories": [],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/text/text_embedder",
+      "description": "Measure whether two sentences express the same idea.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Text Embedder",
+        "Text"
+      ],
+      "page": "./#reference/benchmark-text_embedder",
+      "guide": "text_embedder",
+      "benchmark": "Universal Sentence Encoder · Galaxy S26 Ultra CPU, 4 threads · 10 ms",
+      "test": "Compare two paraphrases and a sentence with the same words but the opposite meaning.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "benchmark-audio_classifier",
+      "title": "YAMNet",
+      "kind": "Provider benchmark",
+      "categories": [
+        "acoustic"
+      ],
+      "source": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier",
+      "description": "Identify birdsong, music and hundreds of other sounds with YAMNet.",
+      "engines": [],
+      "terms": [
+        "MediaPipe",
+        "Audio Classifier",
+        "Audio"
+      ],
+      "page": "./#reference/benchmark-audio_classifier",
+      "guide": "audio_classifier",
+      "benchmark": "YAMNet · Pixel 6 CPU · 12.29 ms",
+      "test": "Play a clip with two overlapping sounds. Check which labels persist when one sound stops.",
+      "action": "provider-demo"
+    },
+    {
+      "id": "yolo11n",
+      "title": "YOLO11n",
+      "kind": "Fallback",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for closed-set object detection.",
+      "engines": [
+        "backend:yolo26"
+      ],
+      "terms": [
+        "yolo11n.pt"
+      ],
+      "page": "./#reference/yolo11n",
+      "checkpoint": "yolo11n.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yolo11n-seg",
+      "title": "YOLO11n Seg",
+      "kind": "Research",
+      "categories": [
+        "objects",
+        "segmentation"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/trainer/detector_trainer.py",
+      "description": "Named in trainer notes. Check available engines before planning a training run.",
+      "engines": [],
+      "terms": [],
+      "page": "./#reference/yolo11n-seg",
+      "test": "Named in trainer notes. Check available engines before planning a training run.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yolo26n",
+      "title": "YOLO26n",
+      "kind": "Checkpoint",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for closed-set object detection.",
+      "engines": [
+        "backend:yolo26"
+      ],
+      "terms": [
+        "yolo26n.pt"
+      ],
+      "page": "./#reference/yolo26n",
+      "checkpoint": "yolo26n.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yoloe-11m-seg",
+      "title": "YOLOE-11m Seg",
+      "kind": "Fallback",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for open-vocabulary detection and segmentation.",
+      "engines": [
+        "backend:yoloe-26m"
+      ],
+      "terms": [
+        "yoloe-11m-seg.pt"
+      ],
+      "page": "./#reference/yoloe-11m-seg",
+      "checkpoint": "yoloe-11m-seg.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yoloe-11s-seg",
+      "title": "YOLOE-11s Seg",
+      "kind": "Fallback",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for open-vocabulary detection and segmentation.",
+      "engines": [
+        "backend:yoloe-26"
+      ],
+      "terms": [
+        "yoloe-11s-seg.pt"
+      ],
+      "page": "./#reference/yoloe-11s-seg",
+      "checkpoint": "yoloe-11s-seg.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yoloe-26m-seg",
+      "title": "YOLOE-26m Seg",
+      "kind": "Checkpoint",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for open-vocabulary detection and segmentation.",
+      "engines": [
+        "backend:yoloe-26m"
+      ],
+      "terms": [
+        "yoloe-26m-seg.pt"
+      ],
+      "page": "./#reference/yoloe-26m-seg",
+      "checkpoint": "yoloe-26m-seg.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yoloe-26s-seg",
+      "title": "YOLOE-26s Seg",
+      "kind": "Checkpoint",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for open-vocabulary detection and segmentation.",
+      "engines": [
+        "backend:yoloe-26"
+      ],
+      "terms": [
+        "yoloe-26s-seg.pt"
+      ],
+      "page": "./#reference/yoloe-26s-seg",
+      "checkpoint": "yoloe-26s-seg.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yoloe-v8s-seg",
+      "title": "YOLOE-v8s Seg",
+      "kind": "Fallback",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for open-vocabulary detection and segmentation.",
+      "engines": [
+        "backend:yoloe-26"
+      ],
+      "terms": [
+        "yoloe-v8s-seg.pt"
+      ],
+      "page": "./#reference/yoloe-v8s-seg",
+      "checkpoint": "yoloe-v8s-seg.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yolox",
+      "title": "YOLOX",
+      "kind": "Component",
+      "categories": [
+        "pose",
+        "subjects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/mocap_runner.py",
+      "description": "Person detection stage ahead of RTMLib pose estimation.",
+      "engines": [
+        "backend:rtmw3d",
+        "backend:rtmo"
+      ],
+      "terms": [
+        "yolox_m"
+      ],
+      "page": "./#reference/yolox",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    },
+    {
+      "id": "yolov8n",
+      "title": "YOLOv8n",
+      "kind": "Fallback",
+      "categories": [
+        "objects"
+      ],
+      "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/router/runners/objects_hoi_runner.py",
+      "description": "Candidate weights for closed-set object detection.",
+      "engines": [
+        "backend:yolo26"
+      ],
+      "terms": [
+        "yolov8n.pt"
+      ],
+      "page": "./#reference/yolov8n",
+      "checkpoint": "yolov8n.pt",
+      "test": "Verify the exact file, inputs and dependencies in the source. If a compatible runner is installed, use synthetic data to check its output shape and report the actual model.",
+      "action": "inspect-source"
+    }
+  ],
   "groups": [
     {
       "id": "human",
@@ -765,6 +2861,13 @@
             "backend:hamba": "derived"
           }
         }
+      ],
+      "references": [
+        "temporal-tcn",
+        "gesture-recognizer",
+        "hand-landmarker",
+        "holistic-landmarker",
+        "mano"
       ]
     },
     {
@@ -942,6 +3045,20 @@
             "backend:l2cs-gaze": "derived"
           }
         }
+      ],
+      "references": [
+        "av-hubert",
+        "arcface",
+        "benchmark-face_detector",
+        "dinov2",
+        "flame",
+        "glips",
+        "insight106",
+        "insight68",
+        "genderage",
+        "mobilegaze",
+        "multivsr",
+        "scrfd"
       ]
     },
     {
@@ -1130,6 +3247,25 @@
             "external:gvhmr": "derived"
           }
         }
+      ],
+      "references": [
+        "blazepose",
+        "throw-example",
+        "flame",
+        "temporal-tcn",
+        "holistic-landmarker",
+        "movenet-multipose-lightning",
+        "movenet-singlepose-lightning",
+        "movenet-singlepose-thunder",
+        "pose-landmarker-full",
+        "pose-landmarker-heavy",
+        "pose-landmarker-lite",
+        "posenet",
+        "rtmpose",
+        "rtmw3dx",
+        "smplx",
+        "skateformer-online",
+        "yolox"
       ]
     },
     {
@@ -1205,6 +3341,9 @@
             "backend:bytetrack": "derived"
           }
         }
+      ],
+      "references": [
+        "yolox"
       ]
     },
     {
@@ -1339,7 +3478,8 @@
             "external:iphone-lidar": "derived"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "segmentation",
@@ -1435,6 +3575,19 @@
             "external:sam3-pcs": "derived"
           }
         }
+      ],
+      "references": [
+        "edgetam",
+        "benchmark-mask_tracker",
+        "efficienttam",
+        "train-yolo26n-seg",
+        "holistic-landmarker",
+        "benchmark-interactive_segmenter",
+        "rmbg14",
+        "repvit",
+        "sam2",
+        "benchmark-image_segmenter",
+        "yolo11n-seg"
       ]
     },
     {
@@ -1563,6 +3716,26 @@
             "external:foundationpose": "derived"
           }
         }
+      ],
+      "references": [
+        "compact-fewshot",
+        "yoloe-vpe",
+        "train-rf-detr-nano",
+        "train-tiny-onnx",
+        "train-yolo11n",
+        "train-yolo26n",
+        "train-yolo26n-seg",
+        "mobileclip",
+        "benchmark-object_detector",
+        "yolo11n",
+        "yolo11n-seg",
+        "yolo26n",
+        "yoloe-11m-seg",
+        "yoloe-11s-seg",
+        "yoloe-26m-seg",
+        "yoloe-26s-seg",
+        "yoloe-v8s-seg",
+        "yolov8n"
       ]
     },
     {
@@ -1675,6 +3848,9 @@
             "backend:neuflow-v2": "derived"
           }
         }
+      ],
+      "references": [
+        "raft"
       ]
     },
     {
@@ -1774,6 +3950,9 @@
             "external:vggt-slam": "derived"
           }
         }
+      ],
+      "references": [
+        "vision-geometry"
       ]
     },
     {
@@ -1860,6 +4039,15 @@
             "external:vjepa2": "derived"
           }
         }
+      ],
+      "references": [
+        "benchmark-image_classifier",
+        "fastvlm",
+        "benchmark-image_embedder",
+        "moondream2",
+        "qwen25",
+        "qwen3",
+        "smolvlm2"
       ]
     },
     {
@@ -1936,7 +4124,8 @@
             "backend:light-asd": "native"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "preprocess",
@@ -2013,7 +4202,8 @@
             "backend:zero-dce-plus": "derived"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "acoustic",
@@ -2096,6 +4286,15 @@
             "backend:mlx-parakeet-tdt": "unsupported"
           }
         }
+      ],
+      "references": [
+        "av-hubert",
+        "glips",
+        "moonshine-mlx",
+        "moonshine-onnx",
+        "multivsr",
+        "parakeet",
+        "benchmark-audio_classifier"
       ]
     },
     {
@@ -2200,7 +4399,8 @@
             "backend:hsemotion": "derived"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "biometrics",
@@ -2270,6 +4470,9 @@
             "backend:rhythmformer-rppg": "derived"
           }
         }
+      ],
+      "references": [
+        "rppg-worker"
       ]
     },
     {
@@ -2353,7 +4556,8 @@
             "backend:apple-vision-aesthetics": "native"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "pointTrack",
@@ -2459,6 +4663,13 @@
             "backend:cotracker3": "derived"
           }
         }
+      ],
+      "references": [
+        "edgetam",
+        "benchmark-mask_tracker",
+        "efficienttam",
+        "repvit",
+        "sam2"
       ]
     },
     {
@@ -2531,6 +4742,13 @@
             "backend:mlx-qwen-grounding": "native"
           }
         }
+      ],
+      "references": [
+        "molmo",
+        "owlvit",
+        "qwen2",
+        "qwen25",
+        "qwen3"
       ]
     },
     {
@@ -2604,7 +4822,8 @@
             "backend:vggt-3d": "derived"
           }
         }
-      ]
+      ],
+      "references": []
     },
     {
       "id": "wildlifeDocs",
@@ -2676,7 +4895,8 @@
             "backend:apple-vision-animal-pose": "native"
           }
         }
-      ]
+      ],
+      "references": []
     }
   ],
   "engines": [
@@ -2699,7 +4919,13 @@
       "detail": "Fast in-browser 21-pt 3D hand skeleton — up to 4 hands",
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=browser%3Amediapipe-hands"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "Hand Landmarker",
+        "hand_landmarker.task"
+      ],
+      "references": []
     },
     {
       "id": "browser:mediapipe-holistic",
@@ -2724,7 +4950,13 @@
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=browser%3Amediapipe-holistic",
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=browser%3Amediapipe-holistic",
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=browser%3Amediapipe-holistic"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "MediaPipe Holistic Landmarker",
+        "holistic_landmarker.task"
+      ],
+      "references": []
     },
     {
       "id": "browser:mediapipe-face",
@@ -2745,7 +4977,16 @@
       "detail": "Up to 4 faces: 478-pt iris eye aiming, head angle, winks & 52 expressions",
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=browser%3Amediapipe-face"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "Face Mesh",
+        "Face Landmarker",
+        "face_landmarker.task",
+        "browser:mediapipe-facemesh",
+        "backend:mediapipe-face"
+      ],
+      "references": []
     },
     {
       "id": "browser:iou-tracker",
@@ -2766,7 +5007,10 @@
       "detail": "<0.5ms persistent person IDs & anti-hijack Operator Lock",
       "studioByCategory": {
         "subjects": "http://127.0.0.1:8770/studio/?category=subjects&model=browser%3Aiou-tracker"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:sobel-hough",
@@ -2787,7 +5031,10 @@
       "detail": "Instant <2ms desk edges and straight room lines in browser",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=browser%3Asobel-hough"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:depth-proxy",
@@ -2808,7 +5055,13 @@
       "detail": "Instant <1ms foreground closeness proxy (zero downloads)",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=browser%3Adepth-proxy"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "browser:depth-heuristic",
+        "browser:depth"
+      ],
+      "references": []
     },
     {
       "id": "browser:depth-anything-webgpu",
@@ -2829,7 +5082,13 @@
       "detail": "Silky FP16 neural monocular depth directly in Chrome WebGPU/WASM",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=browser%3Adepth-anything-webgpu"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "onnx-community/depth-anything-v2-small",
+        "model_fp16.onnx"
+      ],
+      "references": []
     },
     {
       "id": "browser:webaudio-vad",
@@ -2850,7 +5109,10 @@
       "detail": "Opt-in live mic speech detection fused with lip movement",
       "studioByCategory": {
         "audio": "http://127.0.0.1:8770/studio/?category=audio&model=browser%3Awebaudio-vad"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:canvas-clahe-gamma",
@@ -2871,7 +5133,12 @@
       "detail": "Inference-only <1ms gamma & contrast lift for dim rooms",
       "studioByCategory": {
         "preprocess": "http://127.0.0.1:8770/studio/?category=preprocess&model=browser%3Acanvas-clahe-gamma"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "browser:exposure"
+      ],
+      "references": []
     },
     {
       "id": "browser:mediapipe-gesture",
@@ -2892,7 +5159,13 @@
       "detail": "21-pt hands + Thumb Up, Victory, Open Palm, Closed Fist, Pointing Up & I Love You",
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=browser%3Amediapipe-gesture"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "Gesture Recognizer",
+        "gesture_recognizer.task"
+      ],
+      "references": []
     },
     {
       "id": "browser:webaudio-acoustic",
@@ -2913,7 +5186,10 @@
       "detail": "Zero-download <2ms finger snap, clap, desk knock & double-knock triggers (rejects speech)",
       "studioByCategory": {
         "acoustic": "http://127.0.0.1:8770/studio/?category=acoustic&model=browser%3Awebaudio-acoustic"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:moonshine-webgpu",
@@ -2934,7 +5210,12 @@
       "detail": "Off-main-thread local speech recognition in Chrome WebGPU (lazy-loaded)",
       "studioByCategory": {
         "acoustic": "http://127.0.0.1:8770/studio/?category=acoustic&model=browser%3Amoonshine-webgpu"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "moonshine-onnx"
+      ]
     },
     {
       "id": "browser:arkit-affect-52",
@@ -2955,7 +5236,10 @@
       "detail": "Valence/arousal, head-nod YES, head-shake NO, blink rate & focus score",
       "studioByCategory": {
         "affect": "http://127.0.0.1:8770/studio/?category=affect&model=browser%3Aarkit-affect-52"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:rppg-pos-chrom",
@@ -2976,7 +5260,10 @@
       "detail": "Webcam heart rate (BPM), HRV & breathing rate from forehead/cheek micro-color pulse",
       "studioByCategory": {
         "biometrics": "http://127.0.0.1:8770/studio/?category=biometrics&model=browser%3Arppg-pos-chrom"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:canvas-light-probe",
@@ -2997,7 +5284,10 @@
       "detail": "Estimates room key-light direction, Kelvin color temp, focus sharpness & lens haze (<1ms)",
       "studioByCategory": {
         "optics": "http://127.0.0.1:8770/studio/?category=optics&model=browser%3Acanvas-light-probe"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:point-track-ncc",
@@ -3018,7 +5308,10 @@
       "detail": "Click any object on screen to stick an AR pin & motion trail onto it (<2ms)",
       "studioByCategory": {
         "pointTrack": "http://127.0.0.1:8770/studio/?category=pointTrack&model=browser%3Apoint-track-ncc"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "browser:rmbg-webgpu",
@@ -3039,7 +5332,12 @@
       "detail": "High-precision neural foreground & object cutout in a lazy WebGPU Worker",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=browser%3Armbg-webgpu"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "rmbg14"
+      ]
     },
     {
       "id": "browser:florence2-webgpu",
@@ -3060,7 +5358,13 @@
       "detail": "Type a phrase to locate boxes/points directly in Chrome WebGPU (lazy-loaded)",
       "studioByCategory": {
         "grounding": "http://127.0.0.1:8770/studio/?category=grounding&model=browser%3Aflorence2-webgpu"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "routingNote": "The Florence-2 selector sends zero-shot detection to Xenova/owlvit-base-patch32 (OWL-ViT). Credit the loaded checkpoint.",
+      "references": [
+        "owlvit"
+      ]
     },
     {
       "id": "backend:apple-vision-hands",
@@ -3081,7 +5385,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=backend%3Aapple-vision-hands"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:mediapipe-hands",
@@ -3102,7 +5409,13 @@
       "downloadKey": null,
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=backend%3Amediapipe-hands"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:mediapipe-hands-py",
+        "hand_landmarker.task"
+      ],
+      "references": []
     },
     {
       "id": "backend:wilor-mini",
@@ -3123,7 +5436,26 @@
       "downloadKey": "wilor-mini",
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=backend%3Awilor-mini"
-      }
+      },
+      "files": [
+        {
+          "key": "wilor-mini",
+          "filename": "wilor-mini.onnx",
+          "modality": "hands",
+          "engineId": "backend:wilor-mini",
+          "size": "~95 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "wilor_mini.onnx",
+        "MANO"
+      ],
+      "references": [
+        "mano"
+      ]
     },
     {
       "id": "backend:hamba",
@@ -3144,7 +5476,25 @@
       "downloadKey": "hamba",
       "studioByCategory": {
         "hands": "http://127.0.0.1:8770/studio/?category=hands&model=backend%3Ahamba"
-      }
+      },
+      "files": [
+        {
+          "key": "hamba",
+          "filename": "hamba.onnx",
+          "modality": "hands",
+          "engineId": "backend:hamba",
+          "size": "~75 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "hamba.pt",
+        "hamba_hands.onnx",
+        "Graph-Mamba"
+      ],
+      "references": []
     },
     {
       "id": "backend:apple-vision-face",
@@ -3165,7 +5515,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3Aapple-vision-face"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:insightface-reid",
@@ -3186,7 +5539,19 @@
       "downloadKey": null,
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3Ainsightface-reid"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:insightface-buffalo",
+        "buffalo_s"
+      ],
+      "references": [
+        "arcface",
+        "insight106",
+        "insight68",
+        "genderage",
+        "scrfd"
+      ]
     },
     {
       "id": "backend:unigaze",
@@ -3207,7 +5572,21 @@
       "downloadKey": "unigaze",
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3Aunigaze"
-      }
+      },
+      "files": [
+        {
+          "key": "unigaze",
+          "filename": "unigaze.onnx",
+          "modality": "face",
+          "engineId": "backend:unigaze",
+          "size": "~45 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:gaze-lle",
@@ -3228,7 +5607,23 @@
       "downloadKey": "gaze-lle",
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3Agaze-lle"
-      }
+      },
+      "files": [
+        {
+          "key": "gaze-lle",
+          "filename": "gaze_lle.onnx",
+          "modality": "face",
+          "engineId": "backend:gaze-lle",
+          "size": "~65 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": [
+        "dinov2"
+      ]
     },
     {
       "id": "backend:3ddfa-v3",
@@ -3249,7 +5644,21 @@
       "downloadKey": "3ddfa-v3",
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3A3ddfa-v3"
-      }
+      },
+      "files": [
+        {
+          "key": "3ddfa-v3",
+          "filename": "3ddfa_v3.onnx",
+          "modality": "face",
+          "engineId": "backend:3ddfa-v3",
+          "size": "~52 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:l2cs-gaze",
@@ -3270,7 +5679,25 @@
       "downloadKey": "l2cs-gaze",
       "studioByCategory": {
         "face": "http://127.0.0.1:8770/studio/?category=face&model=backend%3Al2cs-gaze"
-      }
+      },
+      "files": [
+        {
+          "key": "l2cs-gaze",
+          "filename": "l2cs_gaze.onnx",
+          "modality": "face",
+          "engineId": "backend:l2cs-gaze",
+          "size": "~45 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "L2CS-Net"
+      ],
+      "references": [
+        "mobilegaze"
+      ]
     },
     {
       "id": "backend:apple-vision-body3d",
@@ -3291,7 +5718,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Aapple-vision-body3d"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-body2d",
@@ -3312,7 +5742,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Aapple-vision-body2d"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:arkit-vmc-body",
@@ -3333,7 +5766,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Aarkit-vmc-body"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:rtmw3d",
@@ -3354,7 +5790,14 @@
       "downloadKey": null,
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Artmw3d"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "rtmpose",
+        "rtmw3dx",
+        "yolox"
+      ]
     },
     {
       "id": "backend:rtmo",
@@ -3375,7 +5818,14 @@
       "downloadKey": null,
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Artmo"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "routingNote": "The runner requests rtmlib BodyWithFeet or Body. Inspect the actual pose model before attributing results to RTMO.",
+      "references": [
+        "rtmpose",
+        "yolox"
+      ]
     },
     {
       "id": "backend:pear-smplx",
@@ -3396,7 +5846,28 @@
       "downloadKey": "pear-smplx",
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Apear-smplx"
-      }
+      },
+      "files": [
+        {
+          "key": "pear-smplx",
+          "filename": "pear_ehms.onnx",
+          "modality": "pose",
+          "engineId": "backend:pear-smplx",
+          "size": "~160 MB ONNX / TorchScript",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "Pixel-Talk/PEAR",
+        "pear.onnx",
+        "pear_ehms.pt"
+      ],
+      "references": [
+        "flame",
+        "smplx"
+      ]
     },
     {
       "id": "backend:nlf-s",
@@ -3417,7 +5888,26 @@
       "downloadKey": "nlf-s",
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Anlf-s"
-      }
+      },
+      "files": [
+        {
+          "key": "nlf-s",
+          "filename": "nlf-s.onnx",
+          "modality": "pose",
+          "engineId": "backend:nlf-s",
+          "size": "~88 MB ONNX / TorchScript",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "Neural Localizer Fields",
+        "sarandi/nlf",
+        "nlf_s.pt",
+        "nlf-s.pt"
+      ],
+      "references": []
     },
     {
       "id": "backend:sat-hmr",
@@ -3438,7 +5928,26 @@
       "downloadKey": "sat-hmr",
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=backend%3Asat-hmr"
-      }
+      },
+      "files": [
+        {
+          "key": "sat-hmr",
+          "filename": "sat_hmr.onnx",
+          "modality": "pose",
+          "engineId": "backend:sat-hmr",
+          "size": "~190 MB ONNX / TorchScript",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "sat_hmr.pt",
+        "scale-adaptive SMPL-X"
+      ],
+      "references": [
+        "smplx"
+      ]
     },
     {
       "id": "backend:botsort",
@@ -3459,7 +5968,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "subjects": "http://127.0.0.1:8770/studio/?category=subjects&model=backend%3Abotsort"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:botsort-reid",
@@ -3480,7 +5992,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "subjects": "http://127.0.0.1:8770/studio/?category=subjects&model=backend%3Abotsort-reid"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:bytetrack",
@@ -3501,7 +6016,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "subjects": "http://127.0.0.1:8770/studio/?category=subjects&model=backend%3Abytetrack"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-person-instances",
@@ -3522,7 +6040,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Aapple-vision-person-instances"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-foreground-lift",
@@ -3543,7 +6064,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Aapple-vision-foreground-lift"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-seg",
@@ -3564,7 +6088,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Aapple-vision-seg"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:rvm",
@@ -3585,7 +6112,25 @@
       "downloadKey": "rvm-mobilenetv3",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Arvm"
-      }
+      },
+      "files": [
+        {
+          "key": "rvm-mobilenetv3",
+          "filename": "rvm_mobilenetv3_fp32.onnx",
+          "modality": "segmentation",
+          "engineId": "backend:rvm",
+          "size": "~15 MB FP32 ONNX",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "Robust Video Matting",
+        "RVM MobileNetV3",
+        "rvm_mobilenetv3_fp16.onnx"
+      ],
+      "references": []
     },
     {
       "id": "backend:birefnet-lite",
@@ -3606,7 +6151,21 @@
       "downloadKey": "birefnet-lite",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Abirefnet-lite"
-      }
+      },
+      "files": [
+        {
+          "key": "birefnet-lite",
+          "filename": "birefnet-lite.onnx",
+          "modality": "segmentation",
+          "engineId": "backend:birefnet-lite",
+          "size": "~95 MB FP16/ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:sapiens-parts",
@@ -3627,7 +6186,23 @@
       "downloadKey": "sapiens-parts",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Asapiens-parts"
-      }
+      },
+      "files": [
+        {
+          "key": "sapiens-parts",
+          "filename": "sapiens-0.3b-seg.onnx",
+          "modality": "segmentation",
+          "engineId": "backend:sapiens-parts",
+          "size": "~180 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "Meta Sapiens 0.3B"
+      ],
+      "references": []
     },
     {
       "id": "backend:da2-metric-indoor",
@@ -3648,7 +6223,23 @@
       "downloadKey": "da2-metric-indoor",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Ada2-metric-indoor"
-      }
+      },
+      "files": [
+        {
+          "key": "da2-metric-indoor",
+          "filename": "da2-metric-indoor-small",
+          "modality": "depth",
+          "engineId": "backend:da2-metric-indoor",
+          "size": "~95 MB FP16 (MPS Meters)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+      ],
+      "references": []
     },
     {
       "id": "backend:da2-coreml",
@@ -3669,7 +6260,25 @@
       "downloadKey": "da2-coreml",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Ada2-coreml"
-      }
+      },
+      "files": [
+        {
+          "key": "da2-coreml",
+          "filename": "DepthAnythingV2SmallF16.mlpackage",
+          "modality": "depth",
+          "engineId": "backend:da2-coreml",
+          "size": "~48 MB FP16 .mlpackage (ANE)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "backend:da2-coreml-small",
+        "DepthAnythingV2Small.mlpackage",
+        "apple/coreml-depth-anything-v2-small"
+      ],
+      "references": []
     },
     {
       "id": "backend:da3-coreml",
@@ -3690,7 +6299,25 @@
       "downloadKey": "da3-coreml",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Ada3-coreml"
-      }
+      },
+      "files": [
+        {
+          "key": "da3-coreml",
+          "filename": "DepthAnything3Small.mlpackage",
+          "modality": "depth",
+          "engineId": "backend:da3-coreml",
+          "size": "~66 MB FP16 .mlpackage (ANE)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "DepthAnythingV3_small_504.mlpackage",
+        "DA3Small.mlpackage",
+        "mlboydaisuke/Depth-Anything-3-Small-CoreML"
+      ],
+      "references": []
     },
     {
       "id": "backend:depth-anything-v2-onnx",
@@ -3713,7 +6340,27 @@
       "downloadKey": "da3-small",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Adepth-anything-v2-onnx"
-      }
+      },
+      "files": [
+        {
+          "key": "da3-small",
+          "filename": "depth-anything-v2-small-fp16.onnx",
+          "modality": "depth",
+          "engineId": "backend:depth-anything-v2-onnx",
+          "size": "~47 MB FP16 ONNX",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "onnx-community/depth-anything-v2-small",
+        "depth_anything_v2.onnx",
+        "depth-anything-v2-small.onnx",
+        "model_fp16.onnx"
+      ],
+      "routingNote": "The legacy download key da3-small points at a V2 FP16 model.",
+      "references": []
     },
     {
       "id": "backend:depth-anything-v3",
@@ -3734,7 +6381,28 @@
       "downloadKey": "da3-onnx",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Adepth-anything-v3"
-      }
+      },
+      "files": [
+        {
+          "key": "da3-onnx",
+          "filename": "da3-small-onnx",
+          "modality": "depth",
+          "engineId": "backend:depth-anything-v3",
+          "size": "~100 MB FP32 ONNX",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "backend:depth-anything-3",
+        "onnx-community/depth-anything-v3-small",
+        "depth-anything-v3-small.onnx",
+        "da3-small.onnx",
+        "depth-anything-3.onnx",
+        "da3-small-onnx/onnx/model.onnx"
+      ],
+      "references": []
     },
     {
       "id": "backend:moge2",
@@ -3755,7 +6423,21 @@
       "downloadKey": "moge-2",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Amoge2"
-      }
+      },
+      "files": [
+        {
+          "key": "moge-2",
+          "filename": "moge2.onnx",
+          "modality": "depth",
+          "engineId": "backend:moge2",
+          "size": "~95 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-depth-pro",
@@ -3776,7 +6458,21 @@
       "downloadKey": "depth-pro-2",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=backend%3Aapple-depth-pro"
-      }
+      },
+      "files": [
+        {
+          "key": "depth-pro-2",
+          "filename": "DepthPro2.mlpackage",
+          "modality": "depth",
+          "engineId": "backend:apple-depth-pro",
+          "size": "CoreML .mlpackage",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apriltag-aruco",
@@ -3797,7 +6493,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Aapriltag-aruco"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-barcodes",
@@ -3818,7 +6517,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Aapple-vision-barcodes"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:yoloe-26",
@@ -3839,7 +6541,31 @@
       "downloadKey": "yoloe26",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Ayoloe-26"
-      }
+      },
+      "files": [
+        {
+          "key": "yoloe26",
+          "filename": "yoloe-26s.onnx",
+          "modality": "objects",
+          "engineId": "backend:yoloe-26",
+          "size": "~28 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "backend:yoloe-26s",
+        "yoloe-26s-seg.pt"
+      ],
+      "routingNote": "Verify which small YOLOE checkpoint is available. Older 11s and v8s weights are accepted.",
+      "references": [
+        "yoloe-vpe",
+        "mobileclip",
+        "yoloe-11s-seg",
+        "yoloe-26s-seg",
+        "yoloe-v8s-seg"
+      ]
     },
     {
       "id": "backend:yolo26",
@@ -3860,7 +6586,28 @@
       "downloadKey": "yolo26n",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Ayolo26"
-      }
+      },
+      "files": [
+        {
+          "key": "yolo26n",
+          "filename": "yolo26n.onnx",
+          "modality": "objects",
+          "engineId": "backend:yolo26",
+          "size": "~10 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "routingNote": "Weight resolution can select YOLO11n or YOLOv8n. Record the resolved file.",
+      "references": [
+        "train-yolo11n",
+        "train-yolo26n",
+        "yolo11n",
+        "yolo26n",
+        "yolov8n"
+      ]
     },
     {
       "id": "backend:rf-detr",
@@ -3881,7 +6628,25 @@
       "downloadKey": "rf-detr",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Arf-detr"
-      }
+      },
+      "files": [
+        {
+          "key": "rf-detr",
+          "filename": "rf-detr-nano.onnx",
+          "modality": "objects",
+          "engineId": "backend:rf-detr",
+          "size": "~45 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "RF-DETR Nano"
+      ],
+      "references": [
+        "train-rf-detr-nano"
+      ]
     },
     {
       "id": "backend:dfine-seg",
@@ -3902,7 +6667,23 @@
       "downloadKey": "dfine-seg",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Adfine-seg"
-      }
+      },
+      "files": [
+        {
+          "key": "dfine-seg",
+          "filename": "dfine-seg.onnx",
+          "modality": "objects",
+          "engineId": "backend:dfine-seg",
+          "size": "~42 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "dfine.onnx"
+      ],
+      "references": []
     },
     {
       "id": "backend:opencv-flow-lk",
@@ -3923,7 +6704,13 @@
       "downloadKey": null,
       "studioByCategory": {
         "motion": "http://127.0.0.1:8770/studio/?category=motion&model=backend%3Aopencv-flow-lk"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "Lucas Kanade",
+        "Farneback"
+      ],
+      "references": []
     },
     {
       "id": "backend:apple-vision-flow",
@@ -3944,7 +6731,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "motion": "http://127.0.0.1:8770/studio/?category=motion&model=backend%3Aapple-vision-flow"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:neuflow-v2",
@@ -3965,7 +6755,23 @@
       "downloadKey": "neuflow-v2",
       "studioByCategory": {
         "motion": "http://127.0.0.1:8770/studio/?category=motion&model=backend%3Aneuflow-v2"
-      }
+      },
+      "files": [
+        {
+          "key": "neuflow-v2",
+          "filename": "neuflow_v2.onnx",
+          "modality": "motion",
+          "engineId": "backend:neuflow-v2",
+          "size": "~18 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "neuflow_mixed.onnx"
+      ],
+      "references": []
     },
     {
       "id": "backend:elsed-lines",
@@ -3986,7 +6792,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Aelsed-lines"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:opencv-canny-hough",
@@ -4007,7 +6816,12 @@
       "downloadKey": null,
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Aopencv-canny-hough"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:opencv-edges-lines"
+      ],
+      "references": []
     },
     {
       "id": "backend:mlsd-lines",
@@ -4028,7 +6842,24 @@
       "downloadKey": "mlsd-lines",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Amlsd-lines"
-      }
+      },
+      "files": [
+        {
+          "key": "mlsd-lines",
+          "filename": "mlsd_large_512.onnx",
+          "modality": "geometry",
+          "engineId": "backend:mlsd-lines",
+          "size": "~6 MB ONNX (CoreML EP)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "M-LSD Large",
+        "model_512x512_large.onnx"
+      ],
+      "references": []
     },
     {
       "id": "backend:teed-edges",
@@ -4049,7 +6880,21 @@
       "downloadKey": "teed-edges",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Ateed-edges"
-      }
+      },
+      "files": [
+        {
+          "key": "teed-edges",
+          "filename": "teed.onnx",
+          "modality": "geometry",
+          "engineId": "backend:teed-edges",
+          "size": "~243 KB ONNX (MIT)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:deeplsd-lines",
@@ -4070,7 +6915,21 @@
       "downloadKey": "deeplsd-lines",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Adeeplsd-lines"
-      }
+      },
+      "files": [
+        {
+          "key": "deeplsd-lines",
+          "filename": "deeplsd_wireframe.onnx",
+          "modality": "geometry",
+          "engineId": "backend:deeplsd-lines",
+          "size": "~33 MB ONNX (CoreML EP)",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:dsine-normals",
@@ -4091,7 +6950,21 @@
       "downloadKey": "dsine",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Adsine-normals"
-      }
+      },
+      "files": [
+        {
+          "key": "dsine",
+          "filename": "dsine.onnx",
+          "modality": "geometry",
+          "engineId": "backend:dsine-normals",
+          "size": "~60 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-ocr",
@@ -4112,7 +6985,12 @@
       "downloadKey": null,
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=backend%3Aapple-vision-ocr"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "Vision text recognition"
+      ],
+      "references": []
     },
     {
       "id": "backend:apple-vision-classify",
@@ -4133,7 +7011,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=backend%3Aapple-vision-classify"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:mlx-smolvlm2",
@@ -4154,7 +7035,15 @@
       "downloadKey": null,
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=backend%3Amlx-smolvlm2"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:mlx-vlm",
+        "backend:vlm-mlx"
+      ],
+      "references": [
+        "smolvlm2"
+      ]
     },
     {
       "id": "backend:mlx-fastvlm",
@@ -4175,7 +7064,14 @@
       "downloadKey": null,
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=backend%3Amlx-fastvlm"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "routingNote": "The scene runner names FastVLM. The grounding helper maps this ID to Qwen2-VL-2B. Verify which path was called.",
+      "references": [
+        "fastvlm",
+        "qwen2"
+      ]
     },
     {
       "id": "backend:mlx-qwen3-vl",
@@ -4196,7 +7092,14 @@
       "downloadKey": null,
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=backend%3Amlx-qwen3-vl"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "routingNote": "The scene runner maps this ID to mlx-community/Qwen2.5-VL-3B-Instruct-4bit. Verify the loaded version.",
+      "references": [
+        "qwen25",
+        "qwen3"
+      ]
     },
     {
       "id": "backend:silero-vad",
@@ -4217,7 +7120,21 @@
       "downloadKey": "silero-vad",
       "studioByCategory": {
         "audio": "http://127.0.0.1:8770/studio/?category=audio&model=backend%3Asilero-vad"
-      }
+      },
+      "files": [
+        {
+          "key": "silero-vad",
+          "filename": "silero_vad.onnx",
+          "modality": "audio",
+          "engineId": "backend:silero-vad",
+          "size": "~2 MB ONNX",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:light-asd",
@@ -4238,7 +7155,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "audio": "http://127.0.0.1:8770/studio/?category=audio&model=backend%3Alight-asd"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:opencv-clahe-gamma",
@@ -4259,7 +7179,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "preprocess": "http://127.0.0.1:8770/studio/?category=preprocess&model=backend%3Aopencv-clahe-gamma"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:zero-dce-plus",
@@ -4280,7 +7203,21 @@
       "downloadKey": "zero-dce-plus",
       "studioByCategory": {
         "preprocess": "http://127.0.0.1:8770/studio/?category=preprocess&model=backend%3Azero-dce-plus"
-      }
+      },
+      "files": [
+        {
+          "key": "zero-dce-plus",
+          "filename": "zero_dce_plus.onnx",
+          "modality": "preprocess",
+          "engineId": "backend:zero-dce-plus",
+          "size": "~1 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:rmbg-2",
@@ -4301,7 +7238,23 @@
       "downloadKey": "rmbg-2",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=backend%3Armbg-2"
-      }
+      },
+      "files": [
+        {
+          "key": "rmbg-2",
+          "filename": "rmbg-2.0.onnx",
+          "modality": "segmentation",
+          "engineId": "backend:rmbg-2",
+          "size": "~180 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "briaai/RMBG-2.0"
+      ],
+      "references": []
     },
     {
       "id": "backend:yoloe-26m",
@@ -4322,7 +7275,27 @@
       "downloadKey": "yoloe26m",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=backend%3Ayoloe-26m"
-      }
+      },
+      "files": [
+        {
+          "key": "yoloe26m",
+          "filename": "yoloe-26m-seg.pt",
+          "modality": "objects",
+          "engineId": "backend:yoloe-26m",
+          "size": "~52 MB PyTorch/MPS",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "routingNote": "Check for the 11m fallback before crediting 26m.",
+      "references": [
+        "yoloe-vpe",
+        "mobileclip",
+        "yoloe-11m-seg",
+        "yoloe-26m-seg"
+      ]
     },
     {
       "id": "backend:geocalib",
@@ -4343,7 +7316,21 @@
       "downloadKey": "geocalib",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=backend%3Ageocalib"
-      }
+      },
+      "files": [
+        {
+          "key": "geocalib",
+          "filename": "geocalib.onnx",
+          "modality": "geometry",
+          "engineId": "backend:geocalib",
+          "size": "~65 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:yamnet-events",
@@ -4364,7 +7351,21 @@
       "downloadKey": "yamnet",
       "studioByCategory": {
         "acoustic": "http://127.0.0.1:8770/studio/?category=acoustic&model=backend%3Ayamnet-events"
-      }
+      },
+      "files": [
+        {
+          "key": "yamnet",
+          "filename": "yamnet.tflite",
+          "modality": "acoustic",
+          "engineId": "backend:yamnet-events",
+          "size": "~4 MB TFLite",
+          "downloadable": true,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:mlx-moonshine",
@@ -4385,7 +7386,12 @@
       "downloadKey": null,
       "studioByCategory": {
         "acoustic": "http://127.0.0.1:8770/studio/?category=acoustic&model=backend%3Amlx-moonshine"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "moonshine-mlx"
+      ]
     },
     {
       "id": "backend:mlx-parakeet-tdt",
@@ -4406,7 +7412,12 @@
       "downloadKey": null,
       "studioByCategory": {
         "acoustic": "http://127.0.0.1:8770/studio/?category=acoustic&model=backend%3Amlx-parakeet-tdt"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "parakeet"
+      ]
     },
     {
       "id": "backend:hsemotion",
@@ -4427,7 +7438,23 @@
       "downloadKey": "hsemotion",
       "studioByCategory": {
         "affect": "http://127.0.0.1:8770/studio/?category=affect&model=backend%3Ahsemotion"
-      }
+      },
+      "files": [
+        {
+          "key": "hsemotion",
+          "filename": "hsemotion.onnx",
+          "modality": "affect",
+          "engineId": "backend:hsemotion",
+          "size": "~16 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "enet_b0_8_best_afew"
+      ],
+      "references": []
     },
     {
       "id": "backend:rhythmformer-rppg",
@@ -4448,7 +7475,21 @@
       "downloadKey": "rhythmformer",
       "studioByCategory": {
         "biometrics": "http://127.0.0.1:8770/studio/?category=biometrics&model=backend%3Arhythmformer-rppg"
-      }
+      },
+      "files": [
+        {
+          "key": "rhythmformer",
+          "filename": "rhythmformer.onnx",
+          "modality": "biometrics",
+          "engineId": "backend:rhythmformer-rppg",
+          "size": "~32 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:opencv-light-probe",
@@ -4469,7 +7510,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "optics": "http://127.0.0.1:8770/studio/?category=optics&model=backend%3Aopencv-light-probe"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-saliency",
@@ -4490,7 +7534,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "optics": "http://127.0.0.1:8770/studio/?category=optics&model=backend%3Aapple-vision-saliency"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-aesthetics",
@@ -4511,7 +7558,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "optics": "http://127.0.0.1:8770/studio/?category=optics&model=backend%3Aapple-vision-aesthetics"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-track",
@@ -4532,7 +7582,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "pointTrack": "http://127.0.0.1:8770/studio/?category=pointTrack&model=backend%3Aapple-vision-track"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:opencv-csrt-track",
@@ -4553,7 +7606,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "pointTrack": "http://127.0.0.1:8770/studio/?category=pointTrack&model=backend%3Aopencv-csrt-track"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:cotracker3",
@@ -4574,7 +7630,24 @@
       "downloadKey": "cotracker3",
       "studioByCategory": {
         "pointTrack": "http://127.0.0.1:8770/studio/?category=pointTrack&model=backend%3Acotracker3"
-      }
+      },
+      "files": [
+        {
+          "key": "cotracker3",
+          "filename": "cotracker3.onnx",
+          "modality": "pointTrack",
+          "engineId": "backend:cotracker3",
+          "size": "~95 MB ONNX",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "cotracker3.pth",
+        "CoTracker3 Online"
+      ],
+      "references": []
     },
     {
       "id": "backend:mlx-molmo",
@@ -4595,7 +7668,12 @@
       "downloadKey": null,
       "studioByCategory": {
         "grounding": "http://127.0.0.1:8770/studio/?category=grounding&model=backend%3Amlx-molmo"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "molmo"
+      ]
     },
     {
       "id": "backend:mlx-qwen-grounding",
@@ -4616,7 +7694,13 @@
       "downloadKey": null,
       "studioByCategory": {
         "grounding": "http://127.0.0.1:8770/studio/?category=grounding&model=backend%3Amlx-qwen-grounding"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "qwen25",
+        "qwen3"
+      ]
     },
     {
       "id": "backend:depth-pointcloud-3d",
@@ -4637,7 +7721,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "scene3d": "http://127.0.0.1:8770/studio/?category=scene3d&model=backend%3Adepth-pointcloud-3d"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-sharp-splat",
@@ -4658,7 +7745,21 @@
       "downloadKey": "apple-sharp",
       "studioByCategory": {
         "scene3d": "http://127.0.0.1:8770/studio/?category=scene3d&model=backend%3Aapple-sharp-splat"
-      }
+      },
+      "files": [
+        {
+          "key": "apple-sharp",
+          "filename": "sharp_installed.marker",
+          "modality": "scene3d",
+          "engineId": "backend:apple-sharp-splat",
+          "size": "PyTorch MPS package",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:vggt-3d",
@@ -4679,7 +7780,23 @@
       "downloadKey": "vggt-3d",
       "studioByCategory": {
         "scene3d": "http://127.0.0.1:8770/studio/?category=scene3d&model=backend%3Avggt-3d"
-      }
+      },
+      "files": [
+        {
+          "key": "vggt-3d",
+          "filename": "vggt-1b.pt",
+          "modality": "scene3d",
+          "engineId": "backend:vggt-3d",
+          "size": "~2.0 GB MPS",
+          "downloadable": false,
+          "source": "https://github.com/wpulier/spatial-tracker/blob/main/service/scripts/fetch_models.py",
+          "registered": true
+        }
+      ],
+      "searchTerms": [
+        "VGGT-1B"
+      ],
+      "references": []
     },
     {
       "id": "backend:apple-vision-document",
@@ -4700,7 +7817,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "wildlifeDocs": "http://127.0.0.1:8770/studio/?category=wildlifeDocs&model=backend%3Aapple-vision-document"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "backend:apple-vision-animal-pose",
@@ -4721,7 +7841,10 @@
       "downloadKey": null,
       "studioByCategory": {
         "wildlifeDocs": "http://127.0.0.1:8770/studio/?category=wildlifeDocs&model=backend%3Aapple-vision-animal-pose"
-      }
+      },
+      "files": [],
+      "searchTerms": [],
+      "references": []
     },
     {
       "id": "external:ingest",
@@ -4737,7 +7860,14 @@
       "aliases": [],
       "source": "https://github.com/wpulier/spatial-tracker/blob/main/src/protocol.ts",
       "detail": "Push custom Python/Swift/Rust SpatialFrame patches to :8770/api/frame",
-      "studioByCategory": {}
+      "studioByCategory": {},
+      "files": [],
+      "searchTerms": [],
+      "references": [
+        "rppg-worker",
+        "throw-example",
+        "flir"
+      ]
     },
     {
       "id": "external:sam3d-body",
@@ -4758,7 +7888,14 @@
       "detail": "Decoupled skeleton/shape Momentum Human Rig via external worker /api/frame",
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=external%3Asam3d-body"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:sam3d-body",
+        "SAM 3D Body",
+        "MHR"
+      ],
+      "references": []
     },
     {
       "id": "external:gvhmr",
@@ -4779,7 +7916,12 @@
       "detail": "World-grounded gravity-aligned SMPL-X mocap (no floating feet!)",
       "studioByCategory": {
         "pose": "http://127.0.0.1:8770/studio/?category=pose&model=external%3Agvhmr"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:gvhmr"
+      ],
+      "references": []
     },
     {
       "id": "external:sam3-pcs",
@@ -4800,7 +7942,14 @@
       "detail": "Promptable Concept Segmentation & multiplexed multi-object video tracking",
       "studioByCategory": {
         "segmentation": "http://127.0.0.1:8770/studio/?category=segmentation&model=external%3Asam3-pcs"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "SAM3",
+        "SAM 3",
+        "Segment Anything 3.1"
+      ],
+      "references": []
     },
     {
       "id": "external:foundationpose",
@@ -4821,7 +7970,13 @@
       "detail": "Zero-shot 6DoF pose (x,y,z,quat) of arbitrary CAD/scanned physical objects",
       "studioByCategory": {
         "objects": "http://127.0.0.1:8770/studio/?category=objects&model=external%3Afoundationpose"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:foundationpose",
+        "FoundationPose"
+      ],
+      "references": []
     },
     {
       "id": "external:vggt-slam",
@@ -4842,7 +7997,12 @@
       "detail": "Feed-forward multi-view pointmaps, camera 6DoF & 3DGS room reconstruction",
       "studioByCategory": {
         "geometry": "http://127.0.0.1:8770/studio/?category=geometry&model=external%3Avggt-slam"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:vggt-slam"
+      ],
+      "references": []
     },
     {
       "id": "external:iphone-lidar",
@@ -4863,7 +8023,12 @@
       "detail": "Hardware metric depth (meters) + ARKit camera pose via POST /api/frame",
       "studioByCategory": {
         "depth": "http://127.0.0.1:8770/studio/?category=depth&model=external%3Aiphone-lidar"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:iphone-lidar"
+      ],
+      "references": []
     },
     {
       "id": "external:vjepa2",
@@ -4884,7 +8049,13 @@
       "detail": "Self-supervised dense video action understanding & anticipation worker",
       "studioByCategory": {
         "semantics": "http://127.0.0.1:8770/studio/?category=semantics&model=external%3Avjepa2"
-      }
+      },
+      "files": [],
+      "searchTerms": [
+        "backend:vjepa-2",
+        "V-JEPA 2"
+      ],
+      "references": []
     }
   ],
   "stackGroups": [
@@ -5709,6 +8880,7 @@
     "page": "./#custom"
   },
   "studioInstructions": [
+    "Only engines are Studio selectors. References describe checkpoints, components, examples, research, training and provider tests. Follow each source and its action. Verify the actual checkpoint and routingNote before attributing any output.",
     "The hosted library is read-only. Local Studio links require a running Spatial Tracker instance on port 8770. Never assume that a listed engine is installed or active.",
     "See the project README for setup. Confirm the required hardware, model downloads and licenses. Start with a synthetic input. Keep private files local.",
     "Select the category, model and view by exact ID. Check the reported engine and routing status. Report missing setup, fallback or unsupported signals separately. A local observation is not an accuracy score."
